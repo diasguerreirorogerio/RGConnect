@@ -44,7 +44,7 @@ async function startServer(envExtra = {}) {
     let data; try { data = JSON.parse(text); } catch { data = text; }
     return { status: res.status, data };
   };
-  return { hs, req, close: () => server.close() };
+  return { hs, req, base, close: () => server.close() };
 }
 
 test('política isola redes e libera a rede de suporte', () => {
@@ -76,7 +76,7 @@ test('normaliza nome de máquina', () => {
 });
 
 test('fluxo completo: login, redes, entrada, isolamento, remoção', async () => {
-  const { hs, req, close } = await startServer();
+  const { hs, req, base, close } = await startServer();
   try {
     // sem login
     assert.equal((await req('GET', '/api/admin/networks')).status, 401);
@@ -150,6 +150,17 @@ test('fluxo completo: login, redes, entrada, isolamento, remoção', async () =>
     assert.doesNotMatch(r.data, /__PANEL_URL__/);
     r = await req('GET', "/entrar.ps1?convite=';calc;'", null, { admin: false });
     assert.match(r.data, /\$Invite\s+= ''/);
+
+    // download do app com configuração embutida no final do exe
+    {
+      const res = await fetch(base + '/download/RGConnect.exe?convite=ABCDEF2345');
+      assert.equal(res.status, 200);
+      const buf = Buffer.from(await res.arrayBuffer());
+      assert.equal(buf.subarray(0, 2).toString(), 'MZ');
+      const tail = buf.subarray(buf.length - 300).toString('utf8');
+      const cfg = JSON.parse(tail.slice(tail.lastIndexOf('#RGCONNECT-CONFIG#') + 18).trim());
+      assert.deepEqual(cfg, { panelUrl: 'http://vpn.test', loginServer: 'https://hs.1.2.3.4.sslip.io', invite: 'ABCDEF2345' });
+    }
 
     // excluir rede remove as máquinas e atualiza a política
     assert.equal((await req('DELETE', `/api/admin/networks/${lojaId}`)).status, 200);

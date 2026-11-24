@@ -85,7 +85,12 @@ Sugestão: crie uma rede `suporte` (de suporte) para as suas máquinas e uma red
 
 ### 2. Colocar uma máquina Windows na rede
 
-Na máquina, abra o **PowerShell** e cole:
+**Com o aplicativo (recomendado).** Na máquina, abra `https://vpn.179.66.139.189.sslip.io/entrar`
+e clique em **Baixar RGConnect para Windows**, ou envie o link do aplicativo que aparece ao criar um convite.
+O app fica perto do relógio, mostra as máquinas online e offline como no Hamachi, e tem atalhos para
+Área de Trabalho Remota, pastas compartilhadas e ping. Detalhes em [windows-app/README.md](windows-app/README.md).
+
+**Sem o aplicativo.** Na máquina, abra o **PowerShell** e cole:
 
 ```powershell
 irm https://vpn.179.66.139.189.sslip.io/entrar.ps1 | iex
@@ -190,10 +195,11 @@ caddy/Caddyfile           HTTPS e proxy reverso
 panel/                    painel (Node.js 22, Express, SQLite embutido)
   src/                    servidor e integração com a API do Headscale
   public/                 páginas do painel e de entrada
-  clients/windows/        script PowerShell de entrada (servido em /entrar.ps1)
+  clients/windows/        script PowerShell (/entrar.ps1) e RGConnect.exe (/download/RGConnect.exe)
   clients/linux/          script de entrada para Linux (servido em /entrar.sh)
   test/                   testes automatizados (npm test)
 scripts/                  backup, restauração, atualização e 2FA
+windows-app/              código do app de bandeja para Windows (C#, .NET Framework 4.8)
 ```
 
 ## Desenvolvimento
@@ -209,6 +215,5 @@ e por convite, limite de membros, isolamento da política, remoção de máquina
 
 ## Próximos passos possíveis
 
-- Aplicativo de bandeja para Windows no estilo Hamachi (lista de redes e membros online).
 - Aprovação manual de novos membros.
 - Rotas de sub-rede (acessar a rede local inteira de uma loja através de uma máquina dela).

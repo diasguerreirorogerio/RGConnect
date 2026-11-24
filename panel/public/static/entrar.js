@@ -5,6 +5,7 @@
 
   const q = invite ? `?convite=${invite}` : '';
   $('#psCmd').textContent = `irm ${base}/entrar.ps1${q} | iex`;
+  $('#dlApp').href = `/download/RGConnect.exe${q}`;
   $('#shCmd').textContent = `curl -fsSL "${base}/entrar.sh${q}" | sudo bash`;
 
   if (invite) {

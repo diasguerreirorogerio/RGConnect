@@ -3,3 +3,6 @@ data/
 backups/
 node_modules/
 *.log
+windows-app/bin/
+windows-app/RGConnectTray/bin/
+windows-app/RGConnectTray/obj/

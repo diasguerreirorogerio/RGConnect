@@ -68,6 +68,20 @@ export function createApp(opts = {}) {
       .set('Content-Disposition', 'inline; filename="entrar-rgconnect.ps1"')
       .send(fillTemplate(psTemplate, String(req.query.convite || '').toUpperCase()));
   });
+  // App de bandeja do Windows, com o endereço do painel (e o convite, se houver) embutido no final do exe.
+  const exePath = path.join(ROOT, 'clients', 'windows', 'RGConnect.exe');
+  app.get('/download/RGConnect.exe', (req, res) => {
+    if (!fs.existsSync(exePath)) return res.status(404).type('text').send('App ainda não disponível neste servidor.');
+    const invite = String(req.query.convite || '').toUpperCase();
+    const cfg = { panelUrl: publicUrl, loginServer };
+    if (/^[A-Z0-9]{6,16}$/.test(invite)) cfg.invite = invite;
+    const exe = fs.readFileSync(exePath);
+    const trailer = Buffer.from(`\n#RGCONNECT-CONFIG#${JSON.stringify(cfg)}\n`, 'utf8');
+    res.set('Content-Type', 'application/vnd.microsoft.portable-executable')
+      .set('Content-Disposition', 'attachment; filename="RGConnect.exe"')
+      .send(Buffer.concat([exe, trailer]));
+  });
+
   app.get('/entrar.sh', (req, res) => {
     res.type('text/plain; charset=utf-8')
       .send(fillTemplate(shTemplate, String(req.query.convite || '').toUpperCase()));

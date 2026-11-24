@@ -1,0 +1,369 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace RGConnectTray
+{
+    /// <summary>Controla o ícone da bandeja, a janela principal e as ações.</summary>
+    public class TrayContext : ApplicationContext
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string RunName = "RGConnect";
+
+        readonly AppConfig cfg;
+        readonly NotifyIcon tray;
+        readonly MainForm main;
+        readonly System.Windows.Forms.Timer timer;
+        readonly ToolStripMenuItem miToggle = new ToolStripMenuItem("Ligar");
+        readonly ToolStripMenuItem miState = new ToolStripMenuItem("RGConnect") { Enabled = false };
+        readonly Dictionary<IconState, System.Drawing.Icon> icons = new Dictionary<IconState, System.Drawing.Icon>();
+        readonly SynchronizationContext ui;
+
+        Status current = new Status();
+        Dictionary<string, bool> lastOnline;   // id -> online, para avisos
+        int refreshing;
+        bool busy;
+        string pendingInvite;
+
+        public TrayContext(bool startMinimized, string invite)
+        {
+            cfg = AppConfig.Load();
+            foreach (IconState s in Enum.GetValues(typeof(IconState))) icons[s] = Icons.TrayIcon(s);
+
+            main = new MainForm();
+            main.JoinRequested += (s, e) => Join(null);
+            main.ToggleRequested += (s, e) => Toggle();
+            main.LeaveRequested += (s, e) => Leave();
+            main.PanelRequested += (s, e) => OpenPanel();
+            main.SettingsRequested += (s, e) => Settings();
+            main.ExitRequested += (s, e) => ExitApp();
+            main.RefreshRequested += (s, e) => Refresh();
+            // cria o handle da janela para podermos usar BeginInvoke mesmo com ela escondida
+            var h = main.Handle;
+            ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+
+            var menu = new ContextMenuStrip { Font = UI.Base };
+            menu.Items.Add(miState);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Abrir o RGConnect", null, (s, e) => ShowMain()) { Font = UI.Bold });
+            menu.Items.Add(miToggle);
+            menu.Items.Add(new ToolStripMenuItem("Entrar em uma rede...", null, (s, e) => Join(null)));
+            menu.Items.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => OpenPanel()));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Fechar o RGConnect", null, (s, e) => ExitApp()));
+            miToggle.Click += (s, e) => Toggle();
+
+            tray = new NotifyIcon
+            {
+                Icon = icons[IconState.Off],
+                Text = "RGConnect",
+                Visible = true,
+                ContextMenuStrip = menu,
+            };
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+
+            timer = new System.Windows.Forms.Timer { Interval = 5000 };
+            timer.Tick += (s, e) => Refresh();
+            timer.Start();
+            Refresh();
+
+            if (!startMinimized) ShowMain();
+            if (!string.IsNullOrEmpty(invite)) main.BeginInvoke(new Action(() => Join(invite)));
+            else if (cfg.EmbeddedInvite.Length > 0) pendingInvite = cfg.EmbeddedInvite;
+        }
+
+        // ---------- estado ----------
+
+        void Refresh()
+        {
+            if (Interlocked.Exchange(ref refreshing, 1) == 1) return;
+            Task.Run(() =>
+            {
+                Status st;
+                try { st = TailscaleClient.GetStatus(); }
+                catch (Exception e) { st = new Status { Installed = TailscaleClient.IsInstalled, Error = e.Message }; }
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref refreshing, 0);
+                    Apply(st);
+                }, null);
+            });
+        }
+
+        void Apply(Status st)
+        {
+            current = st;
+            if (main.Visible) main.Render(st);
+
+            IconState state = !st.Installed || !st.ServiceOk ? (st.Installed ? IconState.Error : IconState.Off)
+                : st.Connected ? IconState.On
+                : st.BackendState == "Starting" ? IconState.Connecting
+                : IconState.Off;
+            tray.Icon = icons[state];
+
+            string title;
+            if (!st.Installed) title = "Cliente não instalado";
+            else if (st.Connected) title = (st.NetworkDisplay.Length > 0 ? st.NetworkDisplay : "Conectado") + " · " + st.SelfIPv4;
+            else if (st.LoggedIn) title = "Desligado";
+            else title = "Fora de uma rede";
+            var tipText = "RGConnect: " + title;
+            tray.Text = tipText.Length > 63 ? tipText.Substring(0, 63) : tipText;
+            miState.Text = title;
+            miToggle.Text = st.Connected ? "Desligar" : "Ligar";
+            miToggle.Enabled = st.Installed && st.LoggedIn && !busy;
+
+            NotifyChanges(st);
+
+            // App baixado por um link de convite: se a máquina ainda não está em nenhuma rede, já abre a entrada.
+            if (pendingInvite != null)
+            {
+                var code = pendingInvite;
+                pendingInvite = null;
+                if (!st.LoggedIn) main.BeginInvoke(new Action(() => Join(code)));
+            }
+        }
+
+        void NotifyChanges(Status st)
+        {
+            var now = st.Connected ? st.Peers.ToDictionary(p => p.Id, p => p.Online) : null;
+            if (cfg.NotifyPeers && lastOnline != null && now != null)
+            {
+                var cameOnline = st.Peers.Where(p => p.Online && (!lastOnline.ContainsKey(p.Id) || !lastOnline[p.Id])).ToList();
+                var wentOffline = st.Peers.Where(p => !p.Online && lastOnline.ContainsKey(p.Id) && lastOnline[p.Id]).ToList();
+                var parts = new List<string>();
+                if (cameOnline.Count > 0) parts.Add("Online: " + string.Join(", ", cameOnline.Select(p => p.Name).Take(5)));
+                if (wentOffline.Count > 0) parts.Add("Offline: " + string.Join(", ", wentOffline.Select(p => p.Name).Take(5)));
+                if (parts.Count > 0) tray.ShowBalloonTip(4000, "RGConnect", string.Join("\n", parts), ToolTipIcon.None);
+            }
+            lastOnline = now;
+        }
+
+        void ShowMain()
+        {
+            main.Render(current);
+            if (!main.Visible) main.Show();
+            if (main.WindowState == FormWindowState.Minimized) main.WindowState = FormWindowState.Normal;
+            main.Activate();
+            Refresh();
+        }
+
+        public void ShowFromOtherInstance()
+        {
+            main.BeginInvoke(new Action(ShowMain));
+        }
+
+        // ---------- ações ----------
+
+        /// <summary>Executa um trabalho demorado em segundo plano com uma janela de espera.</summary>
+        T RunBusy<T>(string text, Func<BusyForm, T> work)
+        {
+            busy = true;
+            T result = default(T);
+            Exception error = null;
+            using (var f = new BusyForm(text))
+            {
+                f.Shown += (s, e) => Task.Run(() =>
+                {
+                    try { result = work(f); }
+                    catch (Exception ex) { error = ex; }
+                    f.BeginInvoke(new Action(() => { f.DialogResult = DialogResult.OK; f.Close(); }));
+                });
+                f.ShowDialog(main.Visible ? (IWin32Window)main : null);
+            }
+            busy = false;
+            if (error != null) throw error;
+            return result;
+        }
+
+        void Error(string text)
+        {
+            MessageBox.Show(main.Visible ? main : null, text, "RGConnect", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        bool EnsureInstalled()
+        {
+            if (TailscaleClient.IsInstalled) return true;
+            var ans = MessageBox.Show(main.Visible ? main : null,
+                "O RGConnect usa o cliente Tailscale (gratuito, código aberto) para criar a conexão segura.\n\n" +
+                "Ele ainda não está instalado neste computador. Baixar e instalar agora?",
+                "RGConnect", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (ans != DialogResult.Yes) return false;
+            var r = RunBusy("Instalando o cliente...", f => TailscaleClient.Install(f.SetText));
+            if (!r.Ok || !TailscaleClient.IsInstalled)
+            {
+                if (!r.Cancelled) Error("Não foi possível instalar o cliente.\n" + r.Output);
+                return false;
+            }
+            return true;
+        }
+
+        string LoginServer()
+        {
+            if (cfg.LoginServer.Length > 0) return cfg.LoginServer;
+            cfg.LoginServer = PanelApi.GetLoginServer(cfg.PanelUrl);
+            cfg.Save();
+            return cfg.LoginServer;
+        }
+
+        void Join(string invite)
+        {
+            if (busy) return;
+            ShowMain();
+            if (!EnsureInstalled()) return;
+
+            var defaultHost = (current.SelfHost.Length > 0 ? current.SelfHost : Environment.MachineName).ToLowerInvariant();
+            using (var f = new JoinForm(defaultHost, current.LoggedIn ? current.NetworkDisplay : null))
+            {
+                if (!string.IsNullOrEmpty(invite)) f.UseInvite(invite);
+                while (true)
+                {
+                    if (f.ShowDialog(main) != DialogResult.OK) return;
+                    try
+                    {
+                        var result = RunBusy("Entrando na rede...", bf =>
+                        {
+                            var j = PanelApi.Join(cfg.PanelUrl,
+                                f.ByPassword.Checked ? f.Network.Text.Trim() : null,
+                                f.ByPassword.Checked ? f.Password.Text : null,
+                                f.ByInvite.Checked ? f.Invite.Text.Trim() : null,
+                                f.Hostname.Text.Trim());
+                            if (j.LoginServer.Length > 0 && j.LoginServer != cfg.LoginServer)
+                            {
+                                cfg.LoginServer = j.LoginServer.TrimEnd('/');
+                                cfg.Save();
+                            }
+                            bf.SetText("Conectando à rede \"" + j.Network + "\" (confirme a janela do Windows)...");
+                            var r = TailscaleClient.Join(cfg.LoginServer, j.AuthKey, j.Hostname);
+                            return Tuple.Create(j, r);
+                        });
+                        if (result.Item2.Cancelled) return;
+                        if (!result.Item2.Ok)
+                        {
+                            Error("O cliente retornou erro ao conectar:\n" + result.Item2.Output);
+                            return;
+                        }
+                        tray.ShowBalloonTip(5000, "RGConnect",
+                            "Conectado à rede \"" + result.Item1.Network + "\" como " + result.Item1.Hostname + ".", ToolTipIcon.Info);
+                        lastOnline = null;
+                        Refresh();
+                        return;
+                    }
+                    catch (PanelException e)
+                    {
+                        Error(e.Message);
+                        f.Password.Text = "";
+                        // reabre o formulário para tentar de novo
+                    }
+                    catch (Exception e)
+                    {
+                        Error("Erro: " + e.Message);
+                        return;
+                    }
+                }
+            }
+        }
+
+        void Toggle()
+        {
+            if (busy) return;
+            if (!current.Installed || !current.LoggedIn) { Join(null); return; }
+            try
+            {
+                CommandResult r;
+                if (current.Connected)
+                {
+                    r = RunBusy("Desligando...", f => TailscaleClient.Down());
+                }
+                else
+                {
+                    var host = current.SelfHost;
+                    r = RunBusy("Ligando...", f => TailscaleClient.Up(LoginServer(), host));
+                }
+                if (!r.Ok && !r.Cancelled) Error(r.Output);
+            }
+            catch (Exception e) { Error(e.Message); }
+            Refresh();
+        }
+
+        void Leave()
+        {
+            if (busy || !current.LoggedIn) return;
+            var ans = MessageBox.Show(main.Visible ? main : null,
+                "Sair da rede \"" + current.NetworkDisplay + "\"?\n\nPara voltar será preciso entrar de novo com a senha ou um convite.",
+                "RGConnect", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (ans != DialogResult.Yes) return;
+            var r = RunBusy("Saindo da rede...", f => TailscaleClient.Logout());
+            if (!r.Ok && !r.Cancelled) Error(r.Output);
+            lastOnline = null;
+            Refresh();
+        }
+
+        void OpenPanel()
+        {
+            try { Process.Start(cfg.PanelUrl + "/entrar"); } catch (Exception e) { Error(e.Message); }
+        }
+
+        void Settings()
+        {
+            using (var f = new SettingsForm(cfg, IsStartupEnabled()))
+            {
+                if (f.ShowDialog(main) != DialogResult.OK) return;
+                var url = f.PanelUrl.Text.Trim().TrimEnd('/');
+                if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    url = "https://" + url;
+                if (url != cfg.PanelUrl) { cfg.PanelUrl = url; cfg.LoginServer = ""; }
+                cfg.NotifyPeers = f.Notify.Checked;
+                cfg.Save();
+                SetStartup(f.Startup.Checked);
+            }
+        }
+
+        public static bool IsStartupEnabled()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                    return k != null && k.GetValue(RunName) != null;
+            }
+            catch { return false; }
+        }
+
+        public static void SetStartup(bool on)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (on) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\" --minimized");
+                    else if (k.GetValue(RunName) != null) k.DeleteValue(RunName);
+                }
+            }
+            catch { }
+        }
+
+        void ExitApp()
+        {
+            timer.Stop();
+            tray.Visible = false;
+            main.AllowClose = true;
+            main.Close();
+            ExitThread();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                tray.Dispose();
+                timer.Dispose();
+                foreach (var i in icons.Values) i.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

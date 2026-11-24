@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Roda os testes do núcleo do app no Linux (precisa do mono-devel).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+API=/usr/lib/mono/4.8-api
+mkdir -p bin/tests
+mcs -nologo -target:exe -out:bin/tests/StatusTest.exe -nostdlib -lib:"$API" \
+  -r:mscorlib.dll -r:System.dll -r:System.Core.dll -r:System.Drawing.dll \
+  -r:System.Windows.Forms.dll -r:System.Web.Extensions.dll \
+  tests/StatusTest.cs RGConnectTray/Json.cs RGConnectTray/AppConfig.cs RGConnectTray/TailscaleClient.cs
+cp tests/status-sample.json bin/tests/
+# simula o que o painel faz no download: acrescenta a configuração ao final do exe
+printf '\n#RGCONNECT-CONFIG#{"panelUrl":"https://vpn.teste.sslip.io","loginServer":"https://hs.teste.sslip.io"}\n' >> bin/tests/StatusTest.exe
+HOME=$(mktemp -d) mono bin/tests/StatusTest.exe

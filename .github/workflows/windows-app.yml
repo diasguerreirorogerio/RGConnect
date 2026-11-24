@@ -1,0 +1,26 @@
+name: App Windows
+
+on:
+  push:
+    paths:
+      - "windows-app/**"
+      - ".github/workflows/windows-app.yml"
+  pull_request:
+    paths:
+      - "windows-app/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Compilar com o compilador da Microsoft
+        run: dotnet build windows-app/RGConnectTray/RGConnectTray.csproj -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RGConnect-exe
+          path: windows-app/RGConnectTray/bin/Release/net48/RGConnect.exe
