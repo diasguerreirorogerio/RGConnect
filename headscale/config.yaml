@@ -1,0 +1,100 @@
+---
+# Configuração do Headscale usada pelo RGConnect (Headscale 0.29.x).
+# server_url e o IPv4 do DERP vêm do arquivo .env através das variáveis
+# HEADSCALE_SERVER_URL e HEADSCALE_DERP_SERVER_IPV4 (definidas no docker-compose.yml).
+
+server_url: https://hs.exemplo.sslip.io
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+grpc_allow_insecure: false
+
+# O Caddy fica na rede interna do Docker.
+trusted_proxies:
+  - 172.16.0.0/12
+
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+# Faixa de IPs virtuais das máquinas (100.64.0.0/10 é a faixa CGNAT usada pelo Tailscale).
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+
+# DERP: servidor de retransmissão usado quando duas máquinas não conseguem
+# conexão direta (NAT restritivo). O servidor embutido roda no próprio VPS
+# e os servidores públicos do Tailscale (inclusive São Paulo) ficam como reserva.
+derp:
+  server:
+    enabled: true
+    region_id: 999
+    region_code: "rgconnect"
+    region_name: "RGConnect VPS"
+    verify_clients: true
+    stun_listen_addr: "0.0.0.0:3478"
+    private_key_path: /var/lib/headscale/derp_server_private.key
+    automatically_add_embedded_derp_region: true
+    ipv4: 127.0.0.1
+  urls:
+    - https://controlplane.tailscale.com/derpmap/default
+  paths: []
+  auto_update_enabled: true
+  update_frequency: 3h
+
+disable_check_updates: true
+
+node:
+  # 0 = as máquinas não expiram sozinhas (como no Hamachi).
+  expiry: 0
+  ephemeral:
+    inactivity_timeout: 30m
+
+database:
+  type: sqlite
+  debug: false
+  gorm:
+    prepare_stmt: true
+    parameterized_queries: true
+    skip_err_record_not_found: true
+    slow_threshold: 1000
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+    wal_autocheckpoint: 1000
+
+# TLS é feito pelo Caddy.
+tls_cert_path: ""
+tls_key_path: ""
+
+log:
+  level: info
+  format: text
+
+# A política de acesso (isolamento entre redes) é gerada pelo painel
+# e gravada no banco do Headscale pela API.
+policy:
+  mode: database
+
+dns:
+  magic_dns: true
+  # As máquinas ficam acessíveis por nome: <nome-da-maquina>.rgconnect.internal
+  base_domain: rgconnect.internal
+  # false = não troca o DNS da internet das máquinas, só resolve os nomes da rede.
+  override_local_dns: false
+  nameservers:
+    global:
+      - 1.1.1.1
+      - 8.8.8.8
+    split: {}
+  search_domains: []
+  extra_records: []
+
+unix_socket: /var/run/headscale/headscale.sock
+unix_socket_permission: "0770"
+
+logtail:
+  enabled: false
+
+taildrop:
+  enabled: true

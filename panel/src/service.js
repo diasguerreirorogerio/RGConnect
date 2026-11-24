@@ -1,0 +1,293 @@
+import { buildPolicy, policyToString } from './policy.js';
+import { hashPassword, verifyPassword, randomCode } from './auth.js';
+
+export class UserError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const NETWORK_NAME_RE = /^[a-z][a-z0-9-]{1,31}$/;
+const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export function normalizeHostname(name) {
+  const h = String(name || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().trim()
+    .replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
+    .slice(0, 63);
+  if (!HOSTNAME_RE.test(h)) throw new UserError('Nome da máquina inválido. Use letras, números e hífen.');
+  return h;
+}
+
+function toNetworkDto(n) {
+  return {
+    id: n.id,
+    name: n.name,
+    displayName: n.display_name,
+    description: n.description,
+    isSupport: !!n.is_support,
+    joinEnabled: !!n.join_enabled,
+    maxMembers: n.max_members,
+    createdAt: n.created_at,
+  };
+}
+
+export function toMemberDto(node, magicDomain) {
+  const name = node.givenName || node.name;
+  return {
+    id: String(node.id),
+    name,
+    hostname: node.name,
+    fqdn: magicDomain ? `${name}.${magicDomain}` : name,
+    ips: node.ipAddresses || [],
+    ipv4: (node.ipAddresses || []).find((ip) => ip.includes('.')) || '',
+    online: !!node.online,
+    lastSeen: node.lastSeen || null,
+    createdAt: node.createdAt || null,
+    expiry: node.expiry || null,
+    network: node.user?.name || '',
+  };
+}
+
+export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
+  const getNetwork = (id) => db.prepare('SELECT * FROM networks WHERE id = ?').get(id);
+  const getNetworkByName = (name) => db.prepare('SELECT * FROM networks WHERE name = ?').get(name);
+  const allNetworks = () => db.prepare('SELECT * FROM networks ORDER BY display_name COLLATE NOCASE').all();
+
+  async function syncPolicy() {
+    const policy = policyToString(buildPolicy(allNetworks()));
+    await hs.setPolicy(policy);
+    return policy;
+  }
+
+  // Garante que toda rede do painel tem um usuário correspondente no Headscale.
+  async function syncUsers() {
+    const users = await hs.listUsers();
+    const byName = new Map(users.map((u) => [u.name, u]));
+    for (const n of allNetworks()) {
+      let u = byName.get(n.name);
+      if (!u) u = await hs.createUser(n.name, n.display_name);
+      if (String(u.id) !== String(n.hs_user_id)) {
+        db.prepare('UPDATE networks SET hs_user_id = ? WHERE id = ?').run(String(u.id), n.id);
+      }
+    }
+  }
+
+  async function startupSync() {
+    await syncUsers();
+    await syncPolicy();
+  }
+
+  async function overview() {
+    const nodes = await hs.listNodes();
+    return allNetworks().map((n) => {
+      const members = nodes.filter((x) => x.user?.name === n.name);
+      return {
+        ...toNetworkDto(n),
+        memberCount: members.length,
+        onlineCount: members.filter((m) => m.online).length,
+      };
+    });
+  }
+
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50 }) {
+    name = String(name || '').trim().toLowerCase();
+    if (!NETWORK_NAME_RE.test(name)) {
+      throw new UserError('Nome técnico inválido: 2 a 32 caracteres, começando por letra, só letras minúsculas, números e hífen.');
+    }
+    if (getNetworkByName(name)) throw new UserError('Já existe uma rede com esse nome.', 409);
+    if (!password || String(password).length < 6) throw new UserError('A senha da rede precisa ter pelo menos 6 caracteres.');
+    maxMembers = Number(maxMembers);
+    if (!Number.isInteger(maxMembers) || maxMembers < 1 || maxMembers > 1000) throw new UserError('Limite de membros inválido.');
+    displayName = String(displayName || name).trim().slice(0, 80);
+
+    const existing = (await hs.listUsers()).find((u) => u.name === name);
+    const user = existing || (await hs.createUser(name, displayName));
+    const info = db.prepare(`
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
+      String(user.id), isSupport ? 1 : 0, maxMembers);
+    await syncPolicy();
+    return toNetworkDto(getNetwork(info.lastInsertRowid));
+  }
+
+  async function updateNetwork(id, patch) {
+    const n = getNetwork(id);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const fields = [];
+    const values = [];
+    if (patch.displayName !== undefined) { fields.push('display_name = ?'); values.push(String(patch.displayName).trim().slice(0, 80) || n.name); }
+    if (patch.description !== undefined) { fields.push('description = ?'); values.push(String(patch.description).slice(0, 300)); }
+    if (patch.joinEnabled !== undefined) { fields.push('join_enabled = ?'); values.push(patch.joinEnabled ? 1 : 0); }
+    if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
+    if (patch.maxMembers !== undefined) {
+      const m = Number(patch.maxMembers);
+      if (!Number.isInteger(m) || m < 1 || m > 1000) throw new UserError('Limite de membros inválido.');
+      fields.push('max_members = ?'); values.push(m);
+    }
+    if (patch.password) {
+      if (String(patch.password).length < 6) throw new UserError('A senha da rede precisa ter pelo menos 6 caracteres.');
+      fields.push('password_hash = ?'); values.push(hashPassword(String(patch.password)));
+    }
+    if (fields.length) db.prepare(`UPDATE networks SET ${fields.join(', ')} WHERE id = ?`).run(...values, id);
+    if (patch.isSupport !== undefined && !!patch.isSupport !== !!n.is_support) await syncPolicy();
+    return toNetworkDto(getNetwork(id));
+  }
+
+  async function deleteNetwork(id) {
+    const n = getNetwork(id);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const nodes = await hs.listNodes(n.name);
+    for (const node of nodes) await hs.deleteNode(node.id);
+    for (const k of await hs.listPreAuthKeys()) {
+      if (k.user?.name === n.name && !k.used) {
+        try { await hs.expirePreAuthKey(k.id); } catch { /* chave já expirada */ }
+      }
+    }
+    db.prepare('DELETE FROM networks WHERE id = ?').run(id);
+    await syncPolicy();
+    if (n.hs_user_id) {
+      try { await hs.deleteUser(n.hs_user_id); } catch { /* usuário pode ter chaves antigas; não impede a remoção da rede */ }
+    }
+    return { removedMembers: nodes.length };
+  }
+
+  async function members(networkId) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const nodes = await hs.listNodes(n.name);
+    return nodes.map((x) => toMemberDto(x, magicDomain))
+      .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  }
+
+  async function findNode(nodeId) {
+    const node = (await hs.listNodes()).find((x) => String(x.id) === String(nodeId));
+    if (!node) throw new UserError('Máquina não encontrada.', 404);
+    return node;
+  }
+
+  async function renameMember(nodeId, newName) {
+    const node = await findNode(nodeId);
+    const name = normalizeHostname(newName);
+    return toMemberDto(await hs.renameNode(node.id, name), magicDomain);
+  }
+
+  async function removeMember(nodeId) {
+    const node = await findNode(nodeId);
+    await hs.deleteNode(node.id);
+    return toMemberDto(node, magicDomain);
+  }
+
+  // ---------- convites ----------
+
+  function listInvites(networkId) {
+    return db.prepare(`
+      SELECT * FROM invites WHERE network_id = ? AND expires_at > datetime('now') AND uses < max_uses
+      ORDER BY created_at DESC
+    `).all(networkId).map((i) => ({
+      id: i.id, code: i.code, maxUses: i.max_uses, uses: i.uses, expiresAt: i.expires_at.replace(' ', 'T') + 'Z', note: i.note,
+      link: `${publicUrl}/entrar?convite=${i.code}`,
+    }));
+  }
+
+  function createInvite(networkId, { hours = 24, maxUses = 1, note = '' }) {
+    if (!getNetwork(networkId)) throw new UserError('Rede não encontrada.', 404);
+    hours = Number(hours); maxUses = Number(maxUses);
+    if (!(hours > 0 && hours <= 24 * 30)) throw new UserError('Validade deve ser entre 1 hora e 30 dias.');
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new UserError('Número de usos inválido.');
+    const code = randomCode(10);
+    db.prepare(`
+      INSERT INTO invites (network_id, code, max_uses, expires_at, note)
+      VALUES (?, ?, ?, datetime('now', ?), ?)
+    `).run(networkId, code, maxUses, `+${Math.round(hours * 60)} minutes`, String(note).slice(0, 120));
+    return listInvites(networkId).find((i) => i.code === code);
+  }
+
+  function deleteInvite(networkId, inviteId) {
+    db.prepare('DELETE FROM invites WHERE id = ? AND network_id = ?').run(inviteId, networkId);
+  }
+
+  function inviteInfo(code) {
+    const inv = db.prepare(`
+      SELECT i.*, n.display_name FROM invites i JOIN networks n ON n.id = i.network_id
+      WHERE i.code = ? AND i.expires_at > datetime('now') AND i.uses < i.max_uses AND n.join_enabled = 1
+    `).get(String(code || '').toUpperCase().trim());
+    return inv ? { network: inv.display_name } : null;
+  }
+
+  // ---------- chave direta (instalação em massa / servidores) ----------
+
+  async function createDirectKey(networkId, { hours = 24, reusable = false }) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    hours = Number(hours);
+    if (!(hours > 0 && hours <= 24 * 90)) throw new UserError('Validade deve ser entre 1 hora e 90 dias.');
+    const key = await hs.createPreAuthKey({
+      userId: n.hs_user_id, reusable: !!reusable, expiresAt: new Date(Date.now() + hours * 3600e3),
+    });
+    return { key: key.key, expiresAt: key.expiration, reusable: !!reusable, commands: joinCommands(key.key, null) };
+  }
+
+  // ---------- entrada na rede (página pública e script do Windows) ----------
+
+  function joinCommands(authKey, hostname) {
+    const h = hostname ? ` --hostname=${hostname}` : '';
+    return {
+      windows: `& "C:\\Program Files\\Tailscale\\tailscale.exe" up --login-server=${loginServer} --authkey=${authKey}${h} --unattended --accept-dns=true --force-reauth --reset`,
+      linux: `sudo tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --accept-dns=true --force-reauth --reset`,
+      mac: `tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --force-reauth --reset`,
+    };
+  }
+
+  async function join({ network, password, invite, hostname }) {
+    const host = normalizeHostname(hostname);
+    let n;
+    let inv;
+    if (invite) {
+      inv = db.prepare(`
+        SELECT * FROM invites WHERE code = ? AND expires_at > datetime('now') AND uses < max_uses
+      `).get(String(invite).toUpperCase().trim());
+      if (!inv) throw new UserError('Convite inválido ou expirado.', 403);
+      n = getNetwork(inv.network_id);
+    } else {
+      n = getNetworkByName(String(network || '').trim().toLowerCase());
+      if (!n || !verifyPassword(String(password || ''), n.password_hash)) {
+        throw new UserError('Rede ou senha incorreta.', 403);
+      }
+    }
+    if (!n || !n.join_enabled) throw new UserError('Esta rede não está aceitando novos membros.', 403);
+
+    const nodes = await hs.listNodes(n.name);
+    const already = nodes.some((x) => (x.givenName || x.name) === host || x.name === host);
+    if (!already && nodes.length >= n.max_members) {
+      throw new UserError(`A rede atingiu o limite de ${n.max_members} membros.`, 403);
+    }
+
+    // Chave de uso único, válida por 30 minutos.
+    const key = await hs.createPreAuthKey({
+      userId: n.hs_user_id, reusable: false, expiresAt: new Date(Date.now() + 30 * 60e3),
+    });
+    if (inv) db.prepare('UPDATE invites SET uses = uses + 1 WHERE id = ?').run(inv.id);
+
+    return {
+      network: n.display_name,
+      networkName: n.name,
+      hostname: host,
+      fqdn: `${host}.${magicDomain}`,
+      loginServer,
+      authKey: key.key,
+      expiresAt: key.expiration,
+      commands: joinCommands(key.key, host),
+      replacesExisting: already,
+    };
+  }
+
+  return {
+    startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
+    members, renameMember, removeMember, listInvites, createInvite, deleteInvite, inviteInfo,
+    createDirectKey, join, getPolicyPreview: () => policyToString(buildPolicy(allNetworks())),
+  };
+}

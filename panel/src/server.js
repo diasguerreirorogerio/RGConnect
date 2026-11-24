@@ -1,0 +1,254 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb, audit } from './db.js';
+import { createHeadscale } from './headscale.js';
+import { createService, UserError } from './service.js';
+import {
+  createSessionStore, parseCookies, COOKIE_NAME, safeEqualStrings, verifyTotp, createRateLimiter,
+} from './auth.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(__dirname, '..');
+
+export function createApp(opts = {}) {
+  const env = { ...process.env, ...opts.env };
+  const required = ['HEADSCALE_URL', 'HEADSCALE_API_KEY', 'LOGIN_SERVER', 'PUBLIC_URL', 'ADMIN_PASSWORD', 'SESSION_SECRET'];
+  for (const k of required) {
+    if (!env[k]) throw new Error(`Variável de ambiente obrigatória ausente: ${k}`);
+  }
+  const adminUser = env.ADMIN_USER || 'admin';
+  const totpSecret = env.ADMIN_TOTP_SECRET || '';
+  const publicUrl = env.PUBLIC_URL.replace(/\/$/, '');
+  const loginServer = env.LOGIN_SERVER.replace(/\/$/, '');
+  const magicDomain = env.MAGIC_DNS_DOMAIN || 'rgconnect.internal';
+  const secureCookie = publicUrl.startsWith('https://');
+
+  const db = opts.db || openDb(env.DATA_DIR || './data');
+  const hs = opts.hs || createHeadscale({ baseUrl: env.HEADSCALE_URL, apiKey: env.HEADSCALE_API_KEY });
+  const svc = createService({ db, hs, loginServer, publicUrl, magicDomain });
+  const sessions = createSessionStore(db, env.SESSION_SECRET);
+
+  const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
+  const joinLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 20 });
+  const apiLimiter = createRateLimiter({ windowMs: 60e3, max: 300 });
+
+  const app = express();
+  app.disable('x-powered-by');
+  if (env.TRUST_PROXY) app.set('trust proxy', Number(env.TRUST_PROXY) || 1);
+  app.use(express.json({ limit: '32kb' }));
+  app.use((req, res, next) => {
+    res.set('Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
+  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+  app.get('/health', (req, res) => res.type('text').send('ok'));
+
+  // ---------- páginas ----------
+  const page = (file) => (req, res) => res.sendFile(path.join(ROOT, 'public', file));
+  app.get('/', (req, res) => res.redirect('/entrar'));
+  app.get('/entrar', page('entrar.html'));
+  app.get('/admin', page('admin.html'));
+  app.use('/static', express.static(path.join(ROOT, 'public', 'static'), { maxAge: '1h' }));
+
+  // Scripts de entrada (estilo Hamachi) com o endereço do painel já embutido.
+  const psTemplate = fs.readFileSync(path.join(ROOT, 'clients', 'windows', 'entrar-rgconnect.ps1'), 'utf8');
+  const shTemplate = fs.readFileSync(path.join(ROOT, 'clients', 'linux', 'entrar-rgconnect.sh'), 'utf8');
+  const fillTemplate = (tpl, invite) => tpl
+    .replaceAll('__PANEL_URL__', publicUrl)
+    .replaceAll('__LOGIN_SERVER__', loginServer)
+    .replaceAll('__INVITE__', /^[A-Z0-9]{6,16}$/.test(invite || '') ? invite : '');
+  app.get('/entrar.ps1', (req, res) => {
+    res.type('text/plain; charset=utf-8')
+      .set('Content-Disposition', 'inline; filename="entrar-rgconnect.ps1"')
+      .send(fillTemplate(psTemplate, String(req.query.convite || '').toUpperCase()));
+  });
+  app.get('/entrar.sh', (req, res) => {
+    res.type('text/plain; charset=utf-8')
+      .send(fillTemplate(shTemplate, String(req.query.convite || '').toUpperCase()));
+  });
+
+  // ---------- API pública ----------
+  app.get('/api/public/info', (req, res) => {
+    res.json({ loginServer, publicUrl, magicDomain });
+  });
+
+  app.get('/api/public/invite/:code', (req, res) => {
+    const info = svc.inviteInfo(req.params.code);
+    if (!info) return res.status(404).json({ error: 'Convite inválido ou expirado.' });
+    res.json(info);
+  });
+
+  app.post('/api/join', wrap(async (req, res) => {
+    const lim = joinLimiter(req.ip);
+    if (!lim.allowed) {
+      return res.status(429).set('Retry-After', String(lim.retryAfterSec))
+        .json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
+    }
+    const { network, password, invite, hostname } = req.body || {};
+    try {
+      const result = await svc.join({ network, password, invite, hostname });
+      audit(db, {
+        actor: `entrada:${result.hostname}`, action: 'join', ip: req.ip,
+        detail: { network: result.networkName, via: invite ? 'convite' : 'senha' },
+      });
+      res.json(result);
+    } catch (e) {
+      if (e instanceof UserError) {
+        audit(db, { actor: 'entrada', action: 'join_failed', ip: req.ip, detail: { network, invite: !!invite, error: e.message } });
+      }
+      throw e;
+    }
+  }));
+
+  // ---------- autenticação do administrador ----------
+  app.post('/api/auth/login', (req, res) => {
+    const lim = loginLimiter(req.ip);
+    if (!lim.allowed) {
+      return res.status(429).set('Retry-After', String(lim.retryAfterSec))
+        .json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
+    }
+    const { username, password, totp } = req.body || {};
+    const okUser = safeEqualStrings(username || '', adminUser);
+    const okPass = safeEqualStrings(password || '', env.ADMIN_PASSWORD);
+    const okTotp = !totpSecret || verifyTotp(totpSecret, totp);
+    if (!(okUser && okPass && okTotp)) {
+      audit(db, { actor: String(username || '?').slice(0, 40), action: 'login_failed', ip: req.ip });
+      return res.status(401).json({ error: 'Usuário, senha ou código incorretos.', totpRequired: !!totpSecret });
+    }
+    const { token, maxAge } = sessions.create(adminUser);
+    res.cookie(COOKIE_NAME, token, { httpOnly: true, secure: secureCookie, sameSite: 'strict', maxAge, path: '/' });
+    audit(db, { actor: adminUser, action: 'login', ip: req.ip });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/config', (req, res) => res.json({ totpRequired: !!totpSecret }));
+
+  function requireAdmin(req, res, next) {
+    const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const s = sessions.get(token);
+    if (!s) return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
+    // Proteção extra contra CSRF: o painel sempre envia este cabeçalho.
+    if (req.method !== 'GET' && req.get('X-RGConnect') !== '1') {
+      return res.status(403).json({ error: 'Requisição recusada.' });
+    }
+    const lim = apiLimiter(s.id);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas requisições.' });
+    req.admin = s;
+    req.sessionToken = token;
+    next();
+  }
+
+  const admin = express.Router();
+  admin.use(requireAdmin);
+  const log = (req, action, detail) => audit(db, { actor: req.admin.username, action, detail, ip: req.ip });
+
+  admin.post('/logout', (req, res) => {
+    sessions.destroy(req.sessionToken);
+    res.clearCookie(COOKIE_NAME, { path: '/' });
+    res.json({ ok: true });
+  });
+  admin.get('/me', (req, res) => res.json({ username: req.admin.username, loginServer, publicUrl, magicDomain }));
+
+  admin.get('/networks', wrap(async (req, res) => res.json(await svc.overview())));
+  admin.post('/networks', wrap(async (req, res) => {
+    const n = await svc.createNetwork(req.body || {});
+    log(req, 'network_create', { name: n.name, support: n.isSupport });
+    res.status(201).json(n);
+  }));
+  admin.patch('/networks/:id', wrap(async (req, res) => {
+    const n = await svc.updateNetwork(Number(req.params.id), req.body || {});
+    const { password, ...rest } = req.body || {};
+    log(req, 'network_update', { name: n.name, ...rest, passwordChanged: !!password });
+    res.json(n);
+  }));
+  admin.delete('/networks/:id', wrap(async (req, res) => {
+    const r = await svc.deleteNetwork(Number(req.params.id));
+    log(req, 'network_delete', { id: req.params.id, ...r });
+    res.json(r);
+  }));
+
+  admin.get('/networks/:id/members', wrap(async (req, res) => res.json(await svc.members(Number(req.params.id)))));
+  admin.patch('/members/:nodeId', wrap(async (req, res) => {
+    const m = await svc.renameMember(req.params.nodeId, (req.body || {}).name);
+    log(req, 'member_rename', { node: req.params.nodeId, name: m.name });
+    res.json(m);
+  }));
+  admin.delete('/members/:nodeId', wrap(async (req, res) => {
+    const m = await svc.removeMember(req.params.nodeId);
+    log(req, 'member_remove', { node: req.params.nodeId, name: m.name, network: m.network });
+    res.json(m);
+  }));
+
+  admin.get('/networks/:id/invites', (req, res) => res.json(svc.listInvites(Number(req.params.id))));
+  admin.post('/networks/:id/invites', (req, res) => {
+    const inv = svc.createInvite(Number(req.params.id), req.body || {});
+    log(req, 'invite_create', { network: req.params.id, maxUses: inv.maxUses, expiresAt: inv.expiresAt });
+    res.status(201).json(inv);
+  });
+  admin.delete('/networks/:id/invites/:inviteId', (req, res) => {
+    svc.deleteInvite(Number(req.params.id), Number(req.params.inviteId));
+    log(req, 'invite_delete', { network: req.params.id, invite: req.params.inviteId });
+    res.json({ ok: true });
+  });
+  admin.post('/networks/:id/keys', wrap(async (req, res) => {
+    const k = await svc.createDirectKey(Number(req.params.id), req.body || {});
+    log(req, 'key_create', { network: req.params.id, reusable: k.reusable, expiresAt: k.expiresAt });
+    res.status(201).json(k);
+  }));
+
+  admin.get('/policy', (req, res) => res.type('application/json').send(svc.getPolicyPreview()));
+  admin.post('/policy/sync', wrap(async (req, res) => {
+    await svc.startupSync();
+    log(req, 'policy_sync');
+    res.json({ ok: true });
+  }));
+  admin.get('/audit', (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 200, 1000);
+    res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
+  });
+
+  app.use('/api/admin', admin);
+
+  app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err instanceof UserError) return res.status(err.status).json({ error: err.message });
+    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON inválido.' });
+    console.error(err);
+    if (err?.message?.startsWith('Headscale:')) {
+      return res.status(502).json({ error: `Erro ao falar com o Headscale: ${err.message.replace(/^Headscale:\s*/, '')}` });
+    }
+    res.status(500).json({ error: 'Erro interno.' });
+  });
+
+  return { app, svc, db };
+}
+
+// Execução direta: node src/server.js
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { app, svc } = createApp();
+  const port = Number(process.env.PORT || 3000);
+
+  const sync = async (attempt = 1) => {
+    try {
+      await svc.startupSync();
+      console.log('Redes e política sincronizadas com o Headscale.');
+    } catch (e) {
+      const wait = Math.min(60, attempt * 5);
+      console.error(`Falha ao sincronizar com o Headscale (${e.message}). Nova tentativa em ${wait}s.`);
+      setTimeout(() => sync(attempt + 1), wait * 1000);
+    }
+  };
+
+  app.listen(port, () => {
+    console.log(`RGConnect painel ouvindo na porta ${port}`);
+    sync();
+  });
+}

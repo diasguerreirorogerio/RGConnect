@@ -1,0 +1,149 @@
+# RGConnect - entrar em uma rede (estilo Hamachi) no Windows.
+# Uso (PowerShell):  irm __PANEL_URL__/entrar.ps1 | iex
+# Este arquivo e gerado pelo painel; os enderecos abaixo ja vem preenchidos.
+# (Mensagens sem acento de proposito, para funcionar em qualquer versao do PowerShell.)
+
+$ErrorActionPreference = 'Stop'
+$PanelUrl    = '__PANEL_URL__'
+$LoginServer = '__LOGIN_SERVER__'
+$Invite      = '__INVITE__'
+$ScriptUrl   = "$PanelUrl/entrar.ps1" + $(if ($Invite) { "?convite=$Invite" } else { '' })
+$TsExe       = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+function Write-Title($t) { Write-Host ''; Write-Host "== $t ==" -ForegroundColor Cyan }
+function Write-Ok($t)    { Write-Host $t -ForegroundColor Green }
+function Write-Warn2($t) { Write-Host $t -ForegroundColor Yellow }
+function Write-Err2($t)  { Write-Host $t -ForegroundColor Red }
+
+function Test-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Install-Tailscale {
+    Write-Title 'Instalando o cliente (Tailscale)'
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } elseif ([Environment]::Is64BitOperatingSystem) { 'amd64' } else { 'x86' }
+    $url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-$arch.msi"
+    $msi = Join-Path $env:TEMP "tailscale-setup-$arch.msi"
+    Write-Host "Baixando $url"
+    $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -Uri $url -OutFile $msi -UseBasicParsing
+    $ProgressPreference = $old
+    Write-Host 'Instalando (pode levar um minuto)...'
+    $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
+    Remove-Item $msi -ErrorAction SilentlyContinue
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "Falha na instalacao do Tailscale (codigo $($p.ExitCode))." }
+    for ($i = 0; $i -lt 30; $i++) {
+        $svc = Get-Service -Name Tailscale -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -eq 'Running') { break }
+        Start-Sleep -Seconds 1
+    }
+    Write-Ok 'Tailscale instalado.'
+}
+
+function Get-ErrorMessage($e) {
+    try {
+        if ($e.ErrorDetails -and $e.ErrorDetails.Message) {
+            $j = $e.ErrorDetails.Message | ConvertFrom-Json
+            if ($j.error) { return $j.error }
+        }
+    } catch { }
+    return $e.Exception.Message
+}
+
+function Read-Plain($prompt) {
+    $sec = Read-Host -Prompt $prompt -AsSecureString
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+}
+
+function Join-Network {
+    if (-not (Test-Path $TsExe)) { Install-Tailscale }
+
+    Write-Title 'Entrar em uma rede RGConnect'
+    $body = @{}
+    if ($Invite) {
+        Write-Host "Usando o convite $Invite (nao precisa de senha)."
+        $body.invite = $Invite
+    } else {
+        $body.network  = (Read-Host 'Nome da rede').Trim().ToLower()
+        $body.password = Read-Plain 'Senha da rede'
+    }
+    $default = $env:COMPUTERNAME.ToLower()
+    $h = Read-Host "Nome desta maquina na rede [$default]"
+    $body.hostname = if ([string]::IsNullOrWhiteSpace($h)) { $default } else { $h.Trim() }
+
+    try {
+        $r = Invoke-RestMethod -Method Post -Uri "$PanelUrl/api/join" -ContentType 'application/json; charset=utf-8' `
+            -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json)))
+    } catch {
+        Write-Err2 ("Nao foi possivel entrar: " + (Get-ErrorMessage $_))
+        return
+    }
+
+    Write-Host "Conectando a rede '$($r.network)' como '$($r.hostname)'..."
+    & $TsExe up "--login-server=$LoginServer" "--authkey=$($r.authKey)" "--hostname=$($r.hostname)" `
+        --unattended --accept-dns=true --force-reauth --reset
+    if ($LASTEXITCODE -ne 0) { Write-Err2 'O Tailscale retornou erro. Veja a mensagem acima.'; return }
+
+    Start-Sleep -Seconds 2
+    $ip = (& $TsExe ip -4 2>$null | Select-Object -First 1)
+    Write-Ok ''
+    Write-Ok "Conectado a rede '$($r.network)'."
+    Write-Ok "IP desta maquina na rede: $ip"
+    Write-Ok "Nome na rede:             $($r.fqdn)"
+    Write-Host 'A conexao continua ativa mesmo depois de reiniciar o computador.'
+
+    $ans = Read-Host 'Liberar resposta a ping (ICMP) vinda da rede RGConnect no Firewall do Windows? [S/n]'
+    if ($ans -notmatch '^[nN]') {
+        if (-not (Get-NetFirewallRule -DisplayName 'RGConnect - Ping' -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName 'RGConnect - Ping' -Direction Inbound -Protocol ICMPv4 -IcmpType 8 `
+                -RemoteAddress '100.64.0.0/10' -Action Allow | Out-Null
+        }
+        Write-Ok 'Ping liberado para a rede RGConnect.'
+    }
+}
+
+function Show-Status {
+    if (-not (Test-Path $TsExe)) { Write-Warn2 'O cliente ainda nao esta instalado.'; return }
+    Write-Title 'Status'
+    & $TsExe status
+}
+
+function Leave-Network {
+    if (-not (Test-Path $TsExe)) { Write-Warn2 'O cliente nao esta instalado.'; return }
+    & $TsExe logout
+    Write-Ok 'Esta maquina saiu da rede.'
+}
+
+# ---------- inicio ----------
+if (-not (Test-Admin)) {
+    Write-Warn2 'Abrindo o PowerShell como administrador (confirme a janela do Windows)...'
+    $cmd = "irm '$ScriptUrl' | iex"
+    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -NoExit -Command $cmd"
+    return
+}
+
+Write-Host ''
+Write-Host '  RGConnect - rede privada' -ForegroundColor Cyan
+Write-Host "  Servidor: $PanelUrl"
+Write-Host ''
+Write-Host '  1) Entrar em uma rede'
+Write-Host '  2) Ver status e maquinas conectadas'
+Write-Host '  3) Sair da rede'
+Write-Host '  0) Fechar'
+$op = if ($Invite) { '1' } else { Read-Host 'Escolha' }
+
+try {
+    switch ($op) {
+        '1' { Join-Network }
+        '2' { Show-Status }
+        '3' { Leave-Network }
+        default { }
+    }
+} catch {
+    Write-Err2 ("Erro: " + $_.Exception.Message)
+}
