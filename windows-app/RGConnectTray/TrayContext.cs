@@ -21,6 +21,10 @@ namespace RGConnectTray
         readonly System.Windows.Forms.Timer timer;
         readonly ToolStripMenuItem miToggle = new ToolStripMenuItem("Ligar");
         readonly ToolStripMenuItem miState = new ToolStripMenuItem("RGConnect") { Enabled = false };
+        readonly ToolStripMenuItem miUpdate = new ToolStripMenuItem("Atualizar o RGConnect") { Visible = false };
+        readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer { Interval = 6 * 3600 * 1000 };
+        UpdateInfo availableUpdate;
+        bool balloonIsUpdate;
         readonly Dictionary<IconState, System.Drawing.Icon> icons = new Dictionary<IconState, System.Drawing.Icon>();
         readonly SynchronizationContext ui;
 
@@ -30,7 +34,7 @@ namespace RGConnectTray
         bool busy;
         string pendingInvite;
 
-        public TrayContext(bool startMinimized, string invite)
+        public TrayContext(bool startMinimized, string invite, bool justUpdated)
         {
             cfg = AppConfig.Load();
             foreach (IconState s in Enum.GetValues(typeof(IconState))) icons[s] = Icons.TrayIcon(s);
@@ -55,6 +59,8 @@ namespace RGConnectTray
             menu.Items.Add(miToggle);
             menu.Items.Add(new ToolStripMenuItem("Entrar em uma rede...", null, (s, e) => Join(null)));
             menu.Items.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => OpenPanel()));
+            menu.Items.Add(miUpdate);
+            miUpdate.Click += (s, e) => ApplyUpdate();
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Fechar o RGConnect", null, (s, e) => ExitApp()));
             miToggle.Click += (s, e) => Toggle();
@@ -67,6 +73,15 @@ namespace RGConnectTray
                 ContextMenuStrip = menu,
             };
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+            tray.BalloonTipClicked += (s, e) => { if (balloonIsUpdate) ApplyUpdate(); else ShowMain(); };
+            main.UpdateRequested += (s, e) => CheckUpdate(true);
+
+            // Procura atualização 1 minuto depois de abrir e a cada 6 horas.
+            var first = new System.Windows.Forms.Timer { Interval = 60 * 1000 };
+            first.Tick += (s, e) => { first.Stop(); first.Dispose(); CheckUpdate(false); };
+            first.Start();
+            updateTimer.Tick += (s, e) => CheckUpdate(false);
+            updateTimer.Start();
 
             timer = new System.Windows.Forms.Timer { Interval = 5000 };
             timer.Tick += (s, e) => Refresh();
@@ -74,6 +89,8 @@ namespace RGConnectTray
             Refresh();
 
             if (!startMinimized) ShowMain();
+            if (justUpdated)
+                tray.ShowBalloonTip(5000, "RGConnect", "Atualizado para a versão " + AppInfo.Version + ".", ToolTipIcon.Info);
             if (!string.IsNullOrEmpty(invite)) main.BeginInvoke(new Action(() => Join(invite)));
             else if (cfg.EmbeddedInvite.Length > 0) pendingInvite = cfg.EmbeddedInvite;
         }
@@ -139,7 +156,11 @@ namespace RGConnectTray
                 var parts = new List<string>();
                 if (cameOnline.Count > 0) parts.Add("Online: " + string.Join(", ", cameOnline.Select(p => p.Name).Take(5)));
                 if (wentOffline.Count > 0) parts.Add("Offline: " + string.Join(", ", wentOffline.Select(p => p.Name).Take(5)));
-                if (parts.Count > 0) tray.ShowBalloonTip(4000, "RGConnect", string.Join("\n", parts), ToolTipIcon.None);
+                if (parts.Count > 0)
+                {
+                    balloonIsUpdate = false;
+                    tray.ShowBalloonTip(4000, "RGConnect", string.Join("\n", parts), ToolTipIcon.None);
+                }
             }
             lastOnline = now;
         }
@@ -325,6 +346,57 @@ namespace RGConnectTray
             Refresh();
         }
 
+        // ---------- atualização ----------
+
+        void CheckUpdate(bool manual)
+        {
+            Task.Run(() =>
+            {
+                UpdateInfo info = null;
+                string error = null;
+                try { info = Updater.Check(cfg.PanelUrl); }
+                catch (Exception e) { error = e.Message; }
+                ui.Post(_ =>
+                {
+                    availableUpdate = info;
+                    miUpdate.Visible = info != null;
+                    if (info != null)
+                    {
+                        miUpdate.Text = "Atualizar para a versão " + info.Version;
+                        balloonIsUpdate = true;
+                        tray.ShowBalloonTip(8000, "RGConnect", "Versão " + info.Version + " disponível. Clique aqui para atualizar.", ToolTipIcon.Info);
+                        if (manual) ApplyUpdate();
+                    }
+                    else if (manual)
+                    {
+                        MessageBox.Show(main.Visible ? main : null,
+                            error != null ? "Não foi possível procurar atualização:\n" + error : "Você já está na versão mais recente (" + AppInfo.Version + ").",
+                            "RGConnect", MessageBoxButtons.OK, error != null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                    }
+                }, null);
+            });
+        }
+
+        void ApplyUpdate()
+        {
+            if (busy || availableUpdate == null) return;
+            var info = availableUpdate;
+            var ans = MessageBox.Show(main.Visible ? main : null,
+                "Atualizar o RGConnect da versão " + AppInfo.Version + " para a " + info.Version + "?\n\n" +
+                "A conexão com a rede não cai: só o aplicativo é reaberto.",
+                "RGConnect", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (ans != DialogResult.Yes) return;
+            try
+            {
+                RunBusy("Baixando a versão " + info.Version + "...", f => { Updater.DownloadAndInstall(cfg.PanelUrl, info); return true; });
+                ExitApp();
+            }
+            catch (Exception e)
+            {
+                Error("A atualização falhou: " + e.Message);
+            }
+        }
+
         void ShareLan()
         {
             if (busy || !current.LoggedIn) return;
@@ -431,6 +503,7 @@ namespace RGConnectTray
         void ExitApp()
         {
             timer.Stop();
+            updateTimer.Stop();
             tray.Visible = false;
             main.AllowClose = true;
             main.Close();

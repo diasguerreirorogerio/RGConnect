@@ -18,6 +18,7 @@ namespace RGConnectTray
         public event EventHandler ExitRequested;
         public event EventHandler RefreshRequested;
         public event EventHandler ShareLanRequested;
+        public event EventHandler UpdateRequested;
 
         public bool AllowClose;
 
@@ -66,11 +67,12 @@ namespace RGConnectTray
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Atualizar lista", null, (s, e) => Raise(RefreshRequested)) { ShortcutKeys = Keys.F5 });
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => Raise(PanelRequested)));
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Configurações...", null, (s, e) => Raise(SettingsRequested)));
+            mFerr.DropDownItems.Add(new ToolStripMenuItem("Procurar atualização", null, (s, e) => Raise(UpdateRequested)));
             mFerr.DropDownItems.Add(new ToolStripSeparator());
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Fechar o RGConnect", null, (s, e) => Raise(ExitRequested)));
             var mAjuda = new ToolStripMenuItem("Ajuda");
             mAjuda.DropDownItems.Add(new ToolStripMenuItem("Sobre", null, (s, e) => MessageBox.Show(this,
-                "RGConnect 1.0\nRede privada no estilo Hamachi.\n\nUsa o cliente Tailscale (WireGuard) com o servidor RGConnect.\n" +
+                "RGConnect " + AppInfo.Version + "\nRede privada no estilo Hamachi.\n\nUsa o cliente Tailscale (WireGuard) com o servidor RGConnect.\n" +
                 "A janela pode ser fechada: o RGConnect continua na bandeja, perto do relógio.",
                 "Sobre o RGConnect", MessageBoxButtons.OK, MessageBoxIcon.Information)));
             menu.Items.Add(mRede);

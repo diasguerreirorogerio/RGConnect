@@ -66,6 +66,9 @@ export function openDb(dataDir) {
   if (!cols.includes('require_approval')) {
     db.exec('ALTER TABLE networks ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0');
   }
+  if (!cols.includes('notify_offline')) {
+    db.exec('ALTER TABLE networks ADD COLUMN notify_offline INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
 }
 

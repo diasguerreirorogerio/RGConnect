@@ -176,6 +176,29 @@ Cuidados:
 - Para o técnico, o Windows aceita as rotas automaticamente. No Linux, os comandos de entrada já usam `--accept-routes`.
 - Os equipamentos da loja enxergam as conexões vindo do IP do roteador, então não precisam de nenhuma configuração.
 
+### 6. Avisos no Telegram (opcional)
+
+O painel pode avisar num chat ou grupo do Telegram quando:
+
+- alguém **pede para entrar** numa rede com aprovação (com o link do painel);
+- uma **máquina nova** entra em qualquer rede;
+- uma máquina de rede marcada com **"Avisar no Telegram quando máquinas desta rede ficarem offline"** fica offline
+  por mais de 10 minutos, e quando ela volta.
+
+Para ativar:
+
+1. No Telegram, fale com o **@BotFather**, crie um bot com `/newbot` e copie o token.
+2. Mande qualquer mensagem para o bot (ou adicione o bot ao grupo da equipe).
+3. Abra `https://api.telegram.org/bot<TOKEN>/getUpdates` no navegador e copie o número de `"chat":{"id":...}`.
+4. No VPS, preencha `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` no `.env` (e, se quiser, `OFFLINE_ALERT_MINUTES`)
+   e rode `sudo docker compose up -d panel`.
+5. No painel, use o botão **Testar aviso** no topo.
+
+### 7. Área de Trabalho Remota pelo painel
+
+Na lista de membros, o botão **RDP** baixa um arquivo `.rdp` já apontando para o IP da máquina na VPN.
+Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma rede).
+
 ### Convites e chaves
 
 - **Convite**: link com validade (1 hora a 30 dias) e número de usos. Dispensa a senha da rede.

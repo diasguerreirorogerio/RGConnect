@@ -10,6 +10,7 @@
   <header class="top">
     <div class="logo">RG<span>Connect</span> <span class="muted small">administração</span></div>
     <div class="row" style="flex:0 0 auto">
+      <button id="btnTestNotify" class="secondary small hidden" title="Enviar mensagem de teste no Telegram">Testar aviso</button>
       <button id="btnAudit" class="secondary small hidden">Registro de atividades</button>
       <button id="btnLogout" class="secondary small hidden">Sair</button>
     </div>
@@ -133,6 +134,7 @@
       </div>
       <label class="check"><input id="nfJoin" type="checkbox" checked> Aceitando novos membros</label>
       <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
+      <label class="check"><input id="nfNotify" type="checkbox"> Avisar no Telegram quando máquinas desta rede ficarem offline</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
       <div id="netFormError" class="error hidden"></div>
       <div class="actions">

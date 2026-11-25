@@ -24,6 +24,7 @@
     show($('#appView'), false);
     show($('#btnLogout'), false);
     show($('#btnAudit'), false);
+    show($('#btnTestNotify'), false);
     show($('#loginView'), true);
     try {
       const cfg = await api('GET', '/api/auth/config');
@@ -59,6 +60,14 @@
     show($('#btnLogout'), true);
     show($('#btnAudit'), true);
     await loadNetworks();
+    try {
+      const n = await api('GET', '/api/admin/notifications');
+      show($('#btnTestNotify'), n.telegram);
+      $('#nfNotify').disabled = !n.telegram;
+      $('#nfNotify').parentElement.title = n.telegram
+        ? `Avisa depois de ${n.offlineMinutes} minutos offline`
+        : 'Configure TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env para ativar';
+    } catch { /* ignora */ }
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
       if (document.visibilityState === 'visible') { loadNetworks(true); if (current) loadMembers(); }
@@ -115,6 +124,7 @@
     $('#dFlags').innerHTML = [
       current.joinEnabled ? '<span class="badge">aceitando novos membros</span>' : '<span class="badge">entrada fechada</span>',
       current.requireApproval ? '<span class="badge">entrada com aprovação</span>' : '',
+      current.notifyOffline ? '<span class="badge">avisa quando fica offline</span>' : '',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
       `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
       current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
@@ -141,6 +151,8 @@
         <td class="small"><code>${esc(m.fqdn)}</code></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td style="white-space:nowrap">
+          <a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp"
+             download title="Baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</a>
           <button class="small secondary" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
           <button class="small secondary" data-rename="${esc(m.id)}" data-name="${esc(m.name)}">Renomear</button>
           <button class="small danger" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remover</button>
@@ -283,6 +295,7 @@
     $('#nfMax').value = net ? net.maxMembers : 50;
     $('#nfJoin').checked = net ? net.joinEnabled : true;
     $('#nfApproval').checked = net ? net.requireApproval : false;
+    $('#nfNotify').checked = net ? net.notifyOffline : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
     showErr($('#netFormError'), null);
     $('#dlgNet').showModal();
@@ -299,6 +312,7 @@
       maxMembers: Number($('#nfMax').value),
       joinEnabled: $('#nfJoin').checked,
       requireApproval: $('#nfApproval').checked,
+      notifyOffline: $('#nfNotify').checked,
       isSupport: $('#nfSupport').checked,
     };
     if ($('#nfPass').value) body.password = $('#nfPass').value;
@@ -404,6 +418,13 @@
     } catch (e) {
       if (!(await handleAuthError(e))) showErr($('#keyError'), e);
     }
+  });
+
+  $('#btnTestNotify').addEventListener('click', async () => {
+    try {
+      await api('POST', '/api/admin/notifications/test', {});
+      alert('Mensagem de teste enviada no Telegram.');
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
 
   // ---------- auditoria ----------

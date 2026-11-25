@@ -1,8 +1,10 @@
 import express from 'express';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, audit } from './db.js';
+import { createNotifier, createMonitor, escHtml } from './notifier.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError } from './service.js';
 import {
@@ -29,6 +31,8 @@ export function createApp(opts = {}) {
   const hs = opts.hs || createHeadscale({ baseUrl: env.HEADSCALE_URL, apiKey: env.HEADSCALE_API_KEY });
   const svc = createService({ db, hs, loginServer, publicUrl, magicDomain });
   const sessions = createSessionStore(db, env.SESSION_SECRET);
+  const notifier = opts.notifier || createNotifier({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID });
+  const monitor = createMonitor({ hs, db, notifier, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
 
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
   const joinLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 20 });
@@ -71,6 +75,28 @@ export function createApp(opts = {}) {
   });
   // App de bandeja do Windows, com o endereço do painel (e o convite, se houver) embutido no final do exe.
   const exePath = path.join(ROOT, 'clients', 'windows', 'RGConnect.exe');
+  const versionPath = path.join(ROOT, 'clients', 'windows', 'RGConnect.version');
+  let appInfoCache = null;
+  function appInfo() {
+    if (!fs.existsSync(exePath)) return null;
+    const mtime = fs.statSync(exePath).mtimeMs;
+    if (!appInfoCache || appInfoCache.mtime !== mtime) {
+      const exe = fs.readFileSync(exePath);
+      appInfoCache = {
+        mtime,
+        version: fs.existsSync(versionPath) ? fs.readFileSync(versionPath, 'utf8').trim() : '0.0.0',
+        sha256: crypto.createHash('sha256').update(exe).digest('hex'),
+        size: exe.length,
+      };
+    }
+    return appInfoCache;
+  }
+  // Versão do app Windows publicada por este servidor (usada pela atualização automática).
+  app.get('/api/public/app', (req, res) => {
+    const info = appInfo();
+    if (!info) return res.status(404).json({ error: 'App não disponível.' });
+    res.json({ version: info.version, sha256: info.sha256, size: info.size, url: '/download/RGConnect.exe' });
+  });
   app.get('/download/RGConnect.exe', (req, res) => {
     if (!fs.existsSync(exePath)) return res.status(404).type('text').send('App ainda não disponível neste servidor.');
     const invite = String(req.query.convite || '').toUpperCase();
@@ -112,6 +138,10 @@ export function createApp(opts = {}) {
         actor: `entrada:${result.hostname}`, action: result.pending ? 'join_request' : 'join', ip: req.ip,
         detail: { network: result.networkName, via: invite ? 'convite' : 'senha' },
       });
+      if (result.pending) {
+        notifier.send(`🔔 <b>${escHtml(result.hostname)}</b> pediu para entrar na rede <b>${escHtml(result.network)}</b>.\n` +
+          `Aprove em ${publicUrl}/admin`);
+      }
       res.status(result.pending ? 202 : 200).json(result);
     } catch (e) {
       if (e instanceof UserError) {
@@ -212,6 +242,12 @@ export function createApp(opts = {}) {
     res.json(m);
   }));
 
+  admin.get('/members/:nodeId/rdp', wrap(async (req, res) => {
+    const f = await svc.rdpFile(req.params.nodeId);
+    res.type('application/x-rdp')
+      .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
+      .send(f.content);
+  }));
   admin.get('/members/:nodeId/routes', wrap(async (req, res) => res.json(await svc.memberRoutes(req.params.nodeId))));
   admin.post('/members/:nodeId/routes', wrap(async (req, res) => {
     const r = await svc.addSubnet(req.params.nodeId, req.body || {});
@@ -256,6 +292,16 @@ export function createApp(opts = {}) {
     log(req, 'policy_sync');
     res.json({ ok: true });
   }));
+  admin.get('/notifications', (req, res) => res.json({
+    telegram: notifier.enabled, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
+  }));
+  admin.post('/notifications/test', wrap(async (req, res) => {
+    if (!notifier.enabled) throw new UserError('Avisos pelo Telegram não configurados no .env.');
+    const ok = await notifier.send(`🧪 Teste de aviso do RGConnect (${escHtml(publicUrl)})`);
+    if (!ok) throw new UserError('O Telegram recusou a mensagem. Confira o token e o chat id nos logs do painel.', 502);
+    res.json({ ok: true });
+  }));
+
   admin.get('/audit', (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
@@ -276,12 +322,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db };
+  return { app, svc, db, monitor, notifier };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc } = createApp();
+  const { app, svc, monitor, notifier } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -298,5 +344,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   app.listen(port, () => {
     console.log(`RGConnect painel ouvindo na porta ${port}`);
     sync();
+    if (notifier.enabled) {
+      console.log('Avisos pelo Telegram ativados.');
+      monitor.start(60000);
+    }
   });
 }

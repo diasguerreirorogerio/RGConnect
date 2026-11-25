@@ -32,6 +32,7 @@ function toNetworkDto(n) {
     isSupport: !!n.is_support,
     joinEnabled: !!n.join_enabled,
     requireApproval: !!n.require_approval,
+    notifyOffline: !!n.notify_offline,
     maxMembers: n.max_members,
     createdAt: n.created_at,
   };
@@ -114,7 +115,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     });
   }
 
-  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval = false }) {
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval = false, notifyOffline = false }) {
     name = String(name || '').trim().toLowerCase();
     if (!NETWORK_NAME_RE.test(name)) {
       throw new UserError('Nome técnico inválido: 2 a 32 caracteres, começando por letra, só letras minúsculas, números e hífen.');
@@ -128,10 +129,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     const existing = (await hs.listUsers()).find((u) => u.name === name);
     const user = existing || (await hs.createUser(name, displayName));
     const info = db.prepare(`
-      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
-      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0);
+      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0);
     await syncPolicy();
     return toNetworkDto(getNetwork(info.lastInsertRowid));
   }
@@ -144,6 +145,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     if (patch.displayName !== undefined) { fields.push('display_name = ?'); values.push(String(patch.displayName).trim().slice(0, 80) || n.name); }
     if (patch.description !== undefined) { fields.push('description = ?'); values.push(String(patch.description).slice(0, 300)); }
     if (patch.joinEnabled !== undefined) { fields.push('join_enabled = ?'); values.push(patch.joinEnabled ? 1 : 0); }
+    if (patch.notifyOffline !== undefined) { fields.push('notify_offline = ?'); values.push(patch.notifyOffline ? 1 : 0); }
     if (patch.requireApproval !== undefined) { fields.push('require_approval = ?'); values.push(patch.requireApproval ? 1 : 0); }
     if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
     if (patch.maxMembers !== undefined) {
@@ -190,6 +192,25 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     const node = (await hs.listNodes()).find((x) => String(x.id) === String(nodeId));
     if (!node) throw new UserError('Máquina não encontrada.', 404);
     return node;
+  }
+
+  /** Arquivo .rdp para abrir a Área de Trabalho Remota da máquina. */
+  async function rdpFile(nodeId) {
+    const m = toMemberDto(await findNode(nodeId), magicDomain);
+    if (!m.ipv4) throw new UserError('A máquina não tem IP na rede.', 404);
+    const lines = [
+      `full address:s:${m.ipv4}`,
+      'prompt for credentials:i:1',
+      'administrative session:i:0',
+      'screen mode id:i:2',
+      'use multimon:i:0',
+      'redirectclipboard:i:1',
+      'redirectprinters:i:0',
+      'authentication level:i:2',
+      'autoreconnection enabled:i:1',
+      `alternate full address:s:${m.ipv4}`,
+    ];
+    return { filename: `${m.name}.rdp`, content: lines.join('\r\n') + '\r\n' };
   }
 
   async function renameMember(nodeId, newName) {
@@ -440,7 +461,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
-    members, renameMember, removeMember, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    members, renameMember, removeMember, rdpFile, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };

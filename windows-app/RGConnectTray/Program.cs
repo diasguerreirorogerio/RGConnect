@@ -6,8 +6,9 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("RGConnect")]
 [assembly: System.Reflection.AssemblyProduct("RGConnect")]
 [assembly: System.Reflection.AssemblyDescription("RGConnect - rede privada estilo Hamachi")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion(RGConnectTray.AppInfo.Version + ".0")]
+[assembly: System.Reflection.AssemblyFileVersion(RGConnectTray.AppInfo.Version + ".0")]
+[assembly: System.Reflection.AssemblyInformationalVersion(RGConnectTray.AppInfo.Version)]
 
 namespace RGConnectTray
 {
@@ -20,11 +21,13 @@ namespace RGConnectTray
         static void Main(string[] args)
         {
             bool minimized = false;
+            bool updated = false;
             string invite = null;
             for (int i = 0; i < args.Length; i++)
             {
                 var a = args[i];
                 if (a == "--minimized" || a == "/minimized") minimized = true;
+                else if (a == "--updated") { updated = true; minimized = true; }
                 else if ((a == "--convite" || a == "/convite") && i + 1 < args.Length) invite = args[++i].Trim().ToUpperInvariant();
             }
 
@@ -35,11 +38,18 @@ namespace RGConnectTray
             using (var mutex = new Mutex(true, @"Local\RGConnectTray", out created))
             using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\RGConnectTray-Show"))
             {
+                if (!created && updated)
+                {
+                    // Atualização: espera a versão anterior terminar de fechar.
+                    try { created = mutex.WaitOne(20000); }
+                    catch (AbandonedMutexException) { created = true; }
+                }
                 if (!created)
                 {
                     showEvent.Set();
                     return;
                 }
+                if (updated) Updater.CleanupOld();
 
                 try { SetProcessDPIAware(); } catch { }
                 Application.EnableVisualStyles();
@@ -60,7 +70,7 @@ namespace RGConnectTray
                     catch { }
                 }
 
-                var ctx = new TrayContext(minimized, invite);
+                var ctx = new TrayContext(minimized, invite, updated);
                 var waiter = new Thread(() =>
                 {
                     while (true)

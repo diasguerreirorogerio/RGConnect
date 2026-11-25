@@ -44,6 +44,9 @@ services:
       ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
       SESSION_SECRET: ${SESSION_SECRET}
       MAGIC_DNS_DOMAIN: rgconnect.internal
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      OFFLINE_ALERT_MINUTES: ${OFFLINE_ALERT_MINUTES:-10}
       TRUST_PROXY: "1"
     volumes:
       - ./data/panel:/data

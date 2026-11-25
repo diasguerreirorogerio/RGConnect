@@ -22,5 +22,8 @@ mcs -nologo -target:winexe -optimize+ -debug- \
   RGConnectTray/*.cs
 
 cp bin/RGConnect.exe ../panel/clients/windows/RGConnect.exe
+# versão publicada pelo painel em /api/public/app (os apps instalados comparam e se atualizam)
+grep -oP 'Version = "\K[0-9.]+' RGConnectTray/AppInfo.cs > ../panel/clients/windows/RGConnect.version
+echo "versão: $(cat ../panel/clients/windows/RGConnect.version)"
 ls -l bin/RGConnect.exe
 sha256sum bin/RGConnect.exe

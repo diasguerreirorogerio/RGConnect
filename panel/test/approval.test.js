@@ -42,6 +42,15 @@ test('aprovação manual de novos membros', async () => {
     assert.equal(r.status, 410);
     hs._registerWithKey(hs.state.keys.at(-1).key, 'caixa01');
 
+    // arquivo .rdp da máquina
+    {
+      const node = hs.state.nodes.at(-1);
+      const rdp = await req('GET', `/api/admin/members/${node.id}/rdp`);
+      assert.equal(rdp.status, 200);
+      assert.match(rdp.data, /^full address:s:100\.64\.0\.\d+\r\n/);
+      assert.match(rdp.data, /prompt for credentials:i:1/);
+    }
+
     // segundo pedido: recusado
     await req('PATCH', `/api/admin/networks/${net.id}`, { maxMembers: 5 });
     r = await req('POST', '/api/join', { network: 'loja', password: 'abc123', hostname: 'caixa02' }, { admin: false });

@@ -40,6 +40,19 @@ static class StatusTest
         Check(LocalLan.IsPrivate(0xC0A80000) && !LocalLan.IsPrivate(0x08080800), "faixas privadas");
         Check(LocalLan.Detect() != null, "detecção de redes locais não falha");
 
+        Check(Updater.IsNewer("1.10.0", "1.9.3") && !Updater.IsNewer("1.2.0", "1.2.0") && !Updater.IsNewer("lixo", "1.0.0"), "comparação de versões");
+        var exe = System.Text.Encoding.ASCII.GetBytes("MZ conteudo do exe");
+        var withTrailer = new byte[exe.Length + 40];
+        Array.Copy(exe, withTrailer, exe.Length);
+        var tr = System.Text.Encoding.UTF8.GetBytes("\n#RGCONNECT-CONFIG#{\"panelUrl\":\"x\"}\n");
+        Array.Copy(tr, 0, withTrailer, exe.Length, tr.Length);
+        Array.Resize(ref withTrailer, exe.Length + tr.Length);
+        string sha;
+        using (var h = System.Security.Cryptography.SHA256.Create())
+            sha = BitConverter.ToString(h.ComputeHash(exe)).Replace("-", "").ToLowerInvariant();
+        Check(Updater.VerifyDownload(withTrailer, sha), "hash do download ignora o bloco de configuração");
+        Check(!Updater.VerifyDownload(withTrailer, new string('0', 64)), "hash errado é recusado");
+
         var off = TailscaleClient.ParseStatus("{\"BackendState\":\"NeedsLogin\",\"Self\":{\"HostName\":\"pc\"},\"Peer\":null,\"User\":null}");
         Check(!off.Connected && !off.LoggedIn, "NeedsLogin");
         var down = TailscaleClient.ParseStatus("failed to connect to local tailscaled; it doesn't appear to be running");

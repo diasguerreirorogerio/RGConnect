@@ -5,7 +5,7 @@ import { createApp } from '../src/server.js';
 import { openDb } from '../src/db.js';
 import { createMockHeadscale } from './mock-headscale.js';
 
-export async function startServer(envExtra = {}) {
+export async function startServer(envExtra = {}, extraOpts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rgc-'));
   const hs = createMockHeadscale();
   const { app, svc } = createApp({
@@ -13,7 +13,7 @@ export async function startServer(envExtra = {}) {
       HEADSCALE_URL: 'http://mock', HEADSCALE_API_KEY: 'x', LOGIN_SERVER: 'https://hs.x', PUBLIC_URL: 'http://vpn.x',
       ADMIN_USER: 'admin', ADMIN_PASSWORD: 'senha-muito-forte', SESSION_SECRET: 's', ...envExtra,
     },
-    db: openDb(dir), hs,
+    db: openDb(dir), hs, ...extraOpts,
   });
   await svc.startupSync();
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });

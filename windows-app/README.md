@@ -15,6 +15,9 @@ Aplicativo no estilo do Hamachi que fica perto do relógio do Windows.
   (o administrador aprova no painel). Também tem **Parar de compartilhar**.
 - Se a rede exigir aprovação, o app mostra "Aguardando a aprovação do administrador" e conecta sozinho quando for aprovado.
 - **Rede > Sair da rede**.
+- **Atualização automática**: o app consulta o painel 1 minuto depois de abrir e a cada 6 horas. Quando há versão nova,
+  mostra um aviso na bandeja; um clique baixa, confere o hash e reabre na versão nova, sem derrubar a conexão.
+  Também dá para procurar em **Ferramentas > Procurar atualização**.
 - Na primeira vez, instala o cliente Tailscale sozinho (pede confirmação do Windows).
 - Instala a si mesmo em `%LOCALAPPDATA%\Programs\RGConnect`, cria atalho no menu Iniciar e inicia com o Windows.
   Não precisa de administrador para isso. As ações de rede (ligar, desligar, entrar, sair) pedem a confirmação do Windows.
@@ -49,8 +52,13 @@ dotnet build RGConnectTray\RGConnectTray.csproj -c Release
 O GitHub Actions (`.github/workflows/windows-app.yml`) compila com o compilador da Microsoft a cada alteração
 nesta pasta e guarda o exe como artefato.
 
-Depois de alterar o app, rode `./build-linux.sh`, faça commit do novo `panel/clients/windows/RGConnect.exe`
-e atualize o VPS com `sudo ./scripts/atualizar.sh`.
+Para publicar uma versão nova:
+
+1. aumente `Version` em `RGConnectTray/AppInfo.cs` (ex.: 1.2.0 para 1.3.0);
+2. rode `./build-linux.sh` (gera o exe e o `RGConnect.version` em `panel/clients/windows/`);
+3. faça commit e atualize o VPS com `sudo ./scripts/atualizar.sh`.
+
+Os apps instalados percebem a versão nova sozinhos em até 6 horas.
 
 ## Arquivos
 
@@ -66,4 +74,6 @@ e atualize o VPS com `sudo ./scripts/atualizar.sh`.
 | `SelfInstall.cs` | Cópia para `%LOCALAPPDATA%\Programs\RGConnect` e atalho no menu Iniciar |
 | `Icons.cs` | Ícones desenhados em tempo de execução |
 | `Routes.cs` | Leitura das sub-redes, inclusive o formato 4via6 |
+| `Updater.cs` | Atualização automática (consulta, download, conferência do hash e troca do exe) |
+| `AppInfo.cs` | Número da versão |
 | `LocalLan.cs` | Detecção das redes locais e montagem das rotas para compartilhar |

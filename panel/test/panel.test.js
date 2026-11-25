@@ -162,6 +162,17 @@ test('fluxo completo: login, redes, entrada, isolamento, remoção', async () =>
       assert.deepEqual(cfg, { panelUrl: 'http://vpn.test', loginServer: 'https://hs.1.2.3.4.sslip.io', invite: 'ABCDEF2345' });
     }
 
+    // versão do app para a atualização automática
+    {
+      const info = (await req('GET', '/api/public/app', null, { admin: false })).data;
+      assert.match(info.version, /^\d+\.\d+\.\d+$/);
+      const res = await fetch(base + '/download/RGConnect.exe');
+      const buf = Buffer.from(await res.arrayBuffer());
+      const marker = buf.lastIndexOf(Buffer.from('\n#RGCONNECT-CONFIG#'));
+      const crypto = await import('node:crypto');
+      assert.equal(crypto.createHash('sha256').update(buf.subarray(0, marker)).digest('hex'), info.sha256);
+    }
+
     // excluir rede remove as máquinas e atualiza a política
     assert.equal((await req('DELETE', `/api/admin/networks/${lojaId}`)).status, 200);
     assert.equal(hs.state.nodes.length, 0);
