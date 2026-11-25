@@ -1,0 +1,64 @@
+name: Integração (Headscale real)
+
+# Roda o cliente e o serviço do painel contra um Headscale DE VERDADE, na mesma versão de produção
+# (HEADSCALE_VERSION do .env.example) e com a mesma configuração (headscale/config.yaml). Os outros testes usam um
+# Headscale simulado; este confere que o simulador não mente e avisa cedo se uma versão nova do Headscale mudar a API.
+# Sem filtro de caminhos, como os outros, para poder ser exigido como check obrigatório.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão do Headscale a testar (vazio = a do .env.example). Use para experimentar uma versão nova antes de trocar."
+        required: false
+        default: ""
+
+jobs:
+  headscale-real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+      - name: Versão do Headscale
+        run: |
+          v="${{ github.event.inputs.version }}"
+          [ -n "$v" ] || v="$(grep '^HEADSCALE_VERSION=' .env.example | cut -d= -f2)"
+          echo "HS_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Testando o Headscale $v"
+      - name: "Subir o Headscale (mesmas opções de produção, com sistema de arquivos somente leitura)"
+        run: |
+          mkdir -p "$RUNNER_TEMP/hs/data"
+          ./panel/test/integration/prepare-headscale.sh "$RUNNER_TEMP/hs/config.yaml"
+          docker run -d --name headscale --read-only \
+            --tmpfs /var/run/headscale \
+            -v "$RUNNER_TEMP/hs/config.yaml:/etc/headscale/config.yaml:ro" \
+            -v "$RUNNER_TEMP/hs/data:/var/lib/headscale" \
+            -p 8080:8080 \
+            "docker.io/headscale/headscale:${HS_VERSION}" serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then echo "Headscale no ar"; exit 0; fi
+            sleep 2
+          done
+          echo "O Headscale não subiu a tempo"; docker logs headscale; exit 1
+      - name: Chave de API
+        run: |
+          key="$(docker exec headscale headscale apikeys create --expiration 1d | tail -n1)"
+          echo "::add-mask::$key"
+          echo "HEADSCALE_API_KEY=$key" >> "$GITHUB_ENV"
+      - run: npm ci
+        working-directory: panel
+      - name: Testes de integração
+        working-directory: panel
+        env:
+          HEADSCALE_URL: http://127.0.0.1:8080
+        run: npm run test:integration
+      - name: Logs do Headscale (se falhou)
+        if: failure()
+        run: docker logs headscale | tail -n 80
