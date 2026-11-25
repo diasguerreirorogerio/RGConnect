@@ -49,8 +49,10 @@ No Windows, com o SDK do .NET 8:
 dotnet build RGConnectTray\RGConnectTray.csproj -c Release
 ```
 
-O GitHub Actions (`.github/workflows/windows-app.yml`) compila com o compilador da Microsoft a cada alteração
-nesta pasta e guarda o exe como artefato.
+O GitHub Actions (`.github/workflows/windows-app.yml`) faz duas coisas a cada alteração nesta pasta ou em `panel/clients/windows/`:
+compila com o compilador da Microsoft e, no job `exe-confere`, recompila com o Mono (o mesmo `build-linux.sh`) e **falha se o
+`RGConnect.exe` ou o `RGConnect.version` versionados não forem idênticos ao que o código gera**. Ou seja: se você mudar o código
+sem recompilar e fazer commit do exe, o PR fica vermelho.
 
 Para publicar uma versão nova:
 

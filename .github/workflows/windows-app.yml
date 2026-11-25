@@ -4,10 +4,13 @@ on:
   push:
     paths:
       - "windows-app/**"
+      - "panel/clients/windows/**"
       - ".github/workflows/windows-app.yml"
   pull_request:
     paths:
       - "windows-app/**"
+      - "panel/clients/windows/**"
+      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
 
 jobs:
@@ -24,3 +27,29 @@ jobs:
         with:
           name: RGConnect-exe
           path: windows-app/RGConnectTray/bin/Release/net48/RGConnect.exe
+
+  # Garante que o RGConnect.exe versionado em panel/clients/windows é exatamente o que o código-fonte gera.
+  # A compilação com o Mono é determinística: o mesmo código produz o mesmo exe, byte a byte.
+  exe-confere:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar o Mono
+        run: sudo apt-get update && sudo apt-get install -y mono-devel
+      - name: Testes do núcleo do app
+        run: ./windows-app/tests/run.sh
+      - name: Compilar com build-linux.sh
+        run: ./windows-app/build-linux.sh
+      - name: O exe e a versão versionados batem com o código?
+        run: |
+          if ! git diff --exit-code --stat -- panel/clients/windows/; then
+            echo "::error::panel/clients/windows/RGConnect.exe ou RGConnect.version não corresponde ao código-fonte. Rode windows-app/build-linux.sh e faça commit do resultado (e suba a versão em AppInfo.cs se o app mudou)."
+            exit 1
+          fi
+          echo "sha256: $(sha256sum windows-app/bin/RGConnect.exe)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RGConnect-exe-mono
+          path: |
+            windows-app/bin/RGConnect.exe
+            panel/clients/windows/RGConnect.version
