@@ -298,6 +298,21 @@ faz um teste de envio. Detalhes importantes:
 - Se o envio falhar, o backup local continua valendo e, com o Telegram configurado, você recebe um aviso.
 - O `./scripts/diagnostico.sh` avisa se o último envio externo tem mais de 2 dias, ou se o backup externo não está configurado.
 
+**Verificar que o backup externo abre.** Um backup que ninguém testou é uma esperança. O `backup-verificar.sh` não toca nos dados
+do VPS: baixa o backup para uma pasta temporária, confere e apaga.
+
+```bash
+sudo ./scripts/backup-verificar.sh --sem-chave   # rápido (pode ir no cron): o mais recente existe, é recente, tem tamanho
+                                                  # plausível e é um arquivo age. NÃO abre o arquivo.
+sudo ./scripts/backup-verificar.sh               # completo, uma vez por mês: baixa, abre e confere o conteúdo
+```
+
+O modo completo pede a chave privada: **cole-a no terminal** (ela não é gravada em disco) e aperte Ctrl+D. Ele confere que o
+arquivo abre, que o conteúdo não está corrompido, que tem o `.env`, o banco e a chave do Headscale e o banco do painel, que os
+dois bancos SQLite estão íntegros (`PRAGMA integrity_check`) e que o `.env` tem as chaves essenciais (sem mostrar nenhum valor).
+O `diagnostico.sh` avisa se faz mais de 45 dias que o backup externo não é verificado por inteiro. O modo rápido não detecta
+um arquivo corrompido por dentro (só o completo detecta); por isso existem os dois.
+
 **Restaurar de um backup externo** (por exemplo num VPS novo, depois de instalar com `./install.sh`):
 
 ```bash
@@ -305,6 +320,32 @@ rclone copy nuvem:rgconnect-backups/rgconnect-AAAAMMDD-HHMMSS.tar.gz.age .
 # coloque a chave privada num arquivo (ex.: chave.txt) e restaure:
 AGE_IDENTITY=chave.txt sudo -E ./scripts/restaurar.sh rgconnect-AAAAMMDD-HHMMSS.tar.gz.age
 ```
+
+### Monitoramento externo: avisa quando o VPS inteiro cai
+
+Todos os avisos do Telegram partem do próprio painel: se o VPS desligar ou perder a rede, ninguém avisa nada. Um serviço
+externo de *heartbeat* (por exemplo [healthchecks.io](https://healthchecks.io) ou o *push monitor* do Uptime Kuma) resolve:
+o VPS "bate" no endereço dele a cada 5 minutos, e quando as batidas param o serviço alerta você (Telegram, e-mail etc.).
+
+```bash
+sudo ./scripts/monitor-configurar.sh
+```
+
+No serviço, crie **dois checks** e copie o endereço de aviso (ping) de cada um:
+
+| Check | Período | Tolerância | Variável no `.env` |
+|---|---|---|---|
+| VPS e painel | 5 minutos | 10 minutos | `HEARTBEAT_URL` |
+| Backup diário | 1 dia | 6 horas | `BACKUP_HEARTBEAT_URL` |
+
+- O `heartbeat.sh` só avisa "tudo bem" quando **tudo** passa: Headscale e painel saudáveis no Docker, o painel respondendo por HTTPS
+  no endereço público (Caddy, certificado e painel juntos) e disco abaixo de 90% (`HEARTBEAT_DISK_MAX_PERCENT`). Se algo falha, ele
+  fica em silêncio (e avisa `HEARTBEAT_FAIL_URL`, se você informar um), e o serviço alerta.
+- O `backup.sh` avisa `BACKUP_HEARTBEAT_URL` só quando o backup (e o envio externo, se houver) deu certo. Se o backup parar de
+  rodar ou de chegar à nuvem, o alerta vem do serviço.
+- O assistente também agenda o heartbeat (a cada 5 minutos) e, se faltar, o backup diário das 3h, em `/etc/cron.d/`, e faz um teste real.
+- O endereço de aviso costuma carregar um token: os scripts nunca o mostram na saída nem nos erros. Trate-o como senha.
+- Se o VPS não alcança o próprio endereço público (alguns provedores bloqueiam), ponha `HEARTBEAT_CHECK_PUBLIC=0` no `.env`.
 
 ### Trocar a versão do Headscale
 
