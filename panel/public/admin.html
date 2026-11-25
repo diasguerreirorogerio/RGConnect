@@ -99,6 +99,7 @@
             <div class="row" style="align-items:center">
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnStale" class="secondary small admin-only">Limpar antigas</button>
                 <button id="btnRefresh" class="secondary small">Atualizar</button>
               </div>
             </div>
@@ -177,6 +178,32 @@
         <button type="button" class="secondary" data-close>Cancelar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlgStale" style="max-width:720px">
+    <h2>Limpar máquinas antigas de <span id="stName"></span></h2>
+    <p class="small muted">Máquinas que estão offline há muito tempo continuam ocupando vaga no limite de membros da rede.
+      Escolha o prazo, confira a lista e marque o que remover. Quem for removido precisa entrar de novo.</p>
+    <div class="row" style="align-items:end">
+      <div style="flex:0 1 200px"><label for="stDays">Offline há pelo menos (dias)</label>
+        <input id="stDays" type="number" min="7" max="3650" value="30"></div>
+      <div style="flex:0 0 auto"><button type="button" id="stSearch" class="secondary">Buscar</button></div>
+    </div>
+    <div id="stResult" class="hidden">
+      <p id="stSummary" class="small muted"></p>
+      <label class="check"><input id="stAll" type="checkbox"> Marcar todas</label>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Máquina</th><th>IP</th><th>Último contato</th><th>Aviso</th></tr></thead>
+          <tbody id="stRows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="stError" class="error hidden"></div>
+    <div class="actions">
+      <button type="button" id="stRemove" class="danger" disabled>Remover selecionadas</button>
+      <button type="button" class="secondary" data-close>Fechar</button>
+    </div>
   </dialog>
 
   <dialog id="dlgKey">

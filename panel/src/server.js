@@ -297,6 +297,17 @@ export function createApp(opts = {}) {
     res.json(m);
   }));
 
+  // limpeza de máquinas offline há muito tempo (primeiro lista, depois o administrador escolhe o que remover)
+  admin.get('/networks/:id/stale', adminOnly, wrap(async (req, res) => {
+    res.json(await svc.staleMembers(Number(req.params.id), req.query.days));
+  }));
+  admin.post('/networks/:id/stale/remove', adminOnly, wrap(async (req, res) => {
+    const { days, ids } = req.body || {};
+    const r = await svc.cleanupStale(Number(req.params.id), days, ids);
+    log(req, 'stale_cleanup', { network: req.params.id, days, removed: r.removed.map((m) => m.name), skipped: r.skipped.length });
+    res.json(r);
+  }));
+
   admin.get('/members/:nodeId/rdp', wrap(async (req, res) => {
     const f = await svc.rdpFile(req.params.nodeId);
     res.type('application/x-rdp')

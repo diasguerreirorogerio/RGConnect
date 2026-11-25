@@ -326,6 +326,69 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     return toMemberDto(node, magicDomain);
   }
 
+  // ---------- limpeza de máquinas antigas ----------
+
+  const DAY_MS = 86400e3;
+  const validTime = (iso) => {
+    const t = Date.parse(iso || '');
+    // o Headscale usa 0001-01-01 para "nunca": não é uma data confiável
+    return Number.isNaN(t) || new Date(t).getFullYear() < 2000 ? null : t;
+  };
+
+  function parseStaleDays(days) {
+    const d = Number(days);
+    if (!Number.isInteger(d) || d < 7 || d > 3650) throw new UserError('Informe de 7 a 3650 dias.');
+    return d;
+  }
+
+  /** Offline há pelo menos N dias (desde o último contato; sem contato, desde que foi criada). Sem data confiável, nunca é antiga. */
+  function staleSince(node, days, now) {
+    if (node.online) return null;
+    const ref = validTime(node.lastSeen) ?? validTime(node.createdAt);
+    if (ref === null || now - ref < days * DAY_MS) return null;
+    return Math.floor((now - ref) / DAY_MS);
+  }
+
+  async function staleNodes(networkId, days, now = Date.now()) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    days = parseStaleDays(days);
+    const out = [];
+    for (const node of await hs.listNodes(n.name)) {
+      const d = staleSince(node, days, now);
+      if (d !== null) out.push({ node, daysOffline: d });
+    }
+    return out.sort((a, b) => b.daysOffline - a.daysOffline);
+  }
+
+  async function staleMembers(networkId, days) {
+    const list = await staleNodes(networkId, days);
+    return {
+      days: Number(days),
+      machines: list.map(({ node, daysOffline }) => ({
+        ...toMemberDto(node, magicDomain),
+        daysOffline,
+        servesSubnets: (node.approvedRoutes || []).some((r) => !isExitRoute(r)),
+      })),
+    };
+  }
+
+  /** Remove só as máquinas pedidas que continuam antigas agora (uma que voltou ao ar nesse meio tempo é preservada). */
+  async function cleanupStale(networkId, days, ids) {
+    if (!Array.isArray(ids) || !ids.length) throw new UserError('Escolha ao menos uma máquina.');
+    if (ids.length > 500) throw new UserError('Máquinas demais de uma vez.');
+    const stale = new Map((await staleNodes(networkId, days)).map(({ node }) => [String(node.id), node]));
+    const removed = [];
+    const skipped = [];
+    for (const raw of ids) {
+      const id = String(raw);
+      const node = stale.get(id);
+      if (!node) { skipped.push({ id, reason: 'não está mais offline há tanto tempo, ou não é desta rede' }); continue; }
+      removed.push(await removeMember(id));
+    }
+    return { removed: removed.map((m) => ({ id: m.id, name: m.name })), skipped };
+  }
+
   // ---------- convites ----------
 
   function listInvites(networkId) {
@@ -500,7 +563,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
-    members, renameMember, removeMember, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    members, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };
