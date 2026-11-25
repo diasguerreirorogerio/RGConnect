@@ -226,6 +226,11 @@ mostra quem fez cada ação. Os papéis são:
 
 - O 2FA (aplicativo autenticador) pode ser exigido por usuário. O segredo aparece uma única vez, ao criar ou redefinir.
 - Desativar ou remover um usuário encerra a sessão dele na hora.
+- Trocar a senha ou o 2FA de uma conta **encerra as outras sessões dela** (outros navegadores e aparelhos); só a de quem fez a troca
+  continua. Se um administrador redefine a senha de alguém, todas as sessões dessa conta caem. Desativar também derruba as sessões,
+  e elas não voltam a valer se a conta for reativada.
+- Um administrador **não desativa, rebaixa nem remove a própria conta** pelo painel (evita se trancar para fora por engano):
+  peça a outro administrador. Desativar, rebaixar ou remover outra conta pede confirmação. O dono do `.env` nunca é afetado por essas ações.
 - Cada usuário troca a própria senha em **Minha senha**. A conta dona (`ADMIN_USER` do `.env`) continua sendo
   administrada pelo `.env` e não pode ser removida pelo painel.
 

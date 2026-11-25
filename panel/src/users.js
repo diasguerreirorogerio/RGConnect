@@ -82,6 +82,12 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     return { username: u.username, role: u.role, owner: false };
   }
 
+  /** Encerra as sessões abertas de uma conta (menos, se informada, a sessão atual de quem está fazendo a troca). */
+  function endSessions(username, exceptSessionId = null) {
+    if (exceptSessionId) db.prepare('DELETE FROM sessions WHERE username = ? AND id != ?').run(username, String(exceptSessionId));
+    else db.prepare('DELETE FROM sessions WHERE username = ?').run(username);
+  }
+
   /** Papel atual de uma sessão (conta desativada ou removida perde o acesso na hora). */
   function roleOf(username) {
     if (username === ownerUser) return 'admin';
@@ -116,9 +122,19 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     return { ...u, totpSecret: secret, totpUri: secret ? `otpauth://totp/RGConnect:${name}?secret=${secret}&issuer=RGConnect` : null };
   }
 
-  function update(id, { displayName, role, disabled, password, resetTotp, removeTotp }) {
+  /**
+   * ctx = { actor, sessionId }: quem está alterando e a sessão dele. Ninguém desativa, rebaixa ou remove a própria conta
+   * pelo painel (evita se trancar para fora por engano; peça a outro administrador). Trocar senha ou 2FA, ou desativar,
+   * encerra as sessões da conta: a sessão antiga não pode continuar valendo (nem voltar a valer se a conta for reativada).
+   */
+  function update(id, { displayName, role, disabled, password, resetTotp, removeTotp }, ctx = {}) {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
     if (!u) throw new AuthError('Usuário não encontrado.', 404);
+    const self = !!ctx.actor && ctx.actor === u.username;
+    if (self && disabled) throw new AuthError('Você não pode desativar a própria conta. Peça a outro administrador.', 409);
+    if (self && role !== undefined && role !== 'admin' && u.role === 'admin') {
+      throw new AuthError('Você não pode rebaixar a própria conta. Peça a outro administrador.', 409);
+    }
     const sets = [];
     const vals = [];
     if (displayName !== undefined) { sets.push('display_name = ?'); vals.push(String(displayName).slice(0, 80)); }
@@ -132,26 +148,31 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     if (resetTotp) { secret = newTotpSecret(); sets.push('totp_secret = ?'); vals.push(secret); }
     else if (removeTotp) { sets.push('totp_secret = NULL'); }
     if (sets.length) db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, u.id);
+    // Quem troca a própria senha/2FA mantém a sessão atual; as outras (outros navegadores) caem.
+    if (password || resetTotp || removeTotp || disabled) endSessions(u.username, self && !disabled ? ctx.sessionId : null);
     const out = dto(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id));
     if (secret) Object.assign(out, { totpSecret: secret, totpUri: `otpauth://totp/RGConnect:${u.username}?secret=${secret}&issuer=RGConnect` });
     return out;
   }
 
-  function remove(id) {
+  function remove(id, ctx = {}) {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
     if (!u) throw new AuthError('Usuário não encontrado.', 404);
+    if (ctx.actor && ctx.actor === u.username) throw new AuthError('Você não pode remover a própria conta. Peça a outro administrador.', 409);
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
     db.prepare('DELETE FROM sessions WHERE username = ?').run(u.username);
     db.prepare('DELETE FROM totp_used WHERE username = ?').run(u.username);
     return dto(u);
   }
 
-  function changeOwnPassword(username, current, next) {
+  function changeOwnPassword(username, current, next, keepSessionId = null) {
     if (username === ownerUser) throw new AuthError('A senha do dono é definida no .env do servidor (ADMIN_PASSWORD).');
     const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
     if (!u || !verifyPassword(String(current || ''), u.password_hash)) throw new AuthError('Senha atual incorreta.', 403);
     validatePassword(next);
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(String(next)), u.id);
+    // Quem tinha a senha antiga (outro navegador, sessão roubada) é desconectado; a sessão de quem trocou continua.
+    endSessions(u.username, keepSessionId);
   }
 
   return { authenticate, roleOf, list, create, update, remove, changeOwnPassword };

@@ -563,11 +563,11 @@
 
   async function loadUsers() {
     const list = await api('GET', '/api/admin/users');
-    $('#userRows').innerHTML = list.map((u) => `
+    $('#userRows').innerHTML = list.map((u) => { const mine = u.username === me.username; return `
       <tr${u.disabled ? ' style="opacity:.55"' : ''}>
         <td><b>${esc(u.username)}</b>${u.displayName ? `<br><span class="small muted">${esc(u.displayName)}</span>` : ''}
           ${u.disabled ? '<br><span class="badge">desativado</span>' : ''}</td>
-        <td>${u.owner ? 'Administrador (dono)' : `<select data-user-role="${u.id}">
+        <td>${u.owner ? 'Administrador (dono)' : `<select data-user-role="${u.id}"${mine ? ' disabled title="Você não pode rebaixar a própria conta. Peça a outro administrador."' : ''}>
           ${Object.entries(roleNames).map(([k, v]) => `<option value="${k}"${u.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
         <td class="small">${u.totp ? 'sim' : 'não'}</td>
         <td class="small">${u.owner ? '-' : esc(u.lastLogin ? fmtDate(u.lastLogin.replace(' ', 'T') + 'Z') : 'nunca')}</td>
@@ -575,9 +575,9 @@
           <button class="small secondary" data-user-pass="${u.id}" data-name="${esc(u.username)}">Nova senha</button>
           <button class="small secondary" data-user-totp="${u.id}" data-name="${esc(u.username)}">${u.totp ? 'Redefinir 2FA' : 'Ativar 2FA'}</button>
           ${u.totp ? `<button class="small secondary" data-user-nototp="${u.id}" data-name="${esc(u.username)}">Tirar 2FA</button>` : ''}
-          <button class="small secondary" data-user-toggle="${u.id}" data-disabled="${u.disabled ? 1 : 0}">${u.disabled ? 'Reativar' : 'Desativar'}</button>
-          <button class="small danger" data-user-del="${u.id}" data-name="${esc(u.username)}">Remover</button>`}</td>
-      </tr>`).join('');
+          <button class="small secondary" data-user-toggle="${u.id}" data-disabled="${u.disabled ? 1 : 0}" data-name="${esc(u.username)}" data-admin="${u.role === 'admin' ? 1 : 0}"${mine ? ' disabled title="Você não pode desativar a própria conta. Peça a outro administrador."' : ''}>${u.disabled ? 'Reativar' : 'Desativar'}</button>
+          <button class="small danger" data-user-del="${u.id}" data-name="${esc(u.username)}" data-admin="${u.role === 'admin' ? 1 : 0}"${mine ? ' disabled title="Você não pode remover a própria conta. Peça a outro administrador."' : ''}>Remover</button>`}</td>
+      </tr>`; }).join('');
   }
 
   function showTotp(u) {
@@ -614,6 +614,7 @@
   $('#userRows').addEventListener('change', async (ev) => {
     const sel = ev.target.closest('[data-user-role]');
     if (!sel) return;
+    if (sel.value !== 'admin' && !confirm('Rebaixar este administrador para técnico? Ele perde o acesso às ações de administrador na hora.')) { loadUsers(); return; }
     try { await api('PATCH', `/api/admin/users/${sel.dataset.userRole}`, { role: sel.value }); }
     catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
     loadUsers();
@@ -627,17 +628,19 @@
         const p = prompt(`Nova senha para ${b.dataset.name} (mín. 10 caracteres):`);
         if (!p) return;
         await api('PATCH', `/api/admin/users/${b.dataset.userPass}`, { password: p });
-        alert('Senha alterada.');
+        alert('Senha alterada. As sessões abertas dessa conta foram encerradas: ela precisa entrar de novo.');
       } else if (b.dataset.userTotp) {
-        if (!confirm(`Gerar um novo segredo de 2FA para ${b.dataset.name}? O código antigo deixa de valer.`)) return;
+        if (!confirm(`Gerar um novo segredo de 2FA para ${b.dataset.name}? O código antigo deixa de valer e as sessões abertas dessa conta são encerradas.`)) return;
         showTotp(await api('PATCH', `/api/admin/users/${b.dataset.userTotp}`, { resetTotp: true }));
       } else if (b.dataset.userNototp) {
         if (!confirm(`Tirar o 2FA de ${b.dataset.name}?`)) return;
         await api('PATCH', `/api/admin/users/${b.dataset.userNototp}`, { removeTotp: true });
       } else if (b.dataset.userToggle) {
-        await api('PATCH', `/api/admin/users/${b.dataset.userToggle}`, { disabled: b.dataset.disabled !== '1' });
+        const disabling = b.dataset.disabled !== '1';
+        if (disabling && !confirm(`Desativar ${b.dataset.name}?${b.dataset.admin === '1' ? ' É um administrador.' : ''} Ele é desconectado na hora.`)) return;
+        await api('PATCH', `/api/admin/users/${b.dataset.userToggle}`, { disabled: disabling });
       } else if (b.dataset.userDel) {
-        if (!confirm(`Remover o usuário ${b.dataset.name}? Ele perde o acesso na hora.`)) return;
+        if (!confirm(`Remover o usuário ${b.dataset.name}?${b.dataset.admin === '1' ? ' É um administrador.' : ''} Ele perde o acesso na hora e isso não tem volta.`)) return;
         await api('DELETE', `/api/admin/users/${b.dataset.userDel}`);
       } else return;
       await loadUsers();
@@ -656,7 +659,7 @@
       if ($('#mpNew').value !== $('#mpNew2').value) throw new Error('As senhas novas não são iguais.');
       await api('POST', '/api/admin/me/password', { current: $('#mpCurrent').value, password: $('#mpNew').value });
       $('#dlgMyPass').close();
-      alert('Senha alterada.');
+      alert('Senha alterada. Seus outros navegadores e aparelhos foram desconectados.');
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#myPassError'), e); }
   });
 
