@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers.js';
 import { toVia } from '../src/routes.js';
+import { totpCode, totpStep } from '../src/auth.js';
 
 const SENHA = 'senha-da-rede-1';
 
@@ -108,5 +109,49 @@ test('sem TRUST_PROXY o cabeçalho X-Forwarded-For é ignorado (não dá para fu
       { admin: false, headers: { 'X-Forwarded-For': `203.0.113.${i}` } });
     for (let i = 1; i <= 10; i++) assert.equal((await bad(i)).status, 401);
     assert.equal((await bad(99)).status, 429);
+  } finally { close(); }
+});
+
+test('totpStep identifica a janela do código', () => {
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const t = 1_700_000_000_000;
+  const step = Math.floor(t / 1000 / 30);
+  assert.equal(totpStep(secret, totpCode(secret, t), t), step);
+  assert.equal(totpStep(secret, totpCode(secret, t + 30000), t), step + 1);
+  assert.equal(totpStep(secret, totpCode(secret, t - 30000), t), step - 1);
+  assert.equal(totpStep(secret, totpCode(secret, t + 90000), t), null);
+  assert.equal(totpStep(secret, 'abc', t), null);
+});
+
+test('código TOTP do dono não vale duas vezes', async () => {
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const { req, close } = await startServer({ ADMIN_TOTP_SECRET: secret });
+  try {
+    const login = (totp, password = 'senha-muito-forte') => req('POST', '/api/auth/login', { username: 'admin', password, totp });
+    const code = totpCode(secret);
+    // senha errada com código certo: não consome o código
+    assert.equal((await login(code, 'errada')).status, 401);
+    assert.equal((await login(code)).status, 200);
+    // mesmo código de novo (por exemplo, visto por cima do ombro): recusado
+    const again = await login(code);
+    assert.equal(again.status, 401);
+    assert.equal(again.data.needTotp, true);
+    assert.match(again.data.error, /já foi usado/);
+    // um código de passo anterior também não volta
+    assert.equal((await login(totpCode(secret, Date.now() - 30000))).status, 401);
+    // o próximo passo ainda é aceito
+    assert.equal((await login(totpCode(secret, Date.now() + 30000))).status, 200);
+  } finally { close(); }
+});
+
+test('código TOTP de técnico não vale duas vezes', async () => {
+  const { req, login, close } = await startServer();
+  try {
+    await login();
+    const created = (await req('POST', '/api/admin/users', { username: 'joao', password: 'senha-do-joao-1', totp: true })).data;
+    const code = totpCode(created.totpSecret);
+    const tryLogin = (totp) => req('POST', '/api/auth/login', { username: 'joao', password: 'senha-do-joao-1', totp });
+    assert.equal((await tryLogin(code)).status, 200);
+    assert.equal((await tryLogin(code)).status, 401);
   } finally { close(); }
 });
