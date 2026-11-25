@@ -1,0 +1,23 @@
+name: Scripts
+
+# Sem filtro de caminhos, como os outros: pode ser exigido como check obrigatório.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar age, rclone e shellcheck
+        run: sudo apt-get update && sudo apt-get install -y age rclone shellcheck
+      - name: shellcheck (avisos e erros)
+        run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/restaurar.sh scripts/testes/backup-externo.test.sh
+      - name: Sintaxe dos demais scripts
+        run: bash -n scripts/diagnostico.sh && bash -n scripts/atualizar.sh && bash -n install.sh
+      # Como root, igual ao uso no VPS (sudo): o configurar exige root e o restaurar faz chown para o usuário 1000.
+      - name: Testes do backup externo
+        run: sudo -E env "PATH=$PATH" ./scripts/testes/backup-externo.test.sh
