@@ -8,13 +8,14 @@ import { createMockHeadscale } from './mock-headscale.js';
 export async function startServer(envExtra = {}, extraOpts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rgc-'));
   const hs = createMockHeadscale();
-  const { app, svc } = createApp({
+  const parts = createApp({
     env: {
       HEADSCALE_URL: 'http://mock', HEADSCALE_API_KEY: 'x', LOGIN_SERVER: 'https://hs.x', PUBLIC_URL: 'http://vpn.x',
       ADMIN_USER: 'admin', ADMIN_PASSWORD: 'senha-muito-forte', SESSION_SECRET: 's', ...envExtra,
     },
     db: openDb(dir), hs, ...extraOpts,
   });
+  const { app, svc } = parts;
   await svc.startupSync();
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -36,5 +37,5 @@ export async function startServer(envExtra = {}, extraOpts = {}) {
     return { status: res.status, data };
   };
   const login = () => req('POST', '/api/auth/login', { username: 'admin', password: 'senha-muito-forte' });
-  return { hs, req, base, login, dir, close: () => server.close() };
+  return { hs, req, base, login, dir, parts, close: () => server.close() };
 }

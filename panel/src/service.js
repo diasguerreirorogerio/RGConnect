@@ -553,6 +553,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       return {
         pending: true,
         requestId: Number(info.lastInsertRowid),
+        networkId: n.id,
         token,
         network: n.display_name,
         networkName: n.name,
@@ -599,6 +600,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   function decideJoinRequest(networkId, requestId, approve, actor) {
     const r = db.prepare(`SELECT * FROM join_requests WHERE id = ? AND network_id = ?`).get(requestId, networkId);
     if (!r || r.status !== 'pending') throw new UserError('Pedido não encontrado ou já decidido.', 404);
+    // pedidos expiram em 24 horas (a lista do painel já os esconde; o Telegram pode mostrar um botão antigo)
+    if (db.prepare(`SELECT created_at < datetime('now', '-1 day') AS expired FROM join_requests WHERE id = ?`).get(r.id).expired) {
+      throw new UserError('Este pedido expirou. A máquina precisa pedir de novo.', 410);
+    }
     db.prepare(`UPDATE join_requests SET status = ?, decided_at = datetime('now'), decided_by = ? WHERE id = ?`)
       .run(approve ? 'approved' : 'rejected', actor, r.id);
     db.prepare(`DELETE FROM join_requests WHERE created_at < datetime('now', '-7 days')`).run();
