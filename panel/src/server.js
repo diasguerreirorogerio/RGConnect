@@ -256,7 +256,7 @@ export function createApp(opts = {}) {
   }));
   admin.post('/me/password', (req, res) => {
     const { current, password } = req.body || {};
-    users.changeOwnPassword(req.admin.username, current, password);
+    users.changeOwnPassword(req.admin.username, current, password, req.admin.id);
     log(req, 'password_change');
     res.json({ ok: true });
   });
@@ -269,13 +269,13 @@ export function createApp(opts = {}) {
     res.status(201).json(u);
   });
   admin.patch('/users/:id', adminOnly, (req, res) => {
-    const u = users.update(req.params.id, req.body || {});
+    const u = users.update(req.params.id, req.body || {}, { actor: req.admin.username, sessionId: req.admin.id });
     const { password, ...rest } = req.body || {};
     log(req, 'user_update', { username: u.username, ...rest, passwordChanged: !!password });
     res.json(u);
   });
   admin.delete('/users/:id', adminOnly, (req, res) => {
-    const u = users.remove(req.params.id);
+    const u = users.remove(req.params.id, { actor: req.admin.username });
     log(req, 'user_delete', { username: u.username });
     res.json({ ok: true });
   });
