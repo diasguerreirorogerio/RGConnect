@@ -18,5 +18,6 @@ jobs:
         run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/restaurar.sh scripts/testes/backup-externo.test.sh
       - name: Sintaxe dos demais scripts
         run: bash -n scripts/diagnostico.sh && bash -n scripts/atualizar.sh && bash -n install.sh
+      # Como root, igual ao uso no VPS (sudo): o configurar exige root e o restaurar faz chown para o usuário 1000.
       - name: Testes do backup externo
-        run: ./scripts/testes/backup-externo.test.sh
+        run: sudo -E env "PATH=$PATH" ./scripts/testes/backup-externo.test.sh

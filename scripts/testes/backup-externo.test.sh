@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Testa o backup externo (backup-externo.sh e backup-configurar.sh) com um destino rclone local e chaves age de teste.
-# Precisa de: age, rclone.   Uso: ./scripts/testes/backup-externo.test.sh
+# Precisa de: age, rclone e de root (os scripts reais rodam com sudo).   Uso: sudo ./scripts/testes/backup-externo.test.sh
 set -uo pipefail
+[[ $EUID -eq 0 ]] || { echo "Rode como root (sudo): os scripts testados exigem root." >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 fails=0
 check() { if [[ "$1" == "0" ]]; then echo "ok   $2"; else echo "FAIL $2"; fails=$((fails + 1)); fi; }
