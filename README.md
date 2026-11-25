@@ -9,6 +9,8 @@ e passam a se enxergar como se estivessem na mesma rede local. Cada máquina rec
 Pensado para **suporte e acesso remoto**: acessar PCs de clientes por RDP, VNC ou AnyDesk direto,
 conectar no PostgreSQL de uma loja, abrir pastas compartilhadas etc.
 
+> **Operando o servidor?** O [guia de operação](docs/OPERACAO.md) tem a rotina, o que fazer quando algo para e como restaurar tudo num VPS novo.
+
 ## Como funciona
 
 | Peça | O que faz |
@@ -391,7 +393,8 @@ panel/                    painel (Node.js 22, Express, SQLite embutido)
   clients/windows/        script PowerShell (/entrar.ps1) e RGConnect.exe (/download/RGConnect.exe)
   clients/linux/          script de entrada para Linux (servido em /entrar.sh)
   test/                   testes automatizados (npm test)
-scripts/                  backup (local e externo), restauração, atualização, diagnóstico e 2FA
+scripts/                  backup (local e externo), restauração, monitoramento, atualização, diagnóstico e 2FA
+docs/                     guia de operação (rotina, emergências, restauração)
 windows-app/              código do app de bandeja para Windows (C#, .NET Framework 4.8)
 ```
 
