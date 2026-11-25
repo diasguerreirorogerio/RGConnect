@@ -18,3 +18,8 @@ trap - EXIT
 chmod 600 "$file"
 find backups -name 'rgconnect-*.tar.gz' -mtime +"$KEEP_DAYS" -delete
 echo "Backup criado: $file"
+
+# Cópia para fora do VPS (criptografada), se configurada no .env. Uma falha aqui não apaga o backup local.
+if grep -q '^BACKUP_REMOTE=.\+' .env 2>/dev/null; then
+  ./scripts/backup-externo.sh "$file" || echo "AVISO: o backup local foi criado, mas o envio externo falhou." >&2
+fi

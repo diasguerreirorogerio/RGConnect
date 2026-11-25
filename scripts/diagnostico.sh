@@ -93,6 +93,13 @@ section "Recursos"
 echo "  disco livre: $(df -h . | awk 'NR==2 {print $4}')   memória disponível: $(free -h | awk '/Mem:/ {print $7}')"
 last_backup="$(ls -1t backups/rgconnect-*.tar.gz 2>/dev/null | head -n1)"
 [[ -n "$last_backup" ]] && pass "último backup: $last_backup" || note "nenhum backup ainda (sudo ./scripts/backup.sh)"
+if [[ -n "${BACKUP_REMOTE:-}" ]]; then
+  if [[ -f backups/.ultimo-externo ]]; then
+    age_h=$(( ($(date +%s) - $(cat backups/.ultimo-externo)) / 3600 ))
+    if [[ $age_h -le 48 ]]; then pass "backup externo para $BACKUP_REMOTE: último envio há ${age_h}h"
+    else bad "último backup externo há ${age_h}h (mais de 2 dias)"; hint "sudo ./scripts/backup-externo.sh e veja o erro"; fi
+  else note "backup externo configurado ($BACKUP_REMOTE), mas nenhum envio ainda"; hint "sudo ./scripts/backup-externo.sh"; fi
+else note "backup externo não configurado: se o VPS morrer, as chaves do servidor se perdem"; hint "sudo ./scripts/backup-configurar.sh"; fi
 
 printf '\nResumo: %d OK, %d atenção, %d falha(s)\n' "$ok" "$warn" "$fail"
 [[ $fail -eq 0 ]]

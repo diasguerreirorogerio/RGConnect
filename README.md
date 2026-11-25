@@ -249,6 +249,37 @@ echo '0 3 * * * root /opt/rgconnect/scripts/backup.sh' | sudo tee /etc/cron.d/rg
 **Guarde os backups fora do VPS.** Eles contêm as chaves do servidor: sem elas, todas as máquinas
 precisariam entrar de novo.
 
+### Backup externo (recomendado)
+
+O backup diário pode ser copiado automaticamente para fora do VPS (Google Drive, Backblaze B2, OneDrive, S3 etc., tudo
+que o [rclone](https://rclone.org) suporta). O arquivo é **criptografado com [age](https://github.com/FiloSottile/age)
+antes de sair do VPS**, porque contém as chaves do servidor.
+
+```bash
+sudo ./scripts/backup-configurar.sh
+```
+
+O assistente instala `age` e `rclone` se faltarem, ajuda a criar o destino do rclone, gera a chave de criptografia e
+faz um teste de envio. Detalhes importantes:
+
+- **A chave privada é mostrada uma única vez e apagada do VPS.** No `.env` fica só a chave pública (`BACKUP_AGE_RECIPIENT`).
+  Guarde a chave privada no seu gerenciador de senhas e em outro lugar seguro, **fora** do VPS e fora do destino dos backups.
+  Se você perdê-la, os backups externos não abrem mais.
+- Sem chave pública configurada, o envio **recusa** subir o backup (nunca vai em texto claro).
+- Depois de cada `./scripts/backup.sh` (inclusive o cron das 3h e o `atualizar.sh`), o arquivo vai para o destino e é
+  conferido pelo tamanho. Os antigos são apagados do destino depois de `BACKUP_REMOTE_KEEP_DAYS` dias (padrão 30), só depois
+  de um envio confirmado.
+- Se o envio falhar, o backup local continua valendo e, com o Telegram configurado, você recebe um aviso.
+- O `./scripts/diagnostico.sh` avisa se o último envio externo tem mais de 2 dias, ou se o backup externo não está configurado.
+
+**Restaurar de um backup externo** (por exemplo num VPS novo, depois de instalar com `./install.sh`):
+
+```bash
+rclone copy nuvem:rgconnect-backups/rgconnect-AAAAMMDD-HHMMSS.tar.gz.age .
+# coloque a chave privada num arquivo (ex.: chave.txt) e restaure:
+AGE_IDENTITY=chave.txt sudo -E ./scripts/restaurar.sh rgconnect-AAAAMMDD-HHMMSS.tar.gz.age
+```
+
 ### Trocar a versão do Headscale
 
 Edite `HEADSCALE_VERSION` no `.env`, leia as [notas de versão](https://github.com/juanfont/headscale/releases)
@@ -281,7 +312,7 @@ panel/                    painel (Node.js 22, Express, SQLite embutido)
   clients/windows/        script PowerShell (/entrar.ps1) e RGConnect.exe (/download/RGConnect.exe)
   clients/linux/          script de entrada para Linux (servido em /entrar.sh)
   test/                   testes automatizados (npm test)
-scripts/                  backup, restauração, atualização e 2FA
+scripts/                  backup (local e externo), restauração, atualização, diagnóstico e 2FA
 windows-app/              código do app de bandeja para Windows (C#, .NET Framework 4.8)
 ```
 
