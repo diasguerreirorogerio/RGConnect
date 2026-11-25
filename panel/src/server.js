@@ -46,6 +46,9 @@ export function createApp(opts = {}) {
   const app = express();
   app.disable('x-powered-by');
   if (env.TRUST_PROXY) app.set('trust proxy', Number(env.TRUST_PROXY) || 1);
+  else if (secureCookie && !opts.quiet) {
+    console.warn('Aviso: TRUST_PROXY não definido com PUBLIC_URL https. Atrás de um proxy (Caddy), todos os acessos aparecem com o IP dele e os limites de tentativas viram globais.');
+  }
   app.use(express.json({ limit: '32kb' }));
   app.use((req, res, next) => {
     res.set('Content-Security-Policy',

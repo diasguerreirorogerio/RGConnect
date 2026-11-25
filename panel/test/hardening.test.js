@@ -100,3 +100,13 @@ test('rota 4via6 de outro site aprovada direto no Headscale não entra na polít
     assert.ok(a.id !== b.id);
   } finally { close(); }
 });
+
+test('sem TRUST_PROXY o cabeçalho X-Forwarded-For é ignorado (não dá para fugir do limite)', async () => {
+  const { req, close } = await startServer();
+  try {
+    const bad = (i) => req('POST', '/api/auth/login', { username: 'admin', password: 'errada' },
+      { admin: false, headers: { 'X-Forwarded-For': `203.0.113.${i}` } });
+    for (let i = 1; i <= 10; i++) assert.equal((await bad(i)).status, 401);
+    assert.equal((await bad(99)).status, 429);
+  } finally { close(); }
+});
