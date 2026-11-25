@@ -303,6 +303,7 @@ namespace RGConnectTray
                 var url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-" + arch + ".msi";
                 var msi = Path.Combine(Path.GetTempPath(), "tailscale-setup-" + arch + ".msi");
                 if (progress != null) progress("Baixando o cliente Tailscale...");
+                try { System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12; } catch (Exception) { }
                 using (var wc = new System.Net.WebClient()) wc.DownloadFile(url, msi);
                 if (progress != null) progress("Instalando (confirme a janela do Windows)...");
                 var psi = new ProcessStartInfo("msiexec.exe", "/i \"" + msi + "\" /quiet /norestart")
