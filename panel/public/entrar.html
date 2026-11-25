@@ -39,12 +39,14 @@
         <div id="inviteBox" class="notice hidden"></div>
         <div id="pwFields">
           <label for="network">Nome da rede</label>
-          <input id="network" name="network" placeholder="ex.: loja-centro" autocapitalize="none" spellcheck="false">
+          <!-- Esta página fica no mesmo endereço do login do painel: o Chrome ignora autocomplete="off" e
+               preenchia admin + a senha salva do painel aqui. "new-password" faz o navegador não usar senha salva. -->
+          <input id="network" name="rede" placeholder="ex.: loja-centro" autocomplete="off" autocapitalize="none" spellcheck="false">
           <label for="password">Senha da rede</label>
-          <input id="password" name="password" type="password">
+          <input id="password" name="senha-da-rede" type="password" autocomplete="new-password">
         </div>
         <label for="hostname">Nome desta máquina</label>
-        <input id="hostname" name="hostname" placeholder="ex.: caixa01" autocapitalize="none" spellcheck="false" required>
+        <input id="hostname" name="hostname" placeholder="ex.: caixa01" autocomplete="off" autocapitalize="none" spellcheck="false" required>
         <p class="small muted">Use letras, números e hífen. Será o nome da máquina na rede.</p>
         <div class="actions"><button type="submit">Entrar na rede</button></div>
         <div id="joinError" class="error hidden"></div>
