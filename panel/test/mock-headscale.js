@@ -46,11 +46,12 @@ export function createMockHeadscale() {
       keys.push(k);
       return k;
     },
-    listPreAuthKeys: async () => keys.map((k) => ({ ...k })),
+    // como o Headscale real: o valor da chave só vem na criação; a lista traz o início mascarado (verificado em teste de integração)
+    listPreAuthKeys: async () => keys.map((k) => ({ ...k, key: `${k.key.slice(0, 16)}***` })),
+    // como o Headscale real: expirar um id que não existe é aceito em silêncio
     expirePreAuthKey: async (id) => {
       const k = keys.find((x) => x.id === String(id));
-      if (!k) throw new Error('Headscale: key not found');
-      k.expiration = new Date().toISOString();
+      if (k) k.expiration = new Date().toISOString();
       return {};
     },
     getPolicy: async () => state.policy,

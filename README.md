@@ -406,6 +406,20 @@ npm test
 Os testes usam um Headscale simulado em memória e cobrem login, 2FA, criação de redes, entrada por senha
 e por convite, limite de membros, isolamento da política, remoção de máquinas e geração dos scripts.
 
+**Testes de integração com o Headscale de verdade.** Como os testes acima usam um Headscale simulado, o workflow
+`.github/workflows/integration.yml` sobe o Headscale real (a versão de `HEADSCALE_VERSION` no `.env.example`, com a configuração de
+`headscale/config.yaml` e o sistema de arquivos somente leitura de produção) e roda o cliente e o serviço do painel contra ele:
+usuários, chaves de pré-autenticação (criar, listar mascaradas, expirar), a política de acesso que o painel gera (inclusive rotas 4via6),
+rede de suporte, entrada por senha e por convite, chaves em massa e remoção de rede. Para testar uma versão nova do Headscale **antes**
+de trocá-la, rode o workflow manualmente (*Actions > Integração (Headscale real) > Run workflow*) informando a versão. Localmente:
+
+```bash
+cd panel && HEADSCALE_URL=http://127.0.0.1:8080 HEADSCALE_API_KEY=... npm run test:integration
+```
+
+Limite: não há máquinas reais (exigiria o cliente Tailscale), então o que depende de nós de verdade (online, último contato, renomear,
+remover, rotas anunciadas) continua coberto só pelo simulador.
+
 ## Próximos passos possíveis
 
 - Assinatura digital do RGConnect.exe, para o Windows não mostrar o aviso do SmartScreen.
