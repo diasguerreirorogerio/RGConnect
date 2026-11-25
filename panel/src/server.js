@@ -30,7 +30,7 @@ export function createApp(opts = {}) {
 
   const db = opts.db || openDb(env.DATA_DIR || './data');
   const hs = opts.hs || createHeadscale({ baseUrl: env.HEADSCALE_URL, apiKey: env.HEADSCALE_API_KEY });
-  const svc = createService({ db, hs, loginServer, publicUrl, magicDomain });
+  const svc = createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion: () => (appInfo() || {}).version || null });
   const sessions = createSessionStore(db, env.SESSION_SECRET);
   const users = createUserStore(db, { ownerUser: adminUser, ownerPassword: env.ADMIN_PASSWORD, ownerTotp: totpSecret });
   const notifier = opts.notifier || createNotifier({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID });
@@ -40,6 +40,7 @@ export function createApp(opts = {}) {
   const joinLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 20 });
   // Erros de senha por rede (soma de todos os IPs): trava palpites distribuídos na senha da rede.
   const networkGuessLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
+  const reportLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 120 });
   const apiLimiter = createRateLimiter({ windowMs: 60e3, max: 300 });
   const pollLimiter = createRateLimiter({ windowMs: 60e3, max: 120 });
 
@@ -165,6 +166,16 @@ export function createApp(opts = {}) {
       }
       throw e;
     }
+  }));
+
+  // O app Windows informa a própria versão (aparece na lista de máquinas). Responde sempre igual, para não
+  // revelar quais IPs da VPN existem. Autodeclarado: só exibição.
+  app.post('/api/app/report', wrap(async (req, res) => {
+    const lim = reportLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, version } = req.body || {};
+    await svc.recordAppVersion(ip, version);
+    res.json({ ok: true });
   }));
 
   // Cliente aguardando aprovação consulta aqui (a cada poucos segundos).

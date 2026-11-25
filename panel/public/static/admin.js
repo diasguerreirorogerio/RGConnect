@@ -168,7 +168,8 @@
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
           <br><code class="muted small" title="nome na rede">${esc(m.fqdn)}</code>
           ${m.routes.filter((r) => r.approved).map((r) => `<br><span class="badge" title="sub-rede">${esc(r.cidr)}${r.mode === 'via' ? ' · 4via6' : ''}</span>`).join('')}
-          ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}</td>
+          ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}
+          ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
@@ -180,6 +181,11 @@
         </div></td>
       </tr>`).join('');
     show($('#noMembers'), list.length === 0);
+    const old = list.filter((m) => m.appOutdated);
+    $('#outdatedNotice').textContent = old.length
+      ? `${old.length} máquina(s) com o app RGConnect desatualizado (versão atual: ${old[0].appLatest}): ${old.map((m) => m.name).join(', ')}. O app confere sozinho a cada 6 horas e se atualiza quando está ligado.`
+      : '';
+    show($('#outdatedNotice'), old.length > 0);
   }
 
   $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); });

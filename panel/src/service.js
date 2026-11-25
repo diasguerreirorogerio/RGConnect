@@ -78,7 +78,20 @@ export function toMemberDto(node, magicDomain) {
   };
 }
 
-export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
+const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+
+/** Compara versões 1.2.3: negativo se a < b, 0 se iguais, positivo se a > b. */
+export function compareVersions(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+export function createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion = () => null }) {
   const getNetwork = (id) => db.prepare('SELECT * FROM networks WHERE id = ?').get(id);
   const getNetworkByName = (name) => db.prepare('SELECT * FROM networks WHERE name = ?').get(name);
   const allNetworks = () => db.prepare('SELECT * FROM networks ORDER BY display_name COLLATE NOCASE').all();
@@ -191,11 +204,42 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     return { removedMembers: nodes.length };
   }
 
+  // ---------- versão do app Windows ----------
+
+  /**
+   * O app informa a própria versão (e o IP dele na VPN). É autodeclarado e só serve para exibir "desatualizado":
+   * sem prova de que quem escreve é a máquina, nunca vira decisão de acesso. Só grava se o IP é de uma máquina conhecida.
+   */
+  async function recordAppVersion(ip, version) {
+    if (!VERSION_RE.test(String(version || ''))) throw new UserError('Versão inválida.');
+    const nodes = await hs.listNodes();
+    const known = nodes.some((x) => (x.ipAddresses || []).includes(String(ip)));
+    if (!known) return false;
+    db.prepare(`
+      INSERT INTO app_versions (ip, version, reported_at) VALUES (?, ?, datetime('now'))
+      ON CONFLICT(ip) DO UPDATE SET version = excluded.version, reported_at = excluded.reported_at
+    `).run(String(ip), String(version));
+    db.prepare("DELETE FROM app_versions WHERE reported_at < datetime('now', '-120 days')").run();
+    return true;
+  }
+
+  function withAppVersion(dto) {
+    const row = dto.ipv4 ? db.prepare('SELECT version, reported_at FROM app_versions WHERE ip = ?').get(dto.ipv4) : null;
+    const current = currentAppVersion();
+    return {
+      ...dto,
+      appVersion: row ? row.version : null,
+      appReportedAt: row ? row.reported_at.replace(' ', 'T') + 'Z' : null,
+      appOutdated: !!(row && current && compareVersions(row.version, current) < 0),
+      appLatest: current,
+    };
+  }
+
   async function members(networkId) {
     const n = getNetwork(networkId);
     if (!n) throw new UserError('Rede não encontrada.', 404);
     const nodes = await hs.listNodes(n.name);
-    return nodes.map((x) => toMemberDto(x, magicDomain))
+    return nodes.map((x) => withAppVersion(toMemberDto(x, magicDomain)))
       .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   }
 
@@ -563,7 +607,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
-    members, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    members, recordAppVersion, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };

@@ -31,6 +31,8 @@ namespace RGConnectTray
         Status current = new Status();
         Dictionary<string, bool> lastOnline;   // id -> online, para avisos
         int refreshing;
+        int reporting;
+        long nextReportTicks;                  // quando informar a versão ao painel de novo (UTC)
         bool busy;
         string pendingInvite;
 
@@ -136,6 +138,7 @@ namespace RGConnectTray
             miToggle.Enabled = st.Installed && st.LoggedIn && !busy;
 
             NotifyChanges(st);
+            MaybeReportVersion(st);
 
             // App baixado por um link de convite: se a máquina ainda não está em nenhuma rede, já abre a entrada.
             if (pendingInvite != null)
@@ -144,6 +147,27 @@ namespace RGConnectTray
                 pendingInvite = null;
                 if (!st.LoggedIn) main.BeginInvoke(new Action(() => Join(code)));
             }
+        }
+
+        /// <summary>
+        /// Informa a versão do app ao painel quando a máquina está conectada: na primeira vez e a cada 6 horas.
+        /// Se falhar (painel fora do ar), tenta de novo em 30 minutos. Nunca atrapalha o uso do app.
+        /// </summary>
+        void MaybeReportVersion(Status st)
+        {
+            if (!st.Connected || string.IsNullOrEmpty(st.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl)) return;
+            if (DateTime.UtcNow.Ticks < Interlocked.Read(ref nextReportTicks)) return;
+            if (Interlocked.Exchange(ref reporting, 1) == 1) return;
+            var ip = st.SelfIPv4;
+            var url = cfg.PanelUrl;
+            Task.Run(() =>
+            {
+                var ok = false;
+                try { PanelApi.ReportVersion(url, ip, AppInfo.Version); ok = true; }
+                catch (Exception) { }
+                Interlocked.Exchange(ref nextReportTicks, DateTime.UtcNow.AddMinutes(ok ? 360 : 30).Ticks);
+                Interlocked.Exchange(ref reporting, 0);
+            });
         }
 
         void NotifyChanges(Status st)
