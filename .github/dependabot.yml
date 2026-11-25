@@ -1,0 +1,48 @@
+# Atualizações automáticas de dependências: o Dependabot abre um PR por grupo, e os checks de CI
+# (test, build, exe-confere, scripts) validam cada um antes do merge.
+version: 2
+updates:
+  # Painel (Express e demais pacotes do package.json)
+  - package-ecosystem: npm
+    directory: /panel
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/Sao_Paulo
+    open-pull-requests-limit: 3
+    groups:
+      painel:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps"
+
+  # Imagem base do painel (panel/Dockerfile). O Node fica na versão 22, a mesma do CI e do engines do package.json:
+  # uma troca de versão principal é decisão manual.
+  - package-ecosystem: docker
+    directory: /panel
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/Sao_Paulo
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "deps"
+
+  # Actions usadas nos workflows (checkout, setup-node etc.)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/Sao_Paulo
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+
+# Não cobertos de propósito: o Headscale (versão no .env; o README exige atualizar uma versão menor por vez,
+# com leitura das notas) e o Caddy (imagem 2-alpine, que já acompanha a série 2).
