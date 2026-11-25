@@ -199,6 +199,24 @@ Para ativar:
 Na lista de membros, o botão **RDP** baixa um arquivo `.rdp` já apontando para o IP da máquina na VPN.
 Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma rede).
 
+### 8. Contas para a equipe e busca
+
+**Usuários** (botão no topo, só para administradores): cada técnico tem seu próprio login, e o registro de atividades
+mostra quem fez cada ação. Os papéis são:
+
+| Papel | Pode |
+|---|---|
+| Administrador | Tudo: redes, máquinas, sub-redes, chaves, usuários, registro de atividades |
+| Técnico | Ver redes e máquinas, buscar, RDP, aprovar ou recusar pedidos de entrada, criar convites |
+
+- O 2FA (aplicativo autenticador) pode ser exigido por usuário. O segredo aparece uma única vez, ao criar ou redefinir.
+- Desativar ou remover um usuário encerra a sessão dele na hora.
+- Cada usuário troca a própria senha em **Minha senha**. A conta dona (`ADMIN_USER` do `.env`) continua sendo
+  administrada pelo `.env` e não pode ser removida pelo painel.
+
+**Busca**: o campo acima da lista de redes procura em todas as redes ao mesmo tempo, por nome da máquina, IP,
+nome da rede ou sub-rede (sem diferenciar acentos e maiúsculas). Cada resultado tem RDP e o atalho para a rede.
+
 ### Convites e chaves
 
 - **Convite**: link com validade (1 hora a 30 dias) e número de usos. Dispensa a senha da rede.

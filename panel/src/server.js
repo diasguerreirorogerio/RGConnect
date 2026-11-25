@@ -5,10 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, audit } from './db.js';
 import { createNotifier, createMonitor, escHtml } from './notifier.js';
+import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError } from './service.js';
 import {
-  createSessionStore, parseCookies, COOKIE_NAME, safeEqualStrings, verifyTotp, createRateLimiter,
+  createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
 } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +32,7 @@ export function createApp(opts = {}) {
   const hs = opts.hs || createHeadscale({ baseUrl: env.HEADSCALE_URL, apiKey: env.HEADSCALE_API_KEY });
   const svc = createService({ db, hs, loginServer, publicUrl, magicDomain });
   const sessions = createSessionStore(db, env.SESSION_SECRET);
+  const users = createUserStore(db, { ownerUser: adminUser, ownerPassword: env.ADMIN_PASSWORD, ownerTotp: totpSecret });
   const notifier = opts.notifier || createNotifier({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID });
   const monitor = createMonitor({ hs, db, notifier, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
 
@@ -171,20 +173,21 @@ export function createApp(opts = {}) {
         .json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
     }
     const { username, password, totp } = req.body || {};
-    const okUser = safeEqualStrings(username || '', adminUser);
-    const okPass = safeEqualStrings(password || '', env.ADMIN_PASSWORD);
-    const okTotp = !totpSecret || verifyTotp(totpSecret, totp);
-    if (!(okUser && okPass && okTotp)) {
-      audit(db, { actor: String(username || '?').slice(0, 40), action: 'login_failed', ip: req.ip });
-      return res.status(401).json({ error: 'Usuário, senha ou código incorretos.', totpRequired: !!totpSecret });
+    let who;
+    try {
+      who = users.authenticate(username, password, totp);
+    } catch (e) {
+      if (!(e instanceof AuthError)) throw e;
+      if (!(e.needTotp && !totp)) audit(db, { actor: String(username || '?').slice(0, 40), action: 'login_failed', ip: req.ip });
+      return res.status(e.status).json({ error: e.message, needTotp: !!e.needTotp });
     }
-    const { token, maxAge } = sessions.create(adminUser);
+    const { token, maxAge } = sessions.create(who.username);
     res.cookie(COOKIE_NAME, token, { httpOnly: true, secure: secureCookie, sameSite: 'strict', maxAge, path: '/' });
-    audit(db, { actor: adminUser, action: 'login', ip: req.ip });
-    res.json({ ok: true });
+    audit(db, { actor: who.username, action: 'login', ip: req.ip });
+    res.json({ ok: true, role: who.role });
   });
 
-  app.get('/api/auth/config', (req, res) => res.json({ totpRequired: !!totpSecret }));
+  app.get('/api/auth/config', (req, res) => res.json({ totpRequired: false }));
 
   function requireAdmin(req, res, next) {
     const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
@@ -194,12 +197,22 @@ export function createApp(opts = {}) {
     if (req.method !== 'GET' && req.get('X-RGConnect') !== '1') {
       return res.status(403).json({ error: 'Requisição recusada.' });
     }
+    const role = users.roleOf(s.username);
+    if (!role) {
+      sessions.destroy(token);
+      return res.status(401).json({ error: 'Conta desativada ou removida.' });
+    }
     const lim = apiLimiter(s.id);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas requisições.' });
-    req.admin = s;
+    req.admin = { ...s, role };
     req.sessionToken = token;
     next();
   }
+
+  // Ações que só o papel "admin" pode fazer (técnicos só consultam, usam RDP, aprovam pedidos e criam convites).
+  const adminOnly = (req, res, next) => (req.admin.role === 'admin'
+    ? next()
+    : res.status(403).json({ error: 'Só administradores podem fazer isso.' }));
 
   const admin = express.Router();
   admin.use(requireAdmin);
@@ -210,33 +223,61 @@ export function createApp(opts = {}) {
     res.clearCookie(COOKIE_NAME, { path: '/' });
     res.json({ ok: true });
   });
-  admin.get('/me', (req, res) => res.json({ username: req.admin.username, loginServer, publicUrl, magicDomain }));
+  admin.get('/me', (req, res) => res.json({
+    username: req.admin.username, role: req.admin.role, owner: req.admin.username === adminUser, loginServer, publicUrl, magicDomain,
+  }));
+  admin.post('/me/password', (req, res) => {
+    const { current, password } = req.body || {};
+    users.changeOwnPassword(req.admin.username, current, password);
+    log(req, 'password_change');
+    res.json({ ok: true });
+  });
+
+  // contas do painel
+  admin.get('/users', adminOnly, (req, res) => res.json(users.list()));
+  admin.post('/users', adminOnly, (req, res) => {
+    const u = users.create(req.body || {});
+    log(req, 'user_create', { username: u.username, role: u.role, totp: u.totp });
+    res.status(201).json(u);
+  });
+  admin.patch('/users/:id', adminOnly, (req, res) => {
+    const u = users.update(req.params.id, req.body || {});
+    const { password, ...rest } = req.body || {};
+    log(req, 'user_update', { username: u.username, ...rest, passwordChanged: !!password });
+    res.json(u);
+  });
+  admin.delete('/users/:id', adminOnly, (req, res) => {
+    const u = users.remove(req.params.id);
+    log(req, 'user_delete', { username: u.username });
+    res.json({ ok: true });
+  });
 
   admin.get('/networks', wrap(async (req, res) => res.json(await svc.overview())));
-  admin.post('/networks', wrap(async (req, res) => {
+  admin.post('/networks', adminOnly, wrap(async (req, res) => {
     const n = await svc.createNetwork(req.body || {});
     log(req, 'network_create', { name: n.name, support: n.isSupport });
     res.status(201).json(n);
   }));
-  admin.patch('/networks/:id', wrap(async (req, res) => {
+  admin.patch('/networks/:id', adminOnly, wrap(async (req, res) => {
     const n = await svc.updateNetwork(Number(req.params.id), req.body || {});
     const { password, ...rest } = req.body || {};
     log(req, 'network_update', { name: n.name, ...rest, passwordChanged: !!password });
     res.json(n);
   }));
-  admin.delete('/networks/:id', wrap(async (req, res) => {
+  admin.delete('/networks/:id', adminOnly, wrap(async (req, res) => {
     const r = await svc.deleteNetwork(Number(req.params.id));
     log(req, 'network_delete', { id: req.params.id, ...r });
     res.json(r);
   }));
 
+  admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100)))));
   admin.get('/networks/:id/members', wrap(async (req, res) => res.json(await svc.members(Number(req.params.id)))));
-  admin.patch('/members/:nodeId', wrap(async (req, res) => {
+  admin.patch('/members/:nodeId', adminOnly, wrap(async (req, res) => {
     const m = await svc.renameMember(req.params.nodeId, (req.body || {}).name);
     log(req, 'member_rename', { node: req.params.nodeId, name: m.name });
     res.json(m);
   }));
-  admin.delete('/members/:nodeId', wrap(async (req, res) => {
+  admin.delete('/members/:nodeId', adminOnly, wrap(async (req, res) => {
     const m = await svc.removeMember(req.params.nodeId);
     log(req, 'member_remove', { node: req.params.nodeId, name: m.name, network: m.network });
     res.json(m);
@@ -249,12 +290,12 @@ export function createApp(opts = {}) {
       .send(f.content);
   }));
   admin.get('/members/:nodeId/routes', wrap(async (req, res) => res.json(await svc.memberRoutes(req.params.nodeId))));
-  admin.post('/members/:nodeId/routes', wrap(async (req, res) => {
+  admin.post('/members/:nodeId/routes', adminOnly, wrap(async (req, res) => {
     const r = await svc.addSubnet(req.params.nodeId, req.body || {});
     log(req, 'route_add', { node: req.params.nodeId, route: r.route.route, cidr: r.route.cidr, mode: r.route.mode });
     res.status(201).json(r);
   }));
-  admin.patch('/members/:nodeId/routes', wrap(async (req, res) => {
+  admin.patch('/members/:nodeId/routes', adminOnly, wrap(async (req, res) => {
     const { route, approved } = req.body || {};
     const r = await svc.setRouteApproval(req.params.nodeId, String(route || ''), !!approved);
     log(req, approved ? 'route_approve' : 'route_remove', { node: req.params.nodeId, route });
@@ -280,14 +321,14 @@ export function createApp(opts = {}) {
     log(req, 'invite_delete', { network: req.params.id, invite: req.params.inviteId });
     res.json({ ok: true });
   });
-  admin.post('/networks/:id/keys', wrap(async (req, res) => {
+  admin.post('/networks/:id/keys', adminOnly, wrap(async (req, res) => {
     const k = await svc.createDirectKey(Number(req.params.id), req.body || {});
     log(req, 'key_create', { network: req.params.id, reusable: k.reusable, expiresAt: k.expiresAt });
     res.status(201).json(k);
   }));
 
-  admin.get('/policy', wrap(async (req, res) => res.type('application/json').send(await svc.getPolicyPreview())));
-  admin.post('/policy/sync', wrap(async (req, res) => {
+  admin.get('/policy', adminOnly, wrap(async (req, res) => res.type('application/json').send(await svc.getPolicyPreview())));
+  admin.post('/policy/sync', adminOnly, wrap(async (req, res) => {
     await svc.startupSync();
     log(req, 'policy_sync');
     res.json({ ok: true });
@@ -295,14 +336,14 @@ export function createApp(opts = {}) {
   admin.get('/notifications', (req, res) => res.json({
     telegram: notifier.enabled, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
   }));
-  admin.post('/notifications/test', wrap(async (req, res) => {
+  admin.post('/notifications/test', adminOnly, wrap(async (req, res) => {
     if (!notifier.enabled) throw new UserError('Avisos pelo Telegram não configurados no .env.');
     const ok = await notifier.send(`🧪 Teste de aviso do RGConnect (${escHtml(publicUrl)})`);
     if (!ok) throw new UserError('O Telegram recusou a mensagem. Confira o token e o chat id nos logs do painel.', 502);
     res.json({ ok: true });
   }));
 
-  admin.get('/audit', (req, res) => {
+  admin.get('/audit', adminOnly, (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
   });
@@ -313,7 +354,7 @@ export function createApp(opts = {}) {
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err instanceof UserError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof UserError || err instanceof AuthError) return res.status(err.status).json({ error: err.message });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON inválido.' });
     console.error(err);
     if (err?.message?.startsWith('Headscale:')) {

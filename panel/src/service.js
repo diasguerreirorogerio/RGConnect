@@ -194,6 +194,25 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     return node;
   }
 
+  /** Busca máquinas em todas as redes por nome, IP, nome DNS ou nome da rede. */
+  async function searchMachines(q) {
+    const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const term = norm(q).trim();
+    const nets = new Map(allNetworks().map((n) => [n.name, n]));
+    const nodes = await hs.listNodes();
+    const out = [];
+    for (const node of nodes) {
+      const n = nets.get(node.user?.name);
+      if (!n) continue;
+      const m = toMemberDto(node, magicDomain);
+      const hay = norm([m.name, m.hostname, m.fqdn, ...m.ips, n.name, n.display_name, ...m.routes.map((r) => r.cidr)].join(' '));
+      if (term && !term.split(/\s+/).every((w) => hay.includes(w))) continue;
+      out.push({ ...m, networkId: n.id, networkDisplay: n.display_name });
+    }
+    out.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+    return { total: out.length, results: out.slice(0, 100) };
+  }
+
   /** Arquivo .rdp para abrir a Área de Trabalho Remota da máquina. */
   async function rdpFile(nodeId) {
     const m = toMemberDto(await findNode(nodeId), magicDomain);
@@ -461,7 +480,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
-    members, renameMember, removeMember, rdpFile, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    members, renameMember, removeMember, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };

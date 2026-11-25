@@ -9,9 +9,12 @@
 <body>
   <header class="top">
     <div class="logo">RG<span>Connect</span> <span class="muted small">administração</span></div>
-    <div class="row" style="flex:0 0 auto">
-      <button id="btnTestNotify" class="secondary small hidden" title="Enviar mensagem de teste no Telegram">Testar aviso</button>
-      <button id="btnAudit" class="secondary small hidden">Registro de atividades</button>
+    <div class="toolbar">
+      <span id="whoami" class="whoami hidden"></span>
+      <button id="btnTestNotify" class="secondary small hidden admin-only" title="Enviar mensagem de teste no Telegram">Testar aviso</button>
+      <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
+      <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
+      <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
       <button id="btnLogout" class="secondary small hidden">Sair</button>
     </div>
   </header>
@@ -41,14 +44,28 @@
       <aside class="card">
         <div class="row" style="align-items:center">
           <h2 style="margin:0">Redes</h2>
-          <button id="btnNewNet" class="small" style="flex:0 0 auto">+ Nova rede</button>
+          <button id="btnNewNet" class="small admin-only" style="flex:0 0 auto">+ Nova rede</button>
         </div>
+        <input id="search" type="search" placeholder="Buscar máquina, IP ou rede..." style="margin-top:10px" autocomplete="off">
         <ul id="netList" class="netlist" style="margin-top:10px"></ul>
         <p id="noNets" class="muted small hidden">Nenhuma rede ainda. Crie a primeira.</p>
       </aside>
 
       <section>
         <div id="emptyDetail" class="card muted">Selecione uma rede.</div>
+
+        <div id="searchCard" class="card hidden">
+          <div class="row" style="align-items:center">
+            <h2 style="margin:0">Busca <span id="searchCount" class="muted small"></span></h2>
+            <div class="actions" style="flex:0 0 auto;margin-top:0"><button id="btnClearSearch" class="secondary small">Limpar busca</button></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Máquina</th><th>IP</th><th>Rede</th><th>Último contato</th><th></th></tr></thead>
+              <tbody id="searchRows"></tbody>
+            </table>
+          </div>
+        </div>
 
         <div id="detail" class="hidden">
           <div class="card">
@@ -59,8 +76,8 @@
                 <p id="dDesc" class="muted"></p>
               </div>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
-                <button id="btnEditNet" class="secondary small">Configurar</button>
-                <button id="btnDelNet" class="danger small">Excluir</button>
+                <button id="btnEditNet" class="secondary small admin-only">Configurar</button>
+                <button id="btnDelNet" class="danger small admin-only">Excluir</button>
               </div>
             </div>
             <div id="dFlags" class="actions" style="margin-top:6px"></div>
@@ -86,7 +103,7 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Máquina</th><th>IP</th><th>Nome na rede</th><th>Último contato</th><th></th></tr></thead>
+                <thead><tr><th>Máquina</th><th>IP</th><th>Último contato</th><th></th></tr></thead>
                 <tbody id="memberRows"></tbody>
               </table>
             </div>
@@ -98,7 +115,7 @@
               <h2 style="margin:0">Convites</h2>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
                 <button id="btnInvite" class="small">+ Convite</button>
-                <button id="btnKey" class="secondary small">Chave para instalação em massa</button>
+                <button id="btnKey" class="secondary small admin-only">Chave para instalação em massa</button>
               </div>
             </div>
             <p class="muted small">Um convite é um link que dispensa a senha da rede. Ele expira e tem número limitado de usos.</p>
@@ -231,6 +248,59 @@
       <div class="copy-wrap"><pre id="rtLinux"></pre><button type="button" class="small secondary" data-copy="rtLinux">Copiar</button></div>
     </div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgUsers" style="max-width:900px">
+    <h2>Usuários do painel</h2>
+    <p class="small muted"><b>Administrador</b> pode tudo. <b>Técnico</b> vê redes e máquinas, usa RDP e a busca, aprova pedidos
+      de entrada e cria convites, mas não cria, altera ou exclui redes, não remove máquinas e não mexe em sub-redes.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Usuário</th><th>Papel</th><th>2FA</th><th>Último acesso</th><th></th></tr></thead>
+        <tbody id="userRows"></tbody>
+      </table>
+    </div>
+    <form id="userForm" class="card" style="margin-top:14px">
+      <h3 style="margin-top:0">Novo usuário</h3>
+      <div class="row">
+        <div><label for="ufName">Usuário</label><input id="ufName" placeholder="ex.: joao" autocapitalize="none" spellcheck="false"></div>
+        <div><label for="ufDisplay">Nome</label><input id="ufDisplay" placeholder="ex.: João Silva"></div>
+      </div>
+      <div class="row">
+        <div><label for="ufPass">Senha inicial (mín. 10)</label><input id="ufPass" type="text" autocomplete="off"></div>
+        <div><label for="ufRole">Papel</label>
+          <select id="ufRole"><option value="tecnico">Técnico</option><option value="admin">Administrador</option></select></div>
+      </div>
+      <label class="check"><input id="ufTotp" type="checkbox" checked> Exigir código do aplicativo autenticador (2FA)</label>
+      <div id="userError" class="error hidden"></div>
+      <div class="actions"><button type="submit">Criar usuário</button></div>
+    </form>
+    <div id="totpBox" class="notice hidden">
+      <b>Configure o autenticador de <span id="totpUser"></span></b> (Google Authenticator, Microsoft Authenticator, Authy...).
+      No aplicativo, escolha "inserir chave" e digite o segredo abaixo. Ele não será mostrado de novo.
+      <label>Segredo</label>
+      <div class="copy-wrap"><pre id="totpSecret"></pre><button type="button" class="small secondary" data-copy="totpSecret">Copiar</button></div>
+      <label>Link (para gerar QR code, se preferir)</label>
+      <div class="copy-wrap"><pre id="totpUri"></pre><button type="button" class="small secondary" data-copy="totpUri">Copiar</button></div>
+    </div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgMyPass">
+    <form id="myPassForm" method="dialog">
+      <h2>Trocar minha senha</h2>
+      <label for="mpCurrent">Senha atual</label>
+      <input id="mpCurrent" type="password" autocomplete="current-password">
+      <label for="mpNew">Nova senha (mín. 10 caracteres)</label>
+      <input id="mpNew" type="password" autocomplete="new-password">
+      <label for="mpNew2">Repita a nova senha</label>
+      <input id="mpNew2" type="password" autocomplete="new-password">
+      <div id="myPassError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Salvar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlgAudit" style="max-width:900px">

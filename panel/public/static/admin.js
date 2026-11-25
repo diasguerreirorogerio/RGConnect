@@ -26,10 +26,11 @@
     show($('#btnAudit'), false);
     show($('#btnTestNotify'), false);
     show($('#loginView'), true);
-    try {
-      const cfg = await api('GET', '/api/auth/config');
-      show($('#totpField'), cfg.totpRequired);
-    } catch { /* ignora */ }
+    show($('#totpField'), false);
+    $('#lTotp').value = '';
+    show($('#whoami'), false);
+    show($('#btnMyPass'), false);
+    show($('#btnUsers'), false);
     $('#lUser').focus();
   }
 
@@ -43,6 +44,10 @@
       showErr($('#loginError'), null);
       await startApp();
     } catch (e) {
+      if (e.data && e.data.needTotp) {
+        show($('#totpField'), true);
+        $('#lTotp').focus();
+      }
       showErr($('#loginError'), e);
     }
   });
@@ -54,15 +59,23 @@
   });
 
   // ---------- app ----------
+  let me = null;
+
   async function startApp() {
+    me = await api('GET', '/api/admin/me');
+    document.body.dataset.role = me.role;
+    $('#whoami').textContent = `${me.username} · ${me.role === 'admin' ? 'administrador' : 'técnico'}`;
+    show($('#whoami'), true);
+    show($('#btnMyPass'), !me.owner);
+    show($('#btnUsers'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
     show($('#btnLogout'), true);
-    show($('#btnAudit'), true);
+    show($('#btnAudit'), me.role === 'admin');
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
-      show($('#btnTestNotify'), n.telegram);
+      show($('#btnTestNotify'), n.telegram && me.role === 'admin');
       $('#nfNotify').disabled = !n.telegram;
       $('#nfNotify').parentElement.title = n.telegram
         ? `Avisa depois de ${n.offlineMinutes} minutos offline`
@@ -70,7 +83,10 @@
     } catch { /* ignora */ }
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') { loadNetworks(true); if (current) loadMembers(); }
+      if (document.visibilityState === 'visible') {
+        loadNetworks(true);
+        if (searching()) runSearch(); else if (current) loadMembers();
+      }
     }, 15000);
   }
 
@@ -111,8 +127,8 @@
   function selectNetwork(id) {
     current = networks.find((n) => n.id === id) || null;
     $$('#netList li').forEach((li) => li.classList.toggle('active', current && Number(li.dataset.id) === current.id));
-    show($('#emptyDetail'), !current);
-    show($('#detail'), !!current);
+    if (searching()) { $('#search').value = ''; }
+    updateDetailVisibility();
     if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); }
   }
 
@@ -137,26 +153,25 @@
     let list;
     try { list = await api('GET', `/api/admin/networks/${id}/members`); } catch (e) {
       if (await handleAuthError(e)) return;
-      $('#memberRows').innerHTML = `<tr><td colspan="5" class="error">${esc(e.message)}</td></tr>`;
+      $('#memberRows').innerHTML = `<tr><td colspan="4" class="error">${esc(e.message)}</td></tr>`;
       return;
     }
     if (!current || current.id !== id) return;
     $('#memberRows').innerHTML = list.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
-          ${m.hostname && m.hostname !== m.name ? `<br><span class="muted small">${esc(m.hostname)}</span>` : ''}
+          <br><code class="muted small" title="nome na rede">${esc(m.fqdn)}</code>
           ${m.routes.filter((r) => r.approved).map((r) => `<br><span class="badge" title="sub-rede">${esc(r.cidr)}${r.mode === 'via' ? ' · 4via6' : ''}</span>`).join('')}
           ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
-        <td class="small"><code>${esc(m.fqdn)}</code></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
-        <td style="white-space:nowrap">
+        <td><div class="row-actions">
           <a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp"
              download title="Baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</a>
-          <button class="small secondary" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
-          <button class="small secondary" data-rename="${esc(m.id)}" data-name="${esc(m.name)}">Renomear</button>
-          <button class="small danger" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remover</button>
-        </td>
+          <button class="small secondary admin-only" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
+          <button class="small secondary admin-only" data-rename="${esc(m.id)}" data-name="${esc(m.name)}">Renomear</button>
+          <button class="small danger admin-only" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remover</button>
+        </div></td>
       </tr>`).join('');
     show($('#noMembers'), list.length === 0);
   }
@@ -181,6 +196,56 @@
         loadMembers(); loadNetworks(true);
       }
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+
+  // ---------- busca em todas as redes ----------
+  let searchTimer = null;
+  let searchSeq = 0;
+
+  function searching() { return $('#search').value.trim().length > 0; }
+
+  function updateDetailVisibility() {
+    const s = searching();
+    show($('#searchCard'), s);
+    show($('#emptyDetail'), !s && !current);
+    show($('#detail'), !s && !!current);
+  }
+
+  async function runSearch() {
+    updateDetailVisibility();
+    if (!searching()) return;
+    const seq = ++searchSeq;
+    let r;
+    try { r = await api('GET', `/api/admin/machines?q=${encodeURIComponent($('#search').value.trim())}`); } catch (e) {
+      if (await handleAuthError(e)) return;
+      $('#searchRows').innerHTML = `<tr><td colspan="5" class="error">${esc(e.message)}</td></tr>`;
+      return;
+    }
+    if (seq !== searchSeq) return;
+    $('#searchCount').textContent = r.total > r.results.length ? `(${r.results.length} de ${r.total})` : `(${r.total})`;
+    $('#searchRows').innerHTML = r.results.length ? r.results.map((m) => `
+      <tr>
+        <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
+          ${m.routes.filter((x) => x.approved).map((x) => `<br><span class="badge">${esc(x.cidr)}</span>`).join('')}</td>
+        <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
+        <td><a href="#" data-goto-net="${m.networkId}">${esc(m.networkDisplay)}</a></td>
+        <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
+        <td><a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp" download>RDP</a></td>
+      </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhuma máquina encontrada.</td></tr>';
+  }
+
+  $('#search').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 250);
+  });
+  $('#btnClearSearch').addEventListener('click', () => { $('#search').value = ''; runSearch(); });
+  $('#searchRows').addEventListener('click', (ev) => {
+    const a = ev.target.closest('[data-goto-net]');
+    if (!a) return;
+    ev.preventDefault();
+    $('#search').value = '';
+    selectNetwork(Number(a.dataset.gotoNet));
+    updateDetailVisibility();
   });
 
   // ---------- pedidos de entrada ----------
@@ -427,6 +492,108 @@
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
 
+  // ---------- usuários ----------
+  const roleNames = { admin: 'Administrador', tecnico: 'Técnico' };
+
+  async function loadUsers() {
+    const list = await api('GET', '/api/admin/users');
+    $('#userRows').innerHTML = list.map((u) => `
+      <tr${u.disabled ? ' style="opacity:.55"' : ''}>
+        <td><b>${esc(u.username)}</b>${u.displayName ? `<br><span class="small muted">${esc(u.displayName)}</span>` : ''}
+          ${u.disabled ? '<br><span class="badge">desativado</span>' : ''}</td>
+        <td>${u.owner ? 'Administrador (dono)' : `<select data-user-role="${u.id}">
+          ${Object.entries(roleNames).map(([k, v]) => `<option value="${k}"${u.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
+        <td class="small">${u.totp ? 'sim' : 'não'}</td>
+        <td class="small">${u.owner ? '-' : esc(u.lastLogin ? fmtDate(u.lastLogin.replace(' ', 'T') + 'Z') : 'nunca')}</td>
+        <td style="white-space:nowrap">${u.owner ? '<span class="small muted">gerenciado no .env</span>' : `
+          <button class="small secondary" data-user-pass="${u.id}" data-name="${esc(u.username)}">Nova senha</button>
+          <button class="small secondary" data-user-totp="${u.id}" data-name="${esc(u.username)}">${u.totp ? 'Redefinir 2FA' : 'Ativar 2FA'}</button>
+          ${u.totp ? `<button class="small secondary" data-user-nototp="${u.id}" data-name="${esc(u.username)}">Tirar 2FA</button>` : ''}
+          <button class="small secondary" data-user-toggle="${u.id}" data-disabled="${u.disabled ? 1 : 0}">${u.disabled ? 'Reativar' : 'Desativar'}</button>
+          <button class="small danger" data-user-del="${u.id}" data-name="${esc(u.username)}">Remover</button>`}</td>
+      </tr>`).join('');
+  }
+
+  function showTotp(u) {
+    if (!u.totpSecret) { show($('#totpBox'), false); return; }
+    $('#totpUser').textContent = u.username;
+    $('#totpSecret').textContent = u.totpSecret;
+    $('#totpUri').textContent = u.totpUri;
+    show($('#totpBox'), true);
+  }
+
+  $('#btnUsers').addEventListener('click', async () => {
+    try {
+      show($('#totpBox'), false);
+      showErr($('#userError'), null);
+      await loadUsers();
+      $('#dlgUsers').showModal();
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+
+  $('#userForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showErr($('#userError'), null);
+    try {
+      const u = await api('POST', '/api/admin/users', {
+        username: $('#ufName').value, displayName: $('#ufDisplay').value, password: $('#ufPass').value,
+        role: $('#ufRole').value, totp: $('#ufTotp').checked,
+      });
+      $('#ufName').value = ''; $('#ufDisplay').value = ''; $('#ufPass').value = '';
+      showTotp(u);
+      await loadUsers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#userError'), e); }
+  });
+
+  $('#userRows').addEventListener('change', async (ev) => {
+    const sel = ev.target.closest('[data-user-role]');
+    if (!sel) return;
+    try { await api('PATCH', `/api/admin/users/${sel.dataset.userRole}`, { role: sel.value }); }
+    catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+    loadUsers();
+  });
+
+  $('#userRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    try {
+      if (b.dataset.userPass) {
+        const p = prompt(`Nova senha para ${b.dataset.name} (mín. 10 caracteres):`);
+        if (!p) return;
+        await api('PATCH', `/api/admin/users/${b.dataset.userPass}`, { password: p });
+        alert('Senha alterada.');
+      } else if (b.dataset.userTotp) {
+        if (!confirm(`Gerar um novo segredo de 2FA para ${b.dataset.name}? O código antigo deixa de valer.`)) return;
+        showTotp(await api('PATCH', `/api/admin/users/${b.dataset.userTotp}`, { resetTotp: true }));
+      } else if (b.dataset.userNototp) {
+        if (!confirm(`Tirar o 2FA de ${b.dataset.name}?`)) return;
+        await api('PATCH', `/api/admin/users/${b.dataset.userNototp}`, { removeTotp: true });
+      } else if (b.dataset.userToggle) {
+        await api('PATCH', `/api/admin/users/${b.dataset.userToggle}`, { disabled: b.dataset.disabled !== '1' });
+      } else if (b.dataset.userDel) {
+        if (!confirm(`Remover o usuário ${b.dataset.name}? Ele perde o acesso na hora.`)) return;
+        await api('DELETE', `/api/admin/users/${b.dataset.userDel}`);
+      } else return;
+      await loadUsers();
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+
+  // ---------- minha senha ----------
+  $('#btnMyPass').addEventListener('click', () => {
+    $('#mpCurrent').value = ''; $('#mpNew').value = ''; $('#mpNew2').value = '';
+    showErr($('#myPassError'), null);
+    $('#dlgMyPass').showModal();
+  });
+  $('#myPassForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      if ($('#mpNew').value !== $('#mpNew2').value) throw new Error('As senhas novas não são iguais.');
+      await api('POST', '/api/admin/me/password', { current: $('#mpCurrent').value, password: $('#mpNew').value });
+      $('#dlgMyPass').close();
+      alert('Senha alterada.');
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#myPassError'), e); }
+  });
+
   // ---------- auditoria ----------
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
@@ -434,6 +601,7 @@
     member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', invite_create: 'Convite criado',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
+    user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',
     route_add: 'Sub-rede adicionada', route_approve: 'Sub-rede aprovada', route_remove: 'Sub-rede removida',
   };
 
@@ -455,7 +623,6 @@
   // ---------- início ----------
   (async () => {
     try {
-      await api('GET', '/api/admin/me');
       await startApp();
     } catch {
       showLogin();
