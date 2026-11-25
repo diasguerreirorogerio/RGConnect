@@ -121,8 +121,14 @@
 
   $('#netList').addEventListener('click', (ev) => {
     const li = ev.target.closest('li[data-id]');
-    if (li) selectNetwork(Number(li.dataset.id));
+    if (!li) return;
+    selectNetwork(Number(li.dataset.id));
+    // No celular o detalhe fica abaixo da lista: leva a tela até ele.
+    if (window.matchMedia('(max-width: 820px)').matches) {
+      requestAnimationFrame(() => $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    }
   });
+  $('#btnBackNets').addEventListener('click', () => $('#netList').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 
   function selectNetwork(id) {
     current = networks.find((n) => n.id === id) || null;

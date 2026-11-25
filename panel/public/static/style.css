@@ -104,3 +104,37 @@ body[data-role="tecnico"] .admin-only { display: none !important; }
 .toolbar > * { flex: 0 0 auto; }
 .netlist li > span:last-child { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+
+/* ---------- celular ---------- */
+.only-narrow { display: none; }
+@media (max-width: 820px) {
+  .only-narrow { display: inline-flex; }
+}
+@media (max-width: 640px) {
+  main { padding: 12px; }
+  header.top { padding: 10px 12px; flex-wrap: wrap; }
+  .card { padding: 14px; }
+  .toolbar { justify-content: flex-start; }
+  /* evita o zoom automático do iOS ao focar em um campo */
+  input, select, textarea { font-size: 16px; }
+
+  /* tabelas viram cartões: nada fica escondido atrás de rolagem lateral */
+  .table-wrap { overflow: visible; }
+  table, tbody, tr, td { display: block; width: 100%; }
+  thead { display: none; }
+  tr { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  td { border: none; padding: 3px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: right; overflow-wrap: anywhere; }
+  td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; flex: 0 0 auto; }
+  td:first-child { display: block; text-align: left; font-weight: 600; }
+  td:first-child::before, td[data-label=""]::before { content: none; }
+  td[data-label=""] { justify-content: flex-start; padding-top: 6px; }
+  .row-actions { justify-content: flex-start; }
+  dialog { padding: 14px; }
+}
+/* toque: alvos maiores */
+@media (pointer: coarse) {
+  button.small { min-height: 40px; padding: 6px 12px; }
+  button, .btn { min-height: 40px; }
+  .netlist li { padding: 12px; }
+  .tabs button { min-height: 44px; }
+}
