@@ -27,6 +27,16 @@ namespace RGConnectTray
             return new Button { Text = text, DialogResult = result, AutoSize = true, Font = Base, Padding = new Padding(8, 2, 8, 2) };
         }
 
+        /// <summary>
+        /// Coloca o conteúdo do diálogo. O Padding do formulário só vale para controles com Dock;
+        /// sem isso o texto fica colado na borda da janela.
+        /// </summary>
+        public static void Fill(Form f, Control content)
+        {
+            content.Dock = DockStyle.Fill;
+            f.Controls.Add(content);
+        }
+
         public static void Dialog(Form f, string title)
         {
             f.Text = title;
@@ -92,7 +102,7 @@ namespace RGConnectTray
             AcceptButton = ok;
             CancelButton = cancel;
 
-            Controls.Add(flow);
+            UI.Fill(this, flow);
             ByPassword.CheckedChanged += (s, e) => UpdateMode();
             UpdateMode();
             Network.CharacterCasing = CharacterCasing.Lower;
@@ -156,7 +166,7 @@ namespace RGConnectTray
             flow.Controls.Add(buttons);
             AcceptButton = ok;
             CancelButton = cancel;
-            Controls.Add(flow);
+            UI.Fill(this, flow);
         }
     }
 
@@ -217,7 +227,7 @@ namespace RGConnectTray
             flow.Controls.Add(buttons);
             AcceptButton = ok;
             CancelButton = cancel;
-            Controls.Add(flow);
+            UI.Fill(this, flow);
         }
     }
 
@@ -248,7 +258,7 @@ namespace RGConnectTray
             flow.Controls.Add(bar);
             flow.Controls.Add(cancel);
             cancel.Click += (s, e) => { cancelRequested = true; cancel.Enabled = false; SetText("Cancelando..."); };
-            Controls.Add(flow);
+            UI.Fill(this, flow);
         }
 
         public void SetText(string text)

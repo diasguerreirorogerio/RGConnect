@@ -187,7 +187,7 @@ namespace RGConnectTray
                 buttons.Controls.Add(cancel);
                 buttons.Controls.Add(ok);
                 flow.Controls.Add(buttons);
-                f.Controls.Add(flow);
+                UI.Fill(f, flow);
                 f.AcceptButton = ok;
                 f.CancelButton = cancel;
                 return f.ShowDialog(this) == DialogResult.OK ? tb.Text.Trim() : null;
