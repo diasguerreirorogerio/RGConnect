@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, audit } from './db.js';
 import { createNotifier, createMonitor, escHtml } from './notifier.js';
 import { createApprover, parseApproverIds } from './telegram-approval.js';
+import { searchAudit, auditActions, auditCsv } from './audit-search.js';
 import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError } from './service.js';
@@ -360,6 +361,12 @@ export function createApp(opts = {}) {
     log(req, 'invite_delete', { network: req.params.id, invite: req.params.inviteId });
     res.json({ ok: true });
   });
+  admin.get('/networks/:id/keys', adminOnly, wrap(async (req, res) => res.json(await svc.listDirectKeys(Number(req.params.id)))));
+  admin.delete('/networks/:id/keys/:keyId', adminOnly, wrap(async (req, res) => {
+    const k = await svc.revokeDirectKey(Number(req.params.id), req.params.keyId);
+    log(req, 'key_revoke', { network: req.params.id, key: k.id, reusable: k.reusable });
+    res.json({ ok: true });
+  }));
   admin.post('/networks/:id/keys', adminOnly, wrap(async (req, res) => {
     const k = await svc.createDirectKey(Number(req.params.id), req.body || {});
     log(req, 'key_create', { network: req.params.id, reusable: k.reusable, expiresAt: k.expiresAt });
@@ -385,6 +392,20 @@ export function createApp(opts = {}) {
   admin.get('/audit', adminOnly, (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
+  });
+
+  // busca (filtros, paginação) e exportação em CSV do registro de atividades
+  const auditFilters = (q) => ({
+    action: q.action, actor: q.actor, q: q.q, from: q.from, to: q.to, limit: q.limit, offset: q.offset,
+  });
+  admin.get('/audit/search', adminOnly, (req, res) => res.json(searchAudit(db, auditFilters(req.query))));
+  admin.get('/audit/actions', adminOnly, (req, res) => res.json(auditActions(db)));
+  admin.get('/audit/export.csv', adminOnly, (req, res) => {
+    const { csv, count } = auditCsv(db, auditFilters(req.query));
+    log(req, 'audit_export', { rows: count });
+    res.type('text/csv; charset=utf-8')
+      .set('Content-Disposition', `attachment; filename="rgconnect-atividades-${new Date().toISOString().slice(0, 10)}.csv"`)
+      .send(csv);
   });
 
   app.use('/api/admin', admin);

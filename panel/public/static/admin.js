@@ -493,7 +493,38 @@
         <td class="small">${esc(i.note)}</td>
         <td><button class="small danger" data-del-invite="${i.id}">Cancelar</button></td>
       </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhum convite ativo.</td></tr>';
+    loadKeys();
   }
+
+  // chaves de instalação em massa ativas (só administradores)
+  async function loadKeys() {
+    if (!current || me.role !== 'admin') return;
+    const id = current.id;
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${id}/keys`); } catch (e) {
+      if (await handleAuthError(e)) return;
+      return;
+    }
+    if (!current || current.id !== id) return;
+    $('#keyRows').innerHTML = list.map((k) => `
+      <tr>
+        <td>${k.reusable ? 'Reutilizável' : 'Uso único'}</td>
+        <td class="small">${esc(fmtDate(k.createdAt))}</td>
+        <td class="small">${esc(fmtDate(k.expiresAt))}</td>
+        <td><button class="small danger" data-revoke-key="${esc(k.id)}" data-reusable="${k.reusable ? 1 : 0}">Revogar</button></td>
+      </tr>`).join('');
+    show($('#noKeys'), list.length === 0);
+  }
+
+  $('#keyRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-revoke-key]');
+    if (!b) return;
+    if (!confirm(`Revogar esta chave${b.dataset.reusable === '1' ? ' reutilizável' : ''}? Ninguém mais consegue entrar com ela. As máquinas que já entraram continuam na rede.`)) return;
+    try {
+      await api('DELETE', `/api/admin/networks/${current.id}/keys/${b.dataset.revokeKey}`);
+      loadKeys();
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
 
   $('#btnInvite').addEventListener('click', () => {
     showErr($('#inviteError'), null);
@@ -546,6 +577,7 @@
       $('#kLinux').textContent = k.commands.linux;
       show($('#keyResult'), true);
       show($('#kSubmit'), false);
+      loadKeys();
     } catch (e) {
       if (!(await handleAuthError(e))) showErr($('#keyError'), e);
     }
@@ -667,27 +699,69 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', invite_create: 'Convite criado',
+    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',
     route_add: 'Sub-rede adicionada', route_approve: 'Sub-rede aprovada', route_remove: 'Sub-rede removida',
   };
 
-  $('#btnAudit').addEventListener('click', async () => {
-    try {
-      const rows = await api('GET', '/api/admin/audit?limit=300');
-      $('#auditRows').innerHTML = rows.map((r) => `
+  // ---------- registro de atividades: filtros, "carregar mais" e exportação ----------
+  let auditOffset = 0;
+  const AUDIT_PAGE = 100;
+
+  function auditQuery(extra = {}) {
+    const p = new URLSearchParams();
+    const set = (k, v) => { if (v) p.set(k, v); };
+    set('action', $('#afAction').value);
+    set('actor', $('#afActor').value.trim());
+    set('q', $('#afQ').value.trim());
+    // os dias escolhidos são do fuso do navegador: viram instantes UTC (o registro guarda em UTC)
+    if ($('#afFrom').value) p.set('from', new Date(`${$('#afFrom').value}T00:00:00`).toISOString());
+    if ($('#afTo').value) p.set('to', new Date(`${$('#afTo').value}T23:59:59`).toISOString());
+    for (const [k, v] of Object.entries(extra)) p.set(k, v);
+    return p.toString();
+  }
+
+  function auditRow(r) {
+    return `
         <tr>
           <td class="small" style="white-space:nowrap">${esc(fmtDate(r.ts.replace(' ', 'T') + 'Z'))}</td>
           <td class="small">${esc(r.actor)}</td>
           <td class="small">${esc(actionNames[r.action] || r.action)}</td>
           <td class="small"><code>${esc(r.detail)}</code></td>
           <td class="small">${esc(r.ip)}</td>
-        </tr>`).join('');
+        </tr>`;
+  }
+
+  async function loadAudit(append) {
+    showErr($('#auditError'), null);
+    if (!append) auditOffset = 0;
+    try {
+      const r = await api('GET', `/api/admin/audit/search?${auditQuery({ limit: AUDIT_PAGE, offset: auditOffset })}`);
+      const html = r.rows.map(auditRow).join('');
+      if (append) $('#auditRows').insertAdjacentHTML('beforeend', html);
+      else $('#auditRows').innerHTML = html || '<tr><td colspan="5" class="muted small">Nada encontrado com esses filtros.</td></tr>';
+      auditOffset += r.rows.length;
+      $('#auditCount').textContent = `${auditOffset} de ${r.total} registro(s). `;
+      show($('#auditMore'), r.hasMore);
+      $('#auditExport').href = `/api/admin/audit/export.csv?${auditQuery()}`;
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#auditError'), e); }
+  }
+
+  $('#btnAudit').addEventListener('click', async () => {
+    try {
+      const actions = await api('GET', '/api/admin/audit/actions');
+      const keep = $('#afAction').value;
+      $('#afAction').innerHTML = '<option value="">Todas</option>' + actions
+        .map((a) => `<option value="${esc(a)}">${esc(actionNames[a] || a)}</option>`).join('');
+      $('#afAction').value = actions.includes(keep) ? keep : '';
       $('#dlgAudit').showModal();
+      await loadAudit(false);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
+  $('#auditFilter').addEventListener('submit', (ev) => { ev.preventDefault(); loadAudit(false); });
+  $('#auditMore').addEventListener('click', () => loadAudit(true));
 
   // ---------- início ----------
   (async () => {

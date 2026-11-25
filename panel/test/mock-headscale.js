@@ -42,12 +42,17 @@ export function createMockHeadscale() {
     createPreAuthKey: async ({ userId, reusable, expiresAt }) => {
       const u = users.find((x) => x.id === String(userId));
       if (!u) throw new Error('Headscale: user not found');
-      const k = { id: String(nextId++), key: `hskey-${nextId}`, user: u, reusable, used: false, expiration: expiresAt.toISOString() };
+      const k = { id: String(nextId++), key: `hskey-${nextId}`, user: u, reusable, used: false, createdAt: new Date().toISOString(), expiration: expiresAt.toISOString() };
       keys.push(k);
       return k;
     },
     listPreAuthKeys: async () => keys.map((k) => ({ ...k })),
-    expirePreAuthKey: async () => ({}),
+    expirePreAuthKey: async (id) => {
+      const k = keys.find((x) => x.id === String(id));
+      if (!k) throw new Error('Headscale: key not found');
+      k.expiration = new Date().toISOString();
+      return {};
+    },
     getPolicy: async () => state.policy,
     setPolicy: async (p) => {
       // valida como o Headscale: todo usuário citado precisa existir
