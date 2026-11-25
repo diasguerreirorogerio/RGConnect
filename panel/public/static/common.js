@@ -67,3 +67,27 @@ document.addEventListener('click', (ev) => {
   $$('.tabs [data-tab]', container).forEach((b) => b.classList.toggle('active', b === tab));
   $$('[data-pane]', container).forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tab.dataset.tab));
 });
+
+/* Tabelas viram cartões em tela estreita (veja style.css). O CSS mostra o título de cada coluna
+   a partir de data-label; aqui copiamos o texto do <th> para cada <td>, inclusive em linhas
+   criadas depois, para não mexer em cada tela que monta tabelas. */
+(function labelTables() {
+  const label = () => {
+    $$('table').forEach((t) => {
+      const heads = $$('thead th', t).map((h) => h.textContent.trim());
+      if (!heads.length) return;
+      $$('tbody tr', t).forEach((tr) => {
+        Array.from(tr.children).forEach((td, i) => {
+          if (td.tagName === 'TD' && td.dataset.label === undefined) td.dataset.label = heads[i] || '';
+        });
+      });
+    });
+  };
+  let queued = false;
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; label(); });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', label);
+})();
