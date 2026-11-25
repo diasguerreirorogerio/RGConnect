@@ -84,6 +84,28 @@ function Join-Network {
         return
     }
 
+    if ($r.pending) {
+        Write-Warn2 "Pedido enviado. Aguardando o administrador aprovar a entrada de '$($r.hostname)' na rede '$($r.network)'..."
+        Write-Host '(Deixe esta janela aberta. Pressione Ctrl+C para desistir.)'
+        $reqUrl = "$PanelUrl/api/join/requests/$($r.requestId)"
+        $headers = @{ 'X-Join-Token' = $r.token }
+        $started = Get-Date
+        while ($true) {
+            Start-Sleep -Seconds 5
+            try {
+                $s = Invoke-RestMethod -Method Get -Uri $reqUrl -Headers $headers
+            } catch {
+                Write-Err2 ("Nao foi possivel entrar: " + (Get-ErrorMessage $_))
+                return
+            }
+            if (-not $s.pending) { $r = $s; break }
+            $min = [int]((Get-Date) - $started).TotalMinutes
+            Write-Host -NoNewline "`rAinda aguardando ($min min)...   "
+        }
+        Write-Host ''
+        Write-Ok 'Entrada aprovada!'
+    }
+
     Write-Host "Conectando a rede '$($r.network)' como '$($r.hostname)'..."
     & $TsExe up "--login-server=$LoginServer" "--authkey=$($r.authKey)" "--hostname=$($r.hostname)" `
         --unattended --accept-dns=true --accept-routes=true --force-reauth --reset
