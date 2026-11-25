@@ -100,6 +100,15 @@ if [[ -n "${BACKUP_REMOTE:-}" ]]; then
     else bad "último backup externo há ${age_h}h (mais de 2 dias)"; hint "sudo ./scripts/backup-externo.sh e veja o erro"; fi
   else note "backup externo configurado ($BACKUP_REMOTE), mas nenhum envio ainda"; hint "sudo ./scripts/backup-externo.sh"; fi
 else note "backup externo não configurado: se o VPS morrer, as chaves do servidor se perdem"; hint "sudo ./scripts/backup-configurar.sh"; fi
+if [[ -n "${BACKUP_REMOTE:-}" ]]; then
+  if [[ -f backups/.ultima-verificacao ]]; then
+    ver_d=$(( ($(date +%s) - $(cat backups/.ultima-verificacao)) / 86400 ))
+    if [[ $ver_d -le 45 ]]; then pass "backup externo verificado (abre e tem tudo) há ${ver_d} dia(s)"
+    else note "backup externo não é verificado há ${ver_d} dias"; hint "sudo ./scripts/backup-verificar.sh"; fi
+  else note "o backup externo nunca foi verificado: um backup que não se sabe abrir é só esperança"; hint "sudo ./scripts/backup-verificar.sh"; fi
+fi
+if [[ -n "${HEARTBEAT_URL:-}" ]]; then pass "monitoramento externo configurado (avisa um serviço a cada 5 minutos)"
+else note "sem monitoramento externo: se o VPS inteiro cair, ninguém avisa"; hint "sudo ./scripts/monitor-configurar.sh"; fi
 
 printf '\nResumo: %d OK, %d atenção, %d falha(s)\n' "$ok" "$warn" "$fail"
 [[ $fail -eq 0 ]]

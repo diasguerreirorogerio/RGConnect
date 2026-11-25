@@ -20,6 +20,19 @@ find backups -name 'rgconnect-*.tar.gz' -mtime +"$KEEP_DAYS" -delete
 echo "Backup criado: $file"
 
 # Cópia para fora do VPS (criptografada), se configurada no .env. Uma falha aqui não apaga o backup local.
+ok=1
 if grep -q '^BACKUP_REMOTE=.\+' .env 2>/dev/null; then
-  ./scripts/backup-externo.sh "$file" || echo "AVISO: o backup local foi criado, mas o envio externo falhou." >&2
+  ./scripts/backup-externo.sh "$file" || { ok=0; echo "AVISO: o backup local foi criado, mas o envio externo falhou." >&2; }
 fi
+
+# Aviso ao monitoramento externo (se configurado): só "tudo bem" quando o backup (e o envio externo, se houver) deu certo.
+# Se o aviso parar de chegar, o serviço de monitoramento alerta você.
+if [[ -f .env ]]; then
+  # shellcheck source=scripts/lib-ping.sh
+  . ./scripts/lib-ping.sh
+  set -a; . ./.env; set +a
+  if [[ $ok -eq 1 ]]; then ping_url "${BACKUP_HEARTBEAT_URL:-}" || true
+  else ping_url "${BACKUP_HEARTBEAT_FAIL_URL:-}" || true; fi
+fi
+# O backup local existe: mesmo que o envio externo tenha falhado, não derruba quem chamou (atualizar.sh). A falha já foi avisada.
+exit 0
