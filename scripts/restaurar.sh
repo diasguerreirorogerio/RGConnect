@@ -13,5 +13,6 @@ read -r -p "Isso substitui os dados atuais (.env e data/). Continuar? [s/N] " r
 docker compose down
 mv data "data.antes-restauracao-$(date +%s)" 2>/dev/null || true
 tar -xzf "$file"
+chown -R 1000:1000 data/panel
 docker compose up -d --build
 echo "Restaurado a partir de $file"

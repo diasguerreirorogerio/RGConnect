@@ -190,6 +190,7 @@ No painel, **Remover**. Ela perde o acesso na hora. Para voltar, precisa entrar 
 
 ```bash
 cd /opt/rgconnect
+sudo ./scripts/diagnostico.sh          # confere tudo e diz o que está errado
 sudo docker compose ps                 # status
 sudo docker compose logs -f panel      # logs do painel (também: headscale, caddy)
 sudo ./scripts/backup.sh               # backup em backups/ (guarda 14 dias)

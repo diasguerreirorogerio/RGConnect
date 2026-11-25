@@ -71,6 +71,9 @@ set -a; . ./.env; set +a
 
 mkdir -p data/headscale data/panel data/caddy/data data/caddy/config backups
 chmod 700 data
+# O painel roda como o usuário "node" (uid 1000) dentro do container e precisa gravar o banco dele.
+chown -R 1000:1000 data/panel
+chmod 700 data/panel
 
 # Firewall
 if command -v ufw >/dev/null 2>&1; then
@@ -122,3 +125,4 @@ echo "Usuário do painel:   ${ADMIN_USER:-admin}"
 echo
 echo "O primeiro acesso pode demorar alguns segundos enquanto o Caddy emite os certificados."
 echo "Logs: docker compose logs -f"
+echo "Se algo não funcionar: sudo ./scripts/diagnostico.sh"
