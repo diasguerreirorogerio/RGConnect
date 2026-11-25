@@ -38,12 +38,17 @@ export function createApp(opts = {}) {
 
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
   const joinLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 20 });
+  // Erros de senha por rede (soma de todos os IPs): trava palpites distribuídos na senha da rede.
+  const networkGuessLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
   const apiLimiter = createRateLimiter({ windowMs: 60e3, max: 300 });
   const pollLimiter = createRateLimiter({ windowMs: 60e3, max: 120 });
 
   const app = express();
   app.disable('x-powered-by');
   if (env.TRUST_PROXY) app.set('trust proxy', Number(env.TRUST_PROXY) || 1);
+  else if (secureCookie && !opts.quiet) {
+    console.warn('Aviso: TRUST_PROXY não definido com PUBLIC_URL https. Atrás de um proxy (Caddy), todos os acessos aparecem com o IP dele e os limites de tentativas viram globais.');
+  }
   app.use(express.json({ limit: '32kb' }));
   app.use((req, res, next) => {
     res.set('Content-Security-Policy',
@@ -134,6 +139,14 @@ export function createApp(opts = {}) {
         .json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
     }
     const { network, password, invite, hostname } = req.body || {};
+    const guessKey = `net:${String(network || '').trim().toLowerCase()}`;
+    if (!invite) {
+      const g = networkGuessLimiter.blocked(guessKey);
+      if (g.blocked) {
+        return res.status(429).set('Retry-After', String(g.retryAfterSec))
+          .json({ error: 'Muitas senhas erradas para esta rede. Aguarde alguns minutos ou use um convite.' });
+      }
+    }
     try {
       const result = await svc.join({ network, password, invite, hostname, ip: req.ip });
       audit(db, {
@@ -146,6 +159,7 @@ export function createApp(opts = {}) {
       }
       res.status(result.pending ? 202 : 200).json(result);
     } catch (e) {
+      if (e instanceof UserError && e.code === 'wrong_password') networkGuessLimiter(guessKey);
       if (e instanceof UserError) {
         audit(db, { actor: 'entrada', action: 'join_failed', ip: req.ip, detail: { network, invite: !!invite, error: e.message } });
       }

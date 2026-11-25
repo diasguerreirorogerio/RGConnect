@@ -1,12 +1,21 @@
 import { buildPolicy, policyToString, routesFromNodes } from './policy.js';
-import { parseIPv4Cidr, toVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
+import { parseIPv4Cidr, toVia, fromVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
 import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
 
 export class UserError extends Error {
-  constructor(message, status = 400) {
+  constructor(message, status = 400, code = '') {
     super(message);
     this.status = status;
+    this.code = code;
+  }
+}
+
+/** Tamanho mínimo da senha de uma rede (quem a acerta recebe uma chave de entrada). */
+export const MIN_NETWORK_PASSWORD = 10;
+function checkNetworkPassword(p) {
+  if (!p || String(p).length < MIN_NETWORK_PASSWORD) {
+    throw new UserError(`A senha da rede precisa ter pelo menos ${MIN_NETWORK_PASSWORD} caracteres.`);
   }
 }
 
@@ -115,13 +124,15 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     });
   }
 
-  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval = false, notifyOffline = false }) {
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false }) {
+    // A rede de suporte alcança todas as outras: por padrão, entrar nela exige aprovação.
+    if (requireApproval === undefined) requireApproval = !!isSupport;
     name = String(name || '').trim().toLowerCase();
     if (!NETWORK_NAME_RE.test(name)) {
       throw new UserError('Nome técnico inválido: 2 a 32 caracteres, começando por letra, só letras minúsculas, números e hífen.');
     }
     if (getNetworkByName(name)) throw new UserError('Já existe uma rede com esse nome.', 409);
-    if (!password || String(password).length < 6) throw new UserError('A senha da rede precisa ter pelo menos 6 caracteres.');
+    checkNetworkPassword(password);
     maxMembers = Number(maxMembers);
     if (!Number.isInteger(maxMembers) || maxMembers < 1 || maxMembers > 1000) throw new UserError('Limite de membros inválido.');
     displayName = String(displayName || name).trim().slice(0, 80);
@@ -154,7 +165,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
       fields.push('max_members = ?'); values.push(m);
     }
     if (patch.password) {
-      if (String(patch.password).length < 6) throw new UserError('A senha da rede precisa ter pelo menos 6 caracteres.');
+      checkNetworkPassword(patch.password);
       fields.push('password_hash = ?'); values.push(hashPassword(String(patch.password)));
     }
     if (fields.length) db.prepare(`UPDATE networks SET ${fields.join(', ')} WHERE id = ?`).run(...values, id);
@@ -286,6 +297,15 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     const known = new Set([...current, ...(node.availableRoutes || [])]);
     if (!known.has(route)) throw new UserError('Rota não encontrada nesta máquina.', 404);
     if (isExitRoute(route)) throw new UserError('Saída para a internet não é gerenciada pelo painel.');
+    if (approve) {
+      // Uma rota 4via6 só vale para a rede dona daquele site ID (senão, uma máquina poderia
+      // anunciar a faixa de outra loja e ganhar acesso a ela).
+      const via = fromVia(route);
+      const owner = getNetworkByName(node.user?.name);
+      if (via && (!owner || via.siteId !== owner.id)) {
+        throw new UserError(`A rota ${route} pertence ao site ${via.siteId}, que não é o da rede desta máquina.`, 403);
+      }
+    }
     if (approve && describeRoute(route).mode === 'direct') {
       const clash = (await hs.listNodes()).find((x) => String(x.id) !== String(node.id) && (x.approvedRoutes || []).includes(route));
       if (clash) {
@@ -411,7 +431,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     } else {
       n = getNetworkByName(String(network || '').trim().toLowerCase());
       if (!n || !verifyPassword(String(password || ''), n.password_hash)) {
-        throw new UserError('Rede ou senha incorreta.', 403);
+        throw new UserError('Rede ou senha incorreta.', 403, 'wrong_password');
       }
     }
     if (!n || !n.join_enabled) throw new UserError('Esta rede não está aceitando novos membros.', 403);

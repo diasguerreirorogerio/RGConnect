@@ -43,12 +43,21 @@ test('descrição e comandos', () => {
 
 test('política inclui só as sub-redes da própria rede', () => {
   const p = buildPolicy(
-    [{ name: 'loja-a', is_support: 0 }, { name: 'loja-b', is_support: 0 }, { name: 'suporte', is_support: 1 }],
+    [{ id: 1, name: 'loja-a', is_support: 0 }, { id: 2, name: 'loja-b', is_support: 0 }, { id: 3, name: 'suporte', is_support: 1 }],
     { 'loja-a': ['192.168.0.0/24', '0.0.0.0/0'], 'loja-b': [toVia(2, '192.168.0.0/24')] },
   );
   assert.deepEqual(p.grants[0], { src: ['loja-a@'], dst: ['loja-a@', '192.168.0.0/24'], ip: ['*'] });
   assert.deepEqual(p.grants[1].dst, ['loja-b@', 'fd7a:115c:a1e0:b1a:0:2:c0a8:0/120']);
   assert.deepEqual(p.grants[3], { src: ['suporte@'], dst: ['*'], ip: ['*'] });
+});
+
+test('política ignora rota 4via6 de outro site', () => {
+  const p = buildPolicy(
+    [{ id: 1, name: 'loja-a', is_support: 0 }, { id: 2, name: 'loja-b', is_support: 0 }],
+    { 'loja-a': [toVia(1, '192.168.0.0/24'), toVia(2, '192.168.0.0/24')], 'loja-b': [toVia(2, '192.168.0.0/24')] },
+  );
+  assert.deepEqual(p.grants[0].dst, ['loja-a@', toVia(1, '192.168.0.0/24')]);
+  assert.deepEqual(p.grants[1].dst, ['loja-b@', toVia(2, '192.168.0.0/24')]);
 });
 
 test('API de sub-redes', async () => {
@@ -77,10 +86,10 @@ test('API de sub-redes', async () => {
   };
   try {
     await req('POST', '/api/auth/login', { username: 'admin', password: 'senha-muito-forte' });
-    const a = (await req('POST', '/api/admin/networks', { name: 'loja-a', password: 'abc123' })).data;
-    const b = (await req('POST', '/api/admin/networks', { name: 'loja-b', password: 'abc123' })).data;
-    const ja = (await req('POST', '/api/join', { network: 'loja-a', password: 'abc123', hostname: 'servidor-a' })).data;
-    const jb = (await req('POST', '/api/join', { network: 'loja-b', password: 'abc123', hostname: 'servidor-b' })).data;
+    const a = (await req('POST', '/api/admin/networks', { name: 'loja-a', password: 'abc123-senha' })).data;
+    const b = (await req('POST', '/api/admin/networks', { name: 'loja-b', password: 'abc123-senha' })).data;
+    const ja = (await req('POST', '/api/join', { network: 'loja-a', password: 'abc123-senha', hostname: 'servidor-a' })).data;
+    const jb = (await req('POST', '/api/join', { network: 'loja-b', password: 'abc123-senha', hostname: 'servidor-b' })).data;
     const na = hs._registerWithKey(ja.authKey, 'servidor-a');
     const nb = hs._registerWithKey(jb.authKey, 'servidor-b');
 

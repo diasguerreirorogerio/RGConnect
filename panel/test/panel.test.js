@@ -59,8 +59,8 @@ test('política isola redes e libera a rede de suporte', () => {
 });
 
 test('senha e TOTP', () => {
-  const h = hashPassword('abc123');
-  assert.ok(verifyPassword('abc123', h));
+  const h = hashPassword('abc123-senha');
+  assert.ok(verifyPassword('abc123-senha', h));
   assert.ok(!verifyPassword('abc124', h));
   // vetor do RFC 6238 (segredo "12345678901234567890" em base32, T = 59 s)
   const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
@@ -84,13 +84,13 @@ test('fluxo completo: login, redes, entrada, isolamento, remoção', async () =>
     assert.equal((await req('POST', '/api/auth/login', { username: 'admin', password: 'senha-muito-forte' })).status, 200);
 
     // cria redes
-    let r = await req('POST', '/api/admin/networks', { name: 'loja-centro', displayName: 'Loja Centro', password: 'abc123', maxMembers: 2 });
+    let r = await req('POST', '/api/admin/networks', { name: 'loja-centro', displayName: 'Loja Centro', password: 'abc123-senha', maxMembers: 2 });
     assert.equal(r.status, 201, JSON.stringify(r.data));
     const lojaId = r.data.id;
-    r = await req('POST', '/api/admin/networks', { name: 'suporte', displayName: 'Técnicos', password: 'xyz789', isSupport: true });
+    r = await req('POST', '/api/admin/networks', { name: 'suporte', displayName: 'Técnicos', password: 'xyz789-senha', isSupport: true });
     assert.equal(r.status, 201);
-    assert.equal((await req('POST', '/api/admin/networks', { name: 'Loja Centro', password: 'abc123' })).status, 400);
-    assert.equal((await req('POST', '/api/admin/networks', { name: 'loja-centro', password: 'abc123' })).status, 409);
+    assert.equal((await req('POST', '/api/admin/networks', { name: 'Loja Centro', password: 'abc123-senha' })).status, 400);
+    assert.equal((await req('POST', '/api/admin/networks', { name: 'loja-centro', password: 'abc123-senha' })).status, 409);
 
     const policy = JSON.parse(hs.state.policy);
     assert.equal(policy.grants.length, 3);
@@ -98,7 +98,7 @@ test('fluxo completo: login, redes, entrada, isolamento, remoção', async () =>
     // entrada com senha errada e certa
     r = await req('POST', '/api/join', { network: 'loja-centro', password: 'errada', hostname: 'caixa01' }, { admin: false });
     assert.equal(r.status, 403);
-    r = await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123', hostname: 'Caixa01' }, { admin: false });
+    r = await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123-senha', hostname: 'Caixa01' }, { admin: false });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(r.data.hostname, 'caixa01');
     assert.match(r.data.commands.windows, /--login-server=https:\/\/hs\.1\.2\.3\.4\.sslip\.io/);
@@ -117,7 +117,7 @@ test('fluxo completo: login, redes, entrada, isolamento, remoção', async () =>
     assert.equal((await req('POST', '/api/join', { invite: code, hostname: 'caixa03' }, { admin: false })).status, 403);
 
     // limite de membros (2)
-    r = await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123', hostname: 'caixa03' }, { admin: false });
+    r = await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123-senha', hostname: 'caixa03' }, { admin: false });
     assert.equal(r.status, 403);
     assert.match(r.data.error, /limite/);
 
@@ -130,7 +130,7 @@ test('fluxo completo: login, redes, entrada, isolamento, remoção', async () =>
 
     // fechar entrada
     await req('PATCH', `/api/admin/networks/${lojaId}`, { joinEnabled: false, maxMembers: 10 });
-    r = await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123', hostname: 'caixa03' }, { admin: false });
+    r = await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123-senha', hostname: 'caixa03' }, { admin: false });
     assert.equal(r.status, 403);
 
     // remover membro
@@ -195,9 +195,9 @@ test('alteração sem o cabeçalho anti-CSRF é recusada', async () => {
   const { req, close } = await startServer();
   try {
     await req('POST', '/api/auth/login', { username: 'admin', password: 'senha-muito-forte' });
-    const r = await req('POST', '/api/admin/networks', { name: 'abc', password: 'abc123' }, { csrf: false });
+    const r = await req('POST', '/api/admin/networks', { name: 'abc', password: 'abc123-senha' }, { csrf: false });
     assert.equal(r.status, 403);
-    assert.equal((await req('POST', '/api/admin/networks', { name: 'abc', password: 'abc123' })).status, 201);
+    assert.equal((await req('POST', '/api/admin/networks', { name: 'abc', password: 'abc123-senha' })).status, 201);
   } finally { close(); }
 });
 

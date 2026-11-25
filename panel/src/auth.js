@@ -53,13 +53,21 @@ export function totpCode(secret, time = Date.now(), step = 30) {
   return String(bin % 1_000_000).padStart(6, '0');
 }
 
-export function verifyTotp(secret, code, time = Date.now()) {
+/** Retorna o passo (período de 30 s) em que o código vale, ou null se estiver errado. */
+export function totpStep(secret, code, time = Date.now()) {
   const c = String(code || '').replace(/\s/g, '');
-  if (!/^\d{6}$/.test(c)) return false;
+  if (!/^\d{6}$/.test(c)) return null;
+  let found = null;
   for (const drift of [-1, 0, 1]) {
-    if (safeEqualStrings(totpCode(secret, time + drift * 30000), c)) return true;
+    // Percorre as três janelas sempre, para o tempo de resposta não revelar qual acertou.
+    const t = time + drift * 30000;
+    if (safeEqualStrings(totpCode(secret, t), c)) found = Math.floor(t / 1000 / 30);
   }
-  return false;
+  return found;
+}
+
+export function verifyTotp(secret, code, time = Date.now()) {
+  return totpStep(secret, code, time) !== null;
 }
 
 // ---------- sessões ----------
@@ -110,7 +118,7 @@ export function createRateLimiter({ windowMs, max }) {
     const now = Date.now();
     for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
   }, 60000).unref();
-  return function hit(key) {
+  function hit(key) {
     const now = Date.now();
     let e = hits.get(key);
     if (!e || e.reset < now) {
@@ -119,7 +127,15 @@ export function createRateLimiter({ windowMs, max }) {
     }
     e.count += 1;
     return { allowed: e.count <= max, retryAfterSec: Math.ceil((e.reset - now) / 1000) };
+  }
+  /** Consulta sem contar: já atingiu o limite nesta janela? */
+  hit.blocked = (key) => {
+    const now = Date.now();
+    const e = hits.get(key);
+    if (!e || e.reset < now) return { blocked: false, retryAfterSec: 0 };
+    return { blocked: e.count >= max, retryAfterSec: Math.ceil((e.reset - now) / 1000) };
   };
+  return hit;
 }
 
 export function randomCode(len = 10) {

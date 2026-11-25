@@ -42,7 +42,35 @@ export function createMonitor({ hs, db, notifier, offlineMinutes = 10, now = () 
   const state = new Map(); // id -> { online, offlineSince, alerted }
   let initialized = false;
 
+  // O estado fica no banco: depois de reiniciar o painel, quem já estava offline continua
+  // contando o tempo e não é avisado de novo, e quem ficou offline durante o reinício ainda gera aviso.
+  db.exec(`CREATE TABLE IF NOT EXISTS monitor_state (
+    node_id TEXT PRIMARY KEY, online INTEGER NOT NULL, offline_since INTEGER, alerted INTEGER NOT NULL DEFAULT 0
+  )`);
+  for (const r of db.prepare('SELECT * FROM monitor_state').all()) {
+    state.set(r.node_id, { online: !!r.online, offlineSince: r.offline_since, alerted: !!r.alerted });
+  }
+  if (state.size) initialized = true; // já houve uma leitura antes: máquina nova de verdade deve avisar
+
+  function saveState() {
+    db.exec('BEGIN');
+    try {
+      db.exec('DELETE FROM monitor_state');
+      const ins = db.prepare('INSERT INTO monitor_state (node_id, online, offline_since, alerted) VALUES (?, ?, ?, ?)');
+      for (const [id, s] of state) ins.run(id, s.online ? 1 : 0, s.offlineSince, s.alerted ? 1 : 0);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+
+  let running = false;
+  /** Uma leitura por vez: se a anterior ainda não terminou (Telegram lento), esta é pulada. */
   async function tick() {
+    if (running) return;
+    running = true;
+    try { await runTick(); } finally { running = false; }
+  }
+
+  async function runTick() {
     if (!notifier.enabled) return;
     let nodes;
     try { nodes = await hs.listNodes(); } catch (e) { log.error(`Monitor: ${e.message}`); return; }
@@ -85,16 +113,19 @@ export function createMonitor({ hs, db, notifier, offlineMinutes = 10, now = () 
     }
     for (const id of [...state.keys()]) if (!seen.has(id)) state.delete(id);
     initialized = true;
+    saveState();
   }
+
+  const safeTick = () => tick().catch((e) => log.error(`Monitor: ${e.message}`));
 
   let timer = null;
   return {
     tick,
     start(intervalMs = 60000) {
       if (!notifier.enabled || timer) return;
-      timer = setInterval(() => { tick(); }, intervalMs);
+      timer = setInterval(safeTick, intervalMs);
       timer.unref();
-      tick();
+      safeTick();
     },
     stop() { clearInterval(timer); timer = null; },
   };

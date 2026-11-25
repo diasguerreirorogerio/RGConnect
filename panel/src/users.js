@@ -3,7 +3,7 @@
 //  - Outras contas ficam no banco, com papel "admin" ou "tecnico" e 2FA opcional.
 
 import crypto from 'node:crypto';
-import { hashPassword, verifyPassword, safeEqualStrings, verifyTotp } from './auth.js';
+import { hashPassword, verifyPassword, safeEqualStrings, totpStep } from './auth.js';
 
 export const ROLES = { admin: 'Administrador', tecnico: 'Técnico' };
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
@@ -39,7 +39,23 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
       created_at    TEXT NOT NULL DEFAULT (datetime('now')),
       last_login    TEXT
     );
+    -- Último passo de TOTP aceito por conta: um mesmo código não vale duas vezes.
+    CREATE TABLE IF NOT EXISTS totp_used (
+      username TEXT PRIMARY KEY,
+      step     INTEGER NOT NULL
+    );
   `);
+
+  /** Confere o código e o consome. Lança AuthError se estiver errado ou já tiver sido usado. */
+  function checkTotp(username, secret, code) {
+    const step = totpStep(secret, code);
+    if (step === null) throw new AuthError('Código do autenticador incorreto.', 401, { needTotp: true });
+    const r = db.prepare(`
+      INSERT INTO totp_used (username, step) VALUES (?, ?)
+      ON CONFLICT(username) DO UPDATE SET step = excluded.step WHERE totp_used.step < excluded.step
+    `).run(username, step);
+    if (r.changes !== 1) throw new AuthError('Esse código já foi usado. Aguarde o próximo código do aplicativo.', 401, { needTotp: true });
+  }
 
   const dto = (u) => ({
     id: u.id, username: u.username, displayName: u.display_name, role: u.role, roleName: ROLES[u.role] || u.role,
@@ -53,7 +69,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
       const okPass = safeEqualStrings(password || '', ownerPassword);
       if (!okPass) throw new AuthError('Usuário, senha ou código incorretos.', 401);
       if (ownerTotp && !totp) throw needCode();
-      if (ownerTotp && !verifyTotp(ownerTotp, totp)) throw new AuthError('Código do autenticador incorreto.', 401, { needTotp: true });
+      if (ownerTotp) checkTotp(String(ownerUser).toLowerCase(), ownerTotp, totp);
       return { username: ownerUser, role: 'admin', owner: true };
     }
     const u = db.prepare('SELECT * FROM users WHERE username = ?').get(name);
@@ -61,7 +77,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     const okPass = verifyPassword(String(password || ''), u ? u.password_hash : hashPassword('x'));
     if (!u || !okPass || u.disabled) throw new AuthError('Usuário, senha ou código incorretos.', 401);
     if (u.totp_secret && !totp) throw needCode();
-    if (u.totp_secret && !verifyTotp(u.totp_secret, totp)) throw new AuthError('Código do autenticador incorreto.', 401, { needTotp: true });
+    if (u.totp_secret) checkTotp(u.username, u.totp_secret, totp);
     db.prepare("UPDATE users SET last_login = datetime('now') WHERE id = ?").run(u.id);
     return { username: u.username, role: u.role, owner: false };
   }
@@ -126,6 +142,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     if (!u) throw new AuthError('Usuário não encontrado.', 404);
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
     db.prepare('DELETE FROM sessions WHERE username = ?').run(u.username);
+    db.prepare('DELETE FROM totp_used WHERE username = ?').run(u.username);
     return dto(u);
   }
 

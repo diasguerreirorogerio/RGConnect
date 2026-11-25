@@ -72,8 +72,8 @@ test('pedido de entrada avisa no Telegram e botão de teste', async () => {
   try {
     await login();
     assert.equal((await req('GET', '/api/admin/notifications')).data.telegram, true);
-    await req('POST', '/api/admin/networks', { name: 'loja', password: 'abc123', requireApproval: true, notifyOffline: true });
-    const r = await req('POST', '/api/join', { network: 'loja', password: 'abc123', hostname: 'caixa09' }, { admin: false });
+    await req('POST', '/api/admin/networks', { name: 'loja', password: 'abc123-senha', requireApproval: true, notifyOffline: true });
+    const r = await req('POST', '/api/join', { network: 'loja', password: 'abc123-senha', hostname: 'caixa09' }, { admin: false });
     assert.equal(r.status, 202);
     assert.match(tg.calls.at(-1).body.text, /caixa09.*pediu para entrar/);
     assert.equal((await req('POST', '/api/admin/notifications/test', {})).status, 200);
@@ -81,4 +81,62 @@ test('pedido de entrada avisa no Telegram e botão de teste', async () => {
     const nets = (await req('GET', '/api/admin/networks')).data;
     assert.equal(nets[0].notifyOffline, true);
   } finally { close(); }
+});
+
+test('monitor: estado sobrevive a reinício e não repete aviso', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rgc-mon-'));
+  const db = openDb(dir);
+  db.prepare(`INSERT INTO networks (name, display_name, password_hash, notify_offline) VALUES ('loja', 'Loja', 'x', 1)`).run();
+  const hs = createMockHeadscale();
+  const loja = await hs.createUser('loja');
+  const tg = fakeTelegram();
+  const notifier = createNotifier({ token: 'T', chatId: '1', fetchImpl: tg.fetchImpl });
+  let t = 0;
+  const make = () => createMonitor({ hs, db, notifier, offlineMinutes: 10, now: () => t });
+
+  const k = await hs.createPreAuthKey({ userId: loja.id, expiresAt: new Date(Date.now() + 1e6) });
+  const caixa = hs._registerWithKey(k.key, 'caixa01');
+  let mon = make();
+  await mon.tick();
+  caixa.online = false;
+  t = 60e3; await mon.tick();            // ficou offline
+
+  mon = make();                          // painel reiniciou
+  t = 5 * 60e3; await mon.tick();
+  assert.equal(tg.calls.length, 0, 'ainda não passou o tempo, contado desde antes do reinício');
+  t = 12 * 60e3; await mon.tick();
+  assert.equal(tg.calls.length, 1);
+  assert.match(tg.calls[0].body.text, /offline há 11 min/);
+
+  mon = make();                          // reinicia de novo: não repete o aviso
+  t = 30 * 60e3; await mon.tick();
+  assert.equal(tg.calls.length, 1);
+
+  // máquina que entrou enquanto o painel estava parado ainda gera aviso de "entrou"
+  const k2 = await hs.createPreAuthKey({ userId: loja.id, expiresAt: new Date(Date.now() + 1e6) });
+  hs._registerWithKey(k2.key, 'caixa02');
+  mon = make();
+  await mon.tick();
+  assert.match(tg.calls.at(-1).body.text, /caixa02.*entrou/);
+});
+
+test('monitor: leituras não se sobrepõem e erro não derruba', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rgc-mon-'));
+  const db = openDb(dir);
+  db.prepare(`INSERT INTO networks (name, display_name, password_hash) VALUES ('loja', 'Loja', 'x')`).run();
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const hs = { listNodes: async () => { calls++; await gate; return []; } };
+  const notifier = { enabled: true, send: async () => true };
+  const mon = createMonitor({ hs, db, notifier, log: { error() {} } });
+  const a = mon.tick();
+  await mon.tick();                      // pulada: a primeira ainda roda
+  assert.equal(calls, 1);
+  release(); await a;
+  await mon.tick();
+  assert.equal(calls, 2);
+
+  const bad = createMonitor({ hs: { listNodes: async () => { throw new Error('fora do ar'); } }, db, notifier, log: { error() {} } });
+  await bad.tick();                      // não lança
 });

@@ -7,11 +7,11 @@ test('aprovação manual de novos membros', async () => {
   const { hs, req, login, close } = await startServer();
   try {
     await login();
-    const net = (await req('POST', '/api/admin/networks', { name: 'loja', password: 'abc123', requireApproval: true, maxMembers: 1 })).data;
+    const net = (await req('POST', '/api/admin/networks', { name: 'loja', password: 'abc123-senha', requireApproval: true, maxMembers: 1 })).data;
     assert.equal(net.requireApproval, true);
 
     // pedido com senha fica pendente, sem chave
-    let r = await req('POST', '/api/join', { network: 'loja', password: 'abc123', hostname: 'caixa01' }, { admin: false });
+    let r = await req('POST', '/api/join', { network: 'loja', password: 'abc123-senha', hostname: 'caixa01' }, { admin: false });
     assert.equal(r.status, 202);
     assert.equal(r.data.pending, true);
     assert.equal(r.data.authKey, undefined);
@@ -53,7 +53,7 @@ test('aprovação manual de novos membros', async () => {
 
     // segundo pedido: recusado
     await req('PATCH', `/api/admin/networks/${net.id}`, { maxMembers: 5 });
-    r = await req('POST', '/api/join', { network: 'loja', password: 'abc123', hostname: 'caixa02' }, { admin: false });
+    r = await req('POST', '/api/join', { network: 'loja', password: 'abc123-senha', hostname: 'caixa02' }, { admin: false });
     const second = r.data;
     await req('POST', `/api/admin/networks/${net.id}/requests/${second.requestId}`, { approve: false });
     r = await req('GET', `/api/join/requests/${second.requestId}?token=${second.token}`, null, { admin: false });

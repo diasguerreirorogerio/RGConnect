@@ -9,7 +9,7 @@
 //    técnico passa normalmente, porque o filtro é com estado).
 //  - Sem redes cadastradas, nada se comunica.
 
-import { isExitRoute } from './routes.js';
+import { isExitRoute, fromVia } from './routes.js';
 
 /**
  * @param networks lista de redes (name, is_support)
@@ -18,7 +18,9 @@ import { isExitRoute } from './routes.js';
 export function buildPolicy(networks, routesByNetwork = {}) {
   const grants = [];
   for (const n of networks) {
-    const routes = [...new Set((routesByNetwork[n.name] || []).filter((r) => !isExitRoute(r)))].sort();
+    // Rota 4via6 só vale na rede dona do site ID (o ID do site é o ID da rede).
+    const ownRoute = (r) => { const v = fromVia(r); return !v || v.siteId === n.id; };
+    const routes = [...new Set((routesByNetwork[n.name] || []).filter((r) => !isExitRoute(r) && ownRoute(r)))].sort();
     grants.push({ src: [`${n.name}@`], dst: [`${n.name}@`, ...routes], ip: ['*'] });
   }
   for (const n of networks.filter((x) => x.is_support)) {

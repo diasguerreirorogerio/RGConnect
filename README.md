@@ -77,7 +77,8 @@ Cadastre o segredo no Google Authenticator, Microsoft Authenticator ou similar. 
 No painel, clique em **+ Nova rede**:
 
 - **Nome técnico**: o que o usuário digita para entrar (ex.: `loja-centro`). Não muda depois.
-- **Senha da rede**: como no Hamachi.
+- **Senha da rede**: como no Hamachi, com no mínimo 10 caracteres. Depois de 10 senhas erradas para a mesma rede,
+  a entrada por senha trava por 15 minutos (convites continuam funcionando). A rede de suporte já nasce exigindo aprovação.
 - **Limite de membros** e **Aceitando novos membros**: controlam quem ainda pode entrar.
 - **Exigir minha aprovação**: quem entrar com a senha fica aguardando até você aprovar em **Pedidos de entrada**
   (a página de administração mostra o número de pedidos na aba do navegador). Convites não passam por aprovação,
