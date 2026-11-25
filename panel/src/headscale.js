@@ -48,6 +48,8 @@ export function createHeadscale({ baseUrl, apiKey, fetchImpl = fetch }) {
     renameNode: async (id, newName) =>
       (await call('POST', `/api/v1/node/${enc(id)}/rename/${enc(newName)}`)).node,
     expireNode: (id) => call('POST', `/api/v1/node/${enc(id)}/expire`, {}),
+    setApprovedRoutes: async (id, routes) =>
+      (await call('POST', `/api/v1/node/${enc(id)}/approve_routes`, { routes })).node,
 
     createPreAuthKey: async ({ userId, reusable = false, ephemeral = false, expiresAt }) =>
       (await call('POST', '/api/v1/preauthkey', {

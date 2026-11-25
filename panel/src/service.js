@@ -1,4 +1,5 @@
-import { buildPolicy, policyToString } from './policy.js';
+import { buildPolicy, policyToString, routesFromNodes } from './policy.js';
+import { parseIPv4Cidr, toVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
 import { hashPassword, verifyPassword, randomCode } from './auth.js';
 
 export class UserError extends Error {
@@ -34,9 +35,23 @@ function toNetworkDto(n) {
   };
 }
 
+function routeInfo(node) {
+  const available = (node.availableRoutes || []).filter((r) => !isExitRoute(r));
+  const approved = (node.approvedRoutes || []).filter((r) => !isExitRoute(r));
+  const serving = new Set(node.subnetRoutes || []);
+  const all = [...new Set([...approved, ...available])].sort();
+  return all.map((r) => ({
+    ...describeRoute(r),
+    advertised: available.includes(r),
+    approved: approved.includes(r),
+    serving: serving.has(r),
+  }));
+}
+
 export function toMemberDto(node, magicDomain) {
   const name = node.givenName || node.name;
   return {
+    routes: routeInfo(node),
     id: String(node.id),
     name,
     hostname: node.name,
@@ -57,7 +72,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
   const allNetworks = () => db.prepare('SELECT * FROM networks ORDER BY display_name COLLATE NOCASE').all();
 
   async function syncPolicy() {
-    const policy = policyToString(buildPolicy(allNetworks()));
+    const nodes = await hs.listNodes();
+    const policy = policyToString(buildPolicy(allNetworks(), routesFromNodes(nodes)));
     await hs.setPolicy(policy);
     return policy;
   }
@@ -86,6 +102,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
       const members = nodes.filter((x) => x.user?.name === n.name);
       return {
         ...toNetworkDto(n),
+        siteId: n.id,
+        subnetCount: members.reduce((acc, m) => acc + (m.approvedRoutes || []).filter((r) => !isExitRoute(r)).length, 0),
         memberCount: members.length,
         onlineCount: members.filter((m) => m.online).length,
       };
@@ -175,9 +193,64 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     return toMemberDto(await hs.renameNode(node.id, name), magicDomain);
   }
 
+  // ---------- sub-redes ----------
+
+  function siteIdFor(network) {
+    if (network.id > MAX_SITE_ID) throw new UserError('Esta rede não pode usar o modo sem conflito (site ID acima de 65535).');
+    return network.id;
+  }
+
+  function routesResult(node) {
+    const approved = (node.approvedRoutes || []).filter((r) => !isExitRoute(r));
+    return {
+      member: toMemberDto(node, magicDomain),
+      commands: routerCommands(approved),
+    };
+  }
+
+  async function memberRoutes(nodeId) {
+    return routesResult(await findNode(nodeId));
+  }
+
+  async function addSubnet(nodeId, { cidr, mode = 'via' }) {
+    const node = await findNode(nodeId);
+    const n = getNetworkByName(node.user?.name);
+    if (!n) throw new UserError('A máquina não pertence a uma rede do painel.', 400);
+    let parsed;
+    try { parsed = parseIPv4Cidr(cidr); } catch (e) { throw new UserError(e.message); }
+    const route = mode === 'direct' ? parsed.cidr : toVia(siteIdFor(n), parsed.cidr);
+
+    // Sub-rede direta repetida em outra máquina conflita (o tráfego iria para uma só delas).
+    if (mode === 'direct') {
+      const all = await hs.listNodes();
+      const clash = all.find((x) => String(x.id) !== String(node.id) && (x.approvedRoutes || []).includes(route));
+      if (clash) {
+        throw new UserError(`A sub-rede ${route} já está aprovada na máquina "${clash.givenName || clash.name}" ` +
+          `(rede ${clash.user?.name}). Use o modo sem conflito (4via6).`, 409);
+      }
+    }
+    const approved = [...new Set([...(node.approvedRoutes || []), route])];
+    const updated = await hs.setApprovedRoutes(node.id, approved);
+    await syncPolicy();
+    return { route: describeRoute(route), ...routesResult(updated) };
+  }
+
+  async function setRouteApproval(nodeId, route, approve) {
+    const node = await findNode(nodeId);
+    const current = node.approvedRoutes || [];
+    const known = new Set([...current, ...(node.availableRoutes || [])]);
+    if (!known.has(route)) throw new UserError('Rota não encontrada nesta máquina.', 404);
+    if (isExitRoute(route)) throw new UserError('Saída para a internet não é gerenciada pelo painel.');
+    const next = approve ? [...new Set([...current, route])] : current.filter((r) => r !== route);
+    const updated = await hs.setApprovedRoutes(node.id, next);
+    await syncPolicy();
+    return routesResult(updated);
+  }
+
   async function removeMember(nodeId) {
     const node = await findNode(nodeId);
     await hs.deleteNode(node.id);
+    if ((node.approvedRoutes || []).length) await syncPolicy();
     return toMemberDto(node, magicDomain);
   }
 
@@ -236,9 +309,9 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
   function joinCommands(authKey, hostname) {
     const h = hostname ? ` --hostname=${hostname}` : '';
     return {
-      windows: `& "C:\\Program Files\\Tailscale\\tailscale.exe" up --login-server=${loginServer} --authkey=${authKey}${h} --unattended --accept-dns=true --force-reauth --reset`,
-      linux: `sudo tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --accept-dns=true --force-reauth --reset`,
-      mac: `tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --force-reauth --reset`,
+      windows: `& "C:\\Program Files\\Tailscale\\tailscale.exe" up --login-server=${loginServer} --authkey=${authKey}${h} --unattended --accept-dns=true --accept-routes=true --force-reauth --reset`,
+      linux: `sudo tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --accept-dns=true --accept-routes=true --force-reauth --reset`,
+      mac: `tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --accept-routes=true --force-reauth --reset`,
     };
   }
 
@@ -287,7 +360,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
-    members, renameMember, removeMember, listInvites, createInvite, deleteInvite, inviteInfo,
-    createDirectKey, join, getPolicyPreview: () => policyToString(buildPolicy(allNetworks())),
+    members, renameMember, removeMember, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    createDirectKey, join,
+    getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };
 }

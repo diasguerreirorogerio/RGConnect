@@ -7,6 +7,8 @@ Aplicativo no estilo do Hamachi que fica perto do relógio do Windows.
 - Lista das máquinas da rede separadas em **Online** e **Offline**, com IP, último contato e sistema.
 - Botão direito em uma máquina: copiar IP ou nome, **Área de Trabalho Remota**, abrir pastas compartilhadas,
   abrir no navegador e ping. Duplo clique copia o IP.
+- Máquinas que dão acesso à rede local de uma loja (sub-redes) aparecem com **+ LAN**. O botão direito mostra as faixas,
+  o endereço de exemplo (inclusive no formato `192-168-0-10-via-7`) e atalhos de RDP e ping para dentro da sub-rede.
 - Aviso na bandeja quando uma máquina fica online ou offline (pode ser desligado em Configurações).
 - **Rede > Entrar em uma rede**: nome e senha da rede, ou código de convite.
 - **Rede > Sair da rede**.
@@ -60,3 +62,4 @@ e atualize o VPS com `sudo ./scripts/atualizar.sh`.
 | `AppConfig.cs` | Configuração embutida no exe e salva em `%APPDATA%\RGConnect` |
 | `SelfInstall.cs` | Cópia para `%LOCALAPPDATA%\Programs\RGConnect` e atalho no menu Iniciar |
 | `Icons.cs` | Ícones desenhados em tempo de execução |
+| `Routes.cs` | Leitura das sub-redes, inclusive o formato 4via6 |

@@ -24,6 +24,17 @@ static class StatusTest
         Check(st.Peers[1].LastSeen.HasValue && st.Peers[1].LastSeen.Value.Year == 2026, "último contato");
         Check(st.Peers[0].IPv4 == "100.64.0.4", "IP do peer");
 
+        Check(st.Peers[0].Routes.Count == 1, "rota do peer (sem a saída para internet)");
+        int site; string cidr;
+        Check(Routes.TryFromVia(st.Peers[0].Routes[0], out site, out cidr) && site == 7 && cidr == "192.168.0.0/24", "4via6 decodificado: " + cidr);
+        Check(Routes.TryFromVia("fd7a:115c:a1e0:b1a:0:13:ad2:7300/120", out site, out cidr) && site == 19 && cidr == "10.210.115.0/24", "vetor do Headscale");
+        string ex;
+        Routes.Describe(st.Peers[0].Routes[0], out ex);
+        Check(ex == "192-168-0-10-via-7", "exemplo de nome: " + ex);
+        Routes.Describe("192.168.5.0/24", out ex);
+        Check(ex == "192.168.5.10", "exemplo direto: " + ex);
+        Check(!Routes.TryFromVia("192.168.5.0/24", out site, out cidr), "IPv4 não é via");
+
         var off = TailscaleClient.ParseStatus("{\"BackendState\":\"NeedsLogin\",\"Self\":{\"HostName\":\"pc\"},\"Peer\":null,\"User\":null}");
         Check(!off.Connected && !off.LoggedIn, "NeedsLogin");
         var down = TailscaleClient.ParseStatus("failed to connect to local tailscaled; it doesn't appear to be running");

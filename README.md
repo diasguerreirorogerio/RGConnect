@@ -136,6 +136,39 @@ New-NetFirewallRule -DisplayName "RGConnect - PostgreSQL" -Direction Inbound -Pr
 No PostgreSQL, também é preciso liberar a faixa no `pg_hba.conf` (`host all all 100.64.0.0/10 scram-sha-256`)
 e ter `listen_addresses = '*'` no `postgresql.conf`.
 
+### 5. Acessar a rede local inteira de uma loja (sub-redes)
+
+Com uma máquina da loja servindo de **roteador**, os técnicos alcançam tudo o que está na rede local dela:
+impressoras, PDVs, câmeras, o servidor do ERP e computadores sem o RGConnect instalado.
+
+1. No painel, abra a rede da loja, clique em **Sub-redes** na máquina que vai ser o roteador
+   (de preferência um computador que fica sempre ligado) e informe a faixa da rede local, por exemplo `192.168.0.0/24`.
+2. Escolha o modo:
+   - **Sem conflito (4via6)**, recomendado: funciona mesmo quando várias lojas usam a mesma faixa.
+     O acesso é por nome, no formato `192-168-0-50-via-7`, em que `7` é o *site ID* da rede (aparece no painel).
+     Esse nome funciona em RDP, navegador, ping, `psql` etc.
+   - **Direto (IPv4)**: o acesso é pelo IP normal (`192.168.0.50`), mas só pode ser usado se nenhuma outra loja
+     tiver a mesma faixa aprovada. O painel recusa se houver conflito.
+3. O painel já aprova a sub-rede e mostra o comando para rodar **na máquina roteadora** (como administrador), por exemplo:
+
+   ```powershell
+   & "C:\Program Files\Tailscale\tailscale.exe" set --advertise-routes=fd7a:115c:a1e0:b1a:0:7:c0a8:0/120
+   ```
+
+4. Quando a situação mudar para **ativa**, a sub-rede está pronta.
+
+Quem pode usar: só as máquinas da mesma rede e a rede de suporte. Outras lojas não enxergam.
+No app do Windows, máquinas que servem sub-redes aparecem com **+ LAN**, e o botão direito mostra os endereços.
+
+Cuidados:
+
+- O Tailscale documenta roteadores de sub-rede em Windows, mas não deixa claro se o modo 4via6 funciona com o roteador em Windows.
+  Se o modo sem conflito não funcionar numa loja com roteador Windows, use um pequeno Linux (por exemplo um Raspberry Pi
+  ou uma VM) como roteador, ou o modo direto quando a faixa for única.
+- No roteador Linux, o comando do painel já inclui a ativação do encaminhamento de IP.
+- Para o técnico, o Windows aceita as rotas automaticamente. No Linux, os comandos de entrada já usam `--accept-routes`.
+- Os equipamentos da loja enxergam as conexões vindo do IP do roteador, então não precisam de nenhuma configuração.
+
 ### Convites e chaves
 
 - **Convite**: link com validade (1 hora a 30 dias) e número de usos. Dispensa a senha da rede.
@@ -216,4 +249,4 @@ e por convite, limite de membros, isolamento da política, remoção de máquina
 ## Próximos passos possíveis
 
 - Aprovação manual de novos membros.
-- Rotas de sub-rede (acessar a rede local inteira de uma loja através de uma máquina dela).
+- Botão no app do Windows para a própria máquina oferecer a rede local dela como sub-rede.

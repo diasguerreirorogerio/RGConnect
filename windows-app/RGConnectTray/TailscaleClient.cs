@@ -19,6 +19,7 @@ namespace RGConnectTray
         public bool Online;
         public DateTime? LastSeen;
         public string UserId;
+        public List<string> Routes = new List<string>();   // sub-redes servidas por esta máquina
     }
 
     public class Status
@@ -138,6 +139,8 @@ namespace RGConnectTray
                         Online = Json.Bool(p, "Online"),
                         UserId = Json.Str(p, "UserID"),
                     };
+                    foreach (var r in Json.StrList(p, "PrimaryRoutes"))
+                        if (r != "0.0.0.0/0" && r != "::/0") peer.Routes.Add(r);
                     DateTime ls;
                     if (DateTime.TryParse(Json.Str(p, "LastSeen"), CultureInfo.InvariantCulture,
                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out ls) && ls.Year > 2000)
@@ -257,9 +260,15 @@ namespace RGConnectTray
 
         static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "") + "\""; }
 
+        /// <summary>
+        /// Religa depois de um "down". O "tailscale up" sem parâmetros reaproveita a configuração atual
+        /// (inclusive sub-redes anunciadas). Só se ele falhar tentamos com o servidor explícito.
+        /// </summary>
         public static CommandResult Up(string loginServer, string hostname)
         {
-            var args = "up --login-server=" + Q(loginServer) + " --unattended --accept-dns=true";
+            var r = RunElevated(ExePath, "up", 60000);
+            if (r.Ok || r.Cancelled || string.IsNullOrEmpty(loginServer)) return r;
+            var args = "up --login-server=" + Q(loginServer) + " --unattended --accept-dns=true --accept-routes=true";
             if (!string.IsNullOrEmpty(hostname)) args += " --hostname=" + Q(hostname);
             return RunElevated(ExePath, args, 60000);
         }
@@ -267,7 +276,7 @@ namespace RGConnectTray
         public static CommandResult Join(string loginServer, string authKey, string hostname)
         {
             var args = "up --login-server=" + Q(loginServer) + " --authkey=" + Q(authKey) + " --hostname=" + Q(hostname) +
-                       " --unattended --accept-dns=true --force-reauth --reset";
+                       " --unattended --accept-dns=true --accept-routes=true --force-reauth --reset";
             return RunElevated(ExePath, args, 90000);
         }
 

@@ -185,6 +185,40 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgRoutes" style="max-width:720px">
+    <h2>Sub-redes de <span id="rtName"></span></h2>
+    <p class="small muted">Uma máquina da loja pode dar acesso à rede local inteira dela (impressoras, PDVs, câmeras,
+      outros computadores sem o RGConnect). Só as máquinas desta rede e a rede de suporte conseguem usar.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Sub-rede</th><th>Modo</th><th>Como acessar</th><th>Situação</th><th></th></tr></thead>
+        <tbody id="rtRows"></tbody>
+      </table>
+    </div>
+
+    <form id="rtForm" class="card" style="margin-top:14px">
+      <h3 style="margin-top:0">Adicionar sub-rede</h3>
+      <div class="row">
+        <div><label for="rtCidr">Faixa da rede local</label><input id="rtCidr" placeholder="ex.: 192.168.0.0/24"></div>
+      </div>
+      <label class="check"><input type="radio" name="rtMode" value="via" checked> Sem conflito (4via6): recomendado quando várias lojas usam a mesma faixa</label>
+      <label class="check"><input type="radio" name="rtMode" value="direct"> Direto (IPv4): acesso pelo IP normal, só se a faixa for única</label>
+      <div id="rtError" class="error hidden"></div>
+      <div class="actions"><button type="submit">Adicionar e aprovar</button></div>
+    </form>
+
+    <div id="rtCmds">
+      <h3>Comando para rodar na máquina <span id="rtName2"></span></h3>
+      <p class="small muted">Depois de adicionar ou remover sub-redes, rode o comando atualizado na máquina (como administrador).
+        Ele substitui a lista anunciada.</p>
+      <label>Windows (PowerShell como administrador)</label>
+      <div class="copy-wrap"><pre id="rtWin"></pre><button type="button" class="small secondary" data-copy="rtWin">Copiar</button></div>
+      <label>Linux</label>
+      <div class="copy-wrap"><pre id="rtLinux"></pre><button type="button" class="small secondary" data-copy="rtLinux">Copiar</button></div>
+    </div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
   <dialog id="dlgAudit" style="max-width:900px">
     <h2>Registro de atividades</h2>
     <div class="table-wrap" style="max-height:60vh;overflow:auto">

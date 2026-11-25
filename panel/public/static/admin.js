@@ -108,6 +108,8 @@
     $('#dFlags').innerHTML = [
       current.joinEnabled ? '<span class="badge">aceitando novos membros</span>' : '<span class="badge">entrada fechada</span>',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
+      `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
+      current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
     ].join(' ');
   }
 
@@ -124,11 +126,14 @@
     $('#memberRows').innerHTML = list.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
-          ${m.hostname && m.hostname !== m.name ? `<br><span class="muted small">${esc(m.hostname)}</span>` : ''}</td>
+          ${m.hostname && m.hostname !== m.name ? `<br><span class="muted small">${esc(m.hostname)}</span>` : ''}
+          ${m.routes.filter((r) => r.approved).map((r) => `<br><span class="badge" title="sub-rede">${esc(r.cidr)}${r.mode === 'via' ? ' · 4via6' : ''}</span>`).join('')}
+          ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small"><code>${esc(m.fqdn)}</code></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td style="white-space:nowrap">
+          <button class="small secondary" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
           <button class="small secondary" data-rename="${esc(m.id)}" data-name="${esc(m.name)}">Renomear</button>
           <button class="small danger" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remover</button>
         </td>
@@ -141,8 +146,11 @@
   $('#memberRows').addEventListener('click', async (ev) => {
     const r = ev.target.closest('[data-rename]');
     const d = ev.target.closest('[data-remove]');
+    const rt = ev.target.closest('[data-routes]');
     try {
-      if (r) {
+      if (rt) {
+        openRoutes(rt.dataset.routes, rt.dataset.name);
+      } else if (r) {
         const name = prompt('Novo nome da máquina:', r.dataset.name);
         if (!name) return;
         await api('PATCH', `/api/admin/members/${r.dataset.rename}`, { name });
@@ -152,6 +160,69 @@
         await api('DELETE', `/api/admin/members/${d.dataset.remove}`);
         loadMembers(); loadNetworks(true);
       }
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+
+  // ---------- sub-redes ----------
+  let routesNode = null;
+
+  function renderRoutes(data) {
+    const routes = data.member.routes;
+    $('#rtRows').innerHTML = routes.length ? routes.map((r) => {
+      let state;
+      if (r.serving) state = '<span class="dot on"></span>ativa';
+      else if (r.approved && !r.advertised) state = '<span class="dot"></span>aprovada, falta rodar o comando na máquina';
+      else if (r.advertised && !r.approved) state = '<span class="dot"></span>anunciada, aguardando aprovação';
+      else state = '<span class="dot"></span>aprovada (máquina offline ou sem anunciar)';
+      return `<tr>
+        <td><code>${esc(r.cidr)}</code></td>
+        <td class="small">${r.mode === 'via' ? `sem conflito<br><span class="muted">site ${r.siteId}</span>` : 'direto'}</td>
+        <td class="small"><code>${esc(r.howToAccess)}</code></td>
+        <td class="small">${state}</td>
+        <td style="white-space:nowrap">${r.approved
+          ? `<button class="small danger" data-route-off="${esc(r.route)}">Remover</button>`
+          : `<button class="small" data-route-on="${esc(r.route)}">Aprovar</button>`}</td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="5" class="muted small">Nenhuma sub-rede ainda.</td></tr>';
+    $('#rtWin').textContent = data.commands.windows;
+    $('#rtLinux').textContent = data.commands.linux;
+  }
+
+  async function openRoutes(nodeId, name) {
+    routesNode = nodeId;
+    $('#rtName').textContent = name;
+    $('#rtName2').textContent = name;
+    showErr($('#rtError'), null);
+    $('#rtCidr').value = '';
+    try {
+      renderRoutes(await api('GET', `/api/admin/members/${nodeId}/routes`));
+      $('#dlgRoutes').showModal();
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  }
+
+  $('#rtForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showErr($('#rtError'), null);
+    try {
+      const mode = $('input[name=rtMode]:checked').value;
+      const r = await api('POST', `/api/admin/members/${routesNode}/routes`, { cidr: $('#rtCidr').value, mode });
+      renderRoutes(r);
+      $('#rtCidr').value = '';
+      loadMembers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#rtError'), e); }
+  });
+
+  $('#rtRows').addEventListener('click', async (ev) => {
+    const on = ev.target.closest('[data-route-on]');
+    const off = ev.target.closest('[data-route-off]');
+    if (!on && !off) return;
+    if (off && !confirm('Remover esta sub-rede? O acesso pela VPN para essa faixa para na hora.')) return;
+    try {
+      const r = await api('PATCH', `/api/admin/members/${routesNode}/routes`, {
+        route: (on || off).dataset[on ? 'routeOn' : 'routeOff'], approved: !!on,
+      });
+      renderRoutes(r);
+      loadMembers();
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
 
@@ -295,6 +366,7 @@
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
     member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', invite_create: 'Convite criado',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
+    route_add: 'Sub-rede adicionada', route_approve: 'Sub-rede aprovada', route_remove: 'Sub-rede removida',
   };
 
   $('#btnAudit').addEventListener('click', async () => {

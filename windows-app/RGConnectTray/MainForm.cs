@@ -100,7 +100,7 @@ namespace RGConnectTray
             list.Columns.Add("Máquina", 150);
             list.Columns.Add("IP", 110);
             list.Columns.Add("Status", 100);
-            list.Columns.Add("Sistema", 70);
+            list.Columns.Add("Sistema", 105);
             list.Groups.Add(gOnline);
             list.Groups.Add(gOffline);
             var images = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
@@ -135,9 +135,56 @@ namespace RGConnectTray
             var ping = new ToolStripMenuItem("Ping", null, (s, e) => OnPeer(p => Start("cmd.exe", "/k ping -t " + p.IPv4)));
             var cip = new ToolStripMenuItem("Copiar IP", null, (s, e) => OnPeer(p => Copy(p.IPv4, null)));
             var cname = new ToolStripMenuItem("Copiar nome", null, (s, e) => OnPeer(p => Copy(p.DnsName.Length > 0 ? p.DnsName : p.Name, null)));
-            m.Items.AddRange(new ToolStripItem[] { cip, cname, new ToolStripSeparator(), rdp, files, web, ping });
-            m.Opening += (s, e) => { if (Selected() == null) e.Cancel = true; };
+            var subnets = new ToolStripMenuItem("Sub-redes desta máquina");
+            m.Items.AddRange(new ToolStripItem[] { cip, cname, new ToolStripSeparator(), rdp, files, web, ping, new ToolStripSeparator(), subnets });
+            m.Opening += (s, e) =>
+            {
+                var p = Selected();
+                if (p == null) { e.Cancel = true; return; }
+                subnets.DropDownItems.Clear();
+                subnets.Visible = p.Routes.Count > 0;
+                foreach (var r in p.Routes)
+                {
+                    string example;
+                    var text = Routes.Describe(r, out example);
+                    var item = new ToolStripMenuItem(text);
+                    item.DropDownItems.Add(new ToolStripMenuItem("Copiar exemplo de endereço: " + example, null, (s2, e2) => Copy(example, null)));
+                    item.DropDownItems.Add(new ToolStripMenuItem("Área de Trabalho Remota em...", null, (s2, e2) =>
+                    {
+                        var host = Prompt("Endereço na sub-rede (ex.: " + example + "):", example);
+                        if (!string.IsNullOrEmpty(host)) Start("mstsc.exe", "/v:" + host);
+                    }));
+                    item.DropDownItems.Add(new ToolStripMenuItem("Ping em...", null, (s2, e2) =>
+                    {
+                        var host = Prompt("Endereço na sub-rede (ex.: " + example + "):", example);
+                        if (!string.IsNullOrEmpty(host)) Start("cmd.exe", "/k ping -t " + host);
+                    }));
+                    subnets.DropDownItems.Add(item);
+                }
+            };
             return m;
+        }
+
+        string Prompt(string label, string value)
+        {
+            using (var f = new Form())
+            {
+                UI.Dialog(f, "RGConnect");
+                var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+                flow.Controls.Add(UI.Label(label));
+                var tb = UI.Text(value);
+                flow.Controls.Add(tb);
+                var ok = UI.Button("OK", DialogResult.OK);
+                var cancel = UI.Button("Cancelar", DialogResult.Cancel);
+                var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Width = 300, Margin = new Padding(0, 10, 0, 0) };
+                buttons.Controls.Add(cancel);
+                buttons.Controls.Add(ok);
+                flow.Controls.Add(buttons);
+                f.Controls.Add(flow);
+                f.AcceptButton = ok;
+                f.CancelButton = cancel;
+                return f.ShowDialog(this) == DialogResult.OK ? tb.Text.Trim() : null;
+            }
         }
 
         Peer Selected()
@@ -178,7 +225,7 @@ namespace RGConnectTray
 
         void FitColumns()
         {
-            int w = list.ClientSize.Width - 110 - 100 - 70 - 4;
+            int w = list.ClientSize.Width - 110 - 100 - list.Columns[3].Width - 4;
             if (w > 80) list.Columns[0].Width = w;
         }
 
@@ -254,9 +301,15 @@ namespace RGConnectTray
                     Group = p.Online ? gOnline : gOffline,
                     ToolTipText = p.DnsName,
                 };
+                if (p.Routes.Count > 0)
+                {
+                    var lines = new List<string>();
+                    foreach (var r in p.Routes) { string ex; lines.Add(Routes.Describe(r, out ex) + "  ex.: " + ex); }
+                    it.ToolTipText = p.DnsName + "\nDá acesso às sub-redes:\n" + string.Join("\n", lines);
+                }
                 it.SubItems.Add(p.IPv4);
                 it.SubItems.Add(p.Online ? "online" : Ago(p.LastSeen));
-                it.SubItems.Add(OsName(p.OS));
+                it.SubItems.Add(OsName(p.OS) + (p.Routes.Count > 0 ? " + LAN" : ""));
                 if (!p.Online) it.ForeColor = SystemColors.GrayText;
                 list.Items.Add(it);
                 if (p.Id == selectedId) it.Selected = true;

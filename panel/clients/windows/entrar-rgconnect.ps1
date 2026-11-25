@@ -86,7 +86,7 @@ function Join-Network {
 
     Write-Host "Conectando a rede '$($r.network)' como '$($r.hostname)'..."
     & $TsExe up "--login-server=$LoginServer" "--authkey=$($r.authKey)" "--hostname=$($r.hostname)" `
-        --unattended --accept-dns=true --force-reauth --reset
+        --unattended --accept-dns=true --accept-routes=true --force-reauth --reset
     if ($LASTEXITCODE -ne 0) { Write-Err2 'O Tailscale retornou erro. Veja a mensagem acima.'; return }
 
     Start-Sleep -Seconds 2

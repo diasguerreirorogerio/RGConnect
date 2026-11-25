@@ -50,7 +50,7 @@ hn=$(jq -r .hostname <<<"$json")
 netname=$(jq -r .network <<<"$json")
 fqdn=$(jq -r .fqdn <<<"$json")
 
-tailscale up --login-server="$LOGIN_SERVER" --authkey="$key" --hostname="$hn" --accept-dns=true --force-reauth --reset
+tailscale up --login-server="$LOGIN_SERVER" --authkey="$key" --hostname="$hn" --accept-dns=true --accept-routes=true --force-reauth --reset
 sleep 2
 echo
 echo "Conectado a rede '$netname'."

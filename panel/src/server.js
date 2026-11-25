@@ -199,6 +199,19 @@ export function createApp(opts = {}) {
     res.json(m);
   }));
 
+  admin.get('/members/:nodeId/routes', wrap(async (req, res) => res.json(await svc.memberRoutes(req.params.nodeId))));
+  admin.post('/members/:nodeId/routes', wrap(async (req, res) => {
+    const r = await svc.addSubnet(req.params.nodeId, req.body || {});
+    log(req, 'route_add', { node: req.params.nodeId, route: r.route.route, cidr: r.route.cidr, mode: r.route.mode });
+    res.status(201).json(r);
+  }));
+  admin.patch('/members/:nodeId/routes', wrap(async (req, res) => {
+    const { route, approved } = req.body || {};
+    const r = await svc.setRouteApproval(req.params.nodeId, String(route || ''), !!approved);
+    log(req, approved ? 'route_approve' : 'route_remove', { node: req.params.nodeId, route });
+    res.json(r);
+  }));
+
   admin.get('/networks/:id/invites', (req, res) => res.json(svc.listInvites(Number(req.params.id))));
   admin.post('/networks/:id/invites', (req, res) => {
     const inv = svc.createInvite(Number(req.params.id), req.body || {});
@@ -216,7 +229,7 @@ export function createApp(opts = {}) {
     res.status(201).json(k);
   }));
 
-  admin.get('/policy', (req, res) => res.type('application/json').send(svc.getPolicyPreview()));
+  admin.get('/policy', wrap(async (req, res) => res.type('application/json').send(await svc.getPolicyPreview())));
   admin.post('/policy/sync', wrap(async (req, res) => {
     await svc.startupSync();
     log(req, 'policy_sync');
