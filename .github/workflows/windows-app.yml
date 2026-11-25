@@ -1,16 +1,11 @@
 name: App Windows
 
+# Sem filtro de caminhos: roda em todo PR, para poder ser exigido como check obrigatório
+# na proteção da main (um check com filtro, que não roda, deixaria o PR esperando para sempre).
 on:
   push:
-    paths:
-      - "windows-app/**"
-      - "panel/clients/windows/**"
-      - ".github/workflows/windows-app.yml"
+    branches: [main]
   pull_request:
-    paths:
-      - "windows-app/**"
-      - "panel/clients/windows/**"
-      - ".github/workflows/windows-app.yml"
   workflow_dispatch:
 
 jobs:

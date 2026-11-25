@@ -1,15 +1,11 @@
 name: Painel
 
+# Sem filtro de caminhos: roda em todo PR, para poder ser exigido como check obrigatório
+# na proteção da main (um check com filtro, que não roda, deixaria o PR esperando para sempre).
 on:
   push:
     branches: [main]
-    paths:
-      - "panel/**"
-      - ".github/workflows/panel.yml"
   pull_request:
-    paths:
-      - "panel/**"
-      - ".github/workflows/panel.yml"
   workflow_dispatch:
 
 jobs:
