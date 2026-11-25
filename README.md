@@ -234,6 +234,11 @@ mostra quem fez cada ação. Os papéis são:
 - Cada usuário troca a própria senha em **Minha senha**. A conta dona (`ADMIN_USER` do `.env`) continua sendo
   administrada pelo `.env` e não pode ser removida pelo painel.
 
+**Registro de atividades** (só administradores): filtre por ação, quem, texto livre (autor, detalhes, IP) e período (os dias valem no fuso
+do seu navegador), carregue mais 100 de cada vez e exporte o resultado em **CSV** (separado por `;` e com BOM, para abrir direto no Excel em
+português; datas em UTC). Texto que começaria uma fórmula na planilha (`=`, `+`, `-`, `@`) é neutralizado, porque parte do registro vem de
+quem não tem login (nome de máquina em pedido de entrada). Exportar também fica registrado. O registro guarda 180 dias.
+
 **Busca**: o campo acima da lista de redes procura em todas as redes ao mesmo tempo, por nome da máquina, IP,
 nome da rede ou sub-rede (sem diferenciar acentos e maiúsculas). Cada resultado tem RDP e o atalho para a rede.
 
@@ -242,6 +247,8 @@ nome da rede ou sub-rede (sem diferenciar acentos e maiúsculas). Cada resultado
 - **Convite**: link com validade (1 hora a 30 dias) e número de usos. Dispensa a senha da rede.
 - **Chave para instalação em massa**: chave do Headscale para scripts e servidores, opcionalmente reutilizável.
   Quem tiver a chave entra na rede, então trate como senha.
+  As chaves ativas aparecem em **Convites > Chaves para instalação em massa ativas** (só administradores), com tipo, criação e validade;
+  **Revogar** a expira na hora, se ela vazar. As máquinas que já entraram continuam na rede. O valor da chave só aparece na criação.
 
 ### Remover uma máquina
 

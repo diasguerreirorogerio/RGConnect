@@ -344,15 +344,31 @@
     </form>
   </dialog>
 
-  <dialog id="dlgAudit" style="max-width:900px">
+  <dialog id="dlgAudit" style="max-width:960px">
     <h2>Registro de atividades</h2>
-    <div class="table-wrap" style="max-height:60vh;overflow:auto">
+    <form id="auditFilter" class="row" style="align-items:end" autocomplete="off">
+      <div><label for="afAction">Ação</label>
+        <select id="afAction"><option value="">Todas</option></select></div>
+      <div><label for="afActor">Quem</label><input id="afActor" placeholder="usuário, máquina..."></div>
+      <div><label for="afQ">Buscar</label><input id="afQ" type="search" placeholder="texto, IP, rede..."></div>
+      <div><label for="afFrom">De</label><input id="afFrom" type="date"></div>
+      <div><label for="afTo">Até</label><input id="afTo" type="date"></div>
+      <div style="flex:0 0 auto"><button type="submit" class="small">Filtrar</button></div>
+    </form>
+    <p class="small muted"><span id="auditCount"></span>
+      <a id="auditExport" href="#" download>Exportar CSV</a>
+      <span class="muted">(abre no Excel; datas em UTC)</span></p>
+    <div class="table-wrap" style="max-height:50vh;overflow:auto">
       <table>
         <thead><tr><th>Data</th><th>Quem</th><th>Ação</th><th>Detalhes</th><th>IP</th></tr></thead>
         <tbody id="auditRows"></tbody>
       </table>
     </div>
-    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+    <div id="auditError" class="error hidden"></div>
+    <div class="actions">
+      <button type="button" id="auditMore" class="secondary hidden">Carregar mais</button>
+      <button type="button" class="secondary" data-close>Fechar</button>
+    </div>
   </dialog>
 
   <script src="/static/common.js"></script>
