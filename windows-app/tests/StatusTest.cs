@@ -63,6 +63,16 @@ static class StatusTest
         Check(cfg.PanelUrl == "https://vpn.teste.sslip.io", "config embutida: " + cfg.PanelUrl);
         Check(cfg.LoginServer == "https://hs.teste.sslip.io", "login server embutido: " + cfg.LoginServer);
 
+        // editor do instalador do Tailscale
+        Check(TailscaleClient.IsTrustedPublisher("CN=Tailscale Inc., O=Tailscale Inc., L=Toronto, S=Ontario, C=CA"), "editor Tailscale aceito");
+        Check(TailscaleClient.IsTrustedPublisher("CN=Tailscale Inc."), "editor só com CN aceito");
+        Check(TailscaleClient.IsTrustedPublisher("O=\"Tailscale Inc.\", C=CA"), "editor entre aspas aceito");
+        Check(!TailscaleClient.IsTrustedPublisher(""), "editor vazio recusado");
+        Check(!TailscaleClient.IsTrustedPublisher(null), "editor nulo recusado");
+        Check(!TailscaleClient.IsTrustedPublisher("CN=Evil Corp, O=Not Tailscale Inc., C=US"), "O com prefixo recusado");
+        Check(!TailscaleClient.IsTrustedPublisher("CN=Evil Corp, OU=Tailscale Inc."), "OU recusado");
+        Check(!TailscaleClient.IsTrustedPublisher("CN=Tailscale Inc.x, O=Evil"), "CN com sufixo recusado");
+        Check(!TailscaleClient.IsTrustedPublisher("CN=Evil, L=Tailscale Inc."), "campo de cidade recusado");
         Console.WriteLine(fails == 0 ? "TODOS OS TESTES PASSARAM" : fails + " FALHA(S)");
         return fails == 0 ? 0 : 1;
     }

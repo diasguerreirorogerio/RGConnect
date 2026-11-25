@@ -31,6 +31,14 @@ function Install-Tailscale {
     $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -Uri $url -OutFile $msi -UseBasicParsing
     $ProgressPreference = $old
+    # So instala se a assinatura digital for valida e do editor Tailscale Inc.
+    Write-Host 'Conferindo a assinatura do instalador...'
+    $sig = Get-AuthenticodeSignature -LiteralPath $msi
+    $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+    if ($sig.Status -ne 'Valid' -or $subject -notmatch '(^|,\s*)(CN|O)="?Tailscale Inc\."?(,|$)') {
+        Remove-Item $msi -ErrorAction SilentlyContinue
+        throw "O instalador baixado nao passou na verificacao de assinatura (status: $($sig.Status); editor: $subject). Nada foi instalado. Instale o Tailscale manualmente em tailscale.com/download e rode este script de novo."
+    }
     Write-Host 'Instalando (pode levar um minuto)...'
     $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
     Remove-Item $msi -ErrorAction SilentlyContinue
