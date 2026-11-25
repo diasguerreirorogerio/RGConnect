@@ -110,7 +110,7 @@ export function createRateLimiter({ windowMs, max }) {
     const now = Date.now();
     for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
   }, 60000).unref();
-  return function hit(key) {
+  function hit(key) {
     const now = Date.now();
     let e = hits.get(key);
     if (!e || e.reset < now) {
@@ -119,7 +119,15 @@ export function createRateLimiter({ windowMs, max }) {
     }
     e.count += 1;
     return { allowed: e.count <= max, retryAfterSec: Math.ceil((e.reset - now) / 1000) };
+  }
+  /** Consulta sem contar: já atingiu o limite nesta janela? */
+  hit.blocked = (key) => {
+    const now = Date.now();
+    const e = hits.get(key);
+    if (!e || e.reset < now) return { blocked: false, retryAfterSec: 0 };
+    return { blocked: e.count >= max, retryAfterSec: Math.ceil((e.reset - now) / 1000) };
   };
+  return hit;
 }
 
 export function randomCode(len = 10) {

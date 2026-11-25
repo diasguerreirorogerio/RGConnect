@@ -72,8 +72,8 @@ test('pedido de entrada avisa no Telegram e botão de teste', async () => {
   try {
     await login();
     assert.equal((await req('GET', '/api/admin/notifications')).data.telegram, true);
-    await req('POST', '/api/admin/networks', { name: 'loja', password: 'abc123', requireApproval: true, notifyOffline: true });
-    const r = await req('POST', '/api/join', { network: 'loja', password: 'abc123', hostname: 'caixa09' }, { admin: false });
+    await req('POST', '/api/admin/networks', { name: 'loja', password: 'abc123-senha', requireApproval: true, notifyOffline: true });
+    const r = await req('POST', '/api/join', { network: 'loja', password: 'abc123-senha', hostname: 'caixa09' }, { admin: false });
     assert.equal(r.status, 202);
     assert.match(tg.calls.at(-1).body.text, /caixa09.*pediu para entrar/);
     assert.equal((await req('POST', '/api/admin/notifications/test', {})).status, 200);

@@ -13,8 +13,8 @@ test('contas de técnico: login, permissões, 2FA, desativar e remover', async (
     assert.equal(r.data.owner, true);
 
     // cria rede, máquina e técnico
-    const net = (await req('POST', '/api/admin/networks', { name: 'loja-centro', displayName: 'Loja Centro', password: 'abc123' })).data;
-    const j = (await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123', hostname: 'caixa01' }, { admin: false })).data;
+    const net = (await req('POST', '/api/admin/networks', { name: 'loja-centro', displayName: 'Loja Centro', password: 'abc123-senha' })).data;
+    const j = (await req('POST', '/api/join', { network: 'loja-centro', password: 'abc123-senha', hostname: 'caixa01' }, { admin: false })).data;
     hs._registerWithKey(j.authKey, 'caixa01');
 
     assert.equal((await req('POST', '/api/admin/users', { username: 'Joao', password: 'curta' })).status, 400);
@@ -56,7 +56,7 @@ test('contas de técnico: login, permissões, 2FA, desativar e remover', async (
 
     // técnico não pode: criar/alterar/excluir redes, remover máquinas, sub-redes, chaves, usuários, auditoria
     const denied = [
-      ['POST', '/api/admin/networks', { name: 'x-rede', password: 'abc123' }],
+      ['POST', '/api/admin/networks', { name: 'x-rede', password: 'abc123-senha' }],
       ['PATCH', `/api/admin/networks/${net.id}`, { joinEnabled: false }],
       ['DELETE', `/api/admin/networks/${net.id}`],
       ['DELETE', `/api/admin/members/${nodeId}`],
@@ -113,10 +113,10 @@ test('busca em todas as redes', async () => {
   const { req, login, close, hs } = await startServer();
   try {
     await login();
-    await req('POST', '/api/admin/networks', { name: 'loja-centro', displayName: 'Padaria Centro', password: 'abc123' });
-    await req('POST', '/api/admin/networks', { name: 'loja-norte', displayName: 'Mercado Norte', password: 'abc123' });
+    await req('POST', '/api/admin/networks', { name: 'loja-centro', displayName: 'Padaria Centro', password: 'abc123-senha' });
+    await req('POST', '/api/admin/networks', { name: 'loja-norte', displayName: 'Mercado Norte', password: 'abc123-senha' });
     for (const [net, host] of [['loja-centro', 'caixa01'], ['loja-centro', 'gerencia'], ['loja-norte', 'caixa01-norte']]) {
-      const j = (await req('POST', '/api/join', { network: net, password: 'abc123', hostname: host }, { admin: false })).data;
+      const j = (await req('POST', '/api/join', { network: net, password: 'abc123-senha', hostname: host }, { admin: false })).data;
       hs._registerWithKey(j.authKey, host, host !== 'gerencia');
     }
     assert.equal((await req('GET', '/api/admin/machines')).data.total, 3);
