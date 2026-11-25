@@ -1,0 +1,197 @@
+# Guia de operação do RGConnect
+
+Para quem opera o servidor, principalmente **numa emergência, meses depois, sem lembrar de nada**. O [README](../README.md) explica
+o que cada peça faz; aqui está o que fazer. Todos os comandos rodam **no VPS**, na pasta `/opt/rgconnect`:
+
+```bash
+cd /opt/rgconnect
+```
+
+## Se acontecer isto, vá para
+
+| Situação | Seção |
+|---|---|
+| O painel ou a VPN parou, ou o monitoramento alertou | [A. Algo parou](#a-algo-parou) |
+| O VPS morreu, foi apagado ou preciso trocar de servidor | [B. Restaurar num VPS novo](#b-restaurar-num-vps-novo) |
+| Perdi a chave privada do backup | [C. Perdi a chave do backup](#c-perdi-a-chave-privada-do-backup) |
+| Perdi a senha ou o 2FA do administrador (dono) | [D. Perdi o acesso de administrador](#d-perdi-o-acesso-de-administrador) |
+| Um técnico perdeu a senha ou o celular | [E. Conta de técnico](#e-conta-de-técnico) |
+| Uma chave, convite ou senha de rede vazou; máquina suspeita | [F. Vazamento ou máquina suspeita](#f-vazamento-ou-máquina-suspeita) |
+| Os avisos do Telegram pararam | [G. Telegram](#g-telegram) |
+| Quero atualizar o servidor | [Atualizar com segurança](#atualizar-com-segurança) |
+
+---
+
+## Configuração inicial (uma vez, nesta ordem)
+
+1. `sudo ./install.sh` (README, "Instalação no VPS").
+2. **2FA do dono:** `sudo ./scripts/gerar-totp.sh`, cadastre no aplicativo autenticador e `sudo docker compose up -d panel`.
+3. Crie as redes no painel e uma conta para cada técnico (**Usuários**). Use a conta do dono só em emergência.
+4. **Backup externo:** `sudo ./scripts/backup-configurar.sh`. A chave privada aparece **uma única vez**: guarde-a (veja [O que guardar fora do VPS](#o-que-guardar-fora-do-vps)).
+5. **Monitoramento:** crie dois checks num serviço de heartbeat (healthchecks.io, Uptime Kuma...): *VPS e painel* (período 5 min, tolerância 10) e
+   *Backup diário* (período 1 dia, tolerância 6 h). Depois `sudo ./scripts/monitor-configurar.sh`.
+6. **Prove que o backup abre:** `sudo ./scripts/backup-verificar.sh` (cole a chave privada quando pedir).
+7. Telegram (opcional): README, seção 6. Para aprovar pedidos pelos botões, `TELEGRAM_APPROVER_IDS`.
+8. No GitHub (Settings > Branches): proteger a `main`, exigindo os checks `test`, `build`, `exe-confere`, `scripts` e `headscale-real`.
+9. `sudo ./scripts/diagnostico.sh` e confira que não há `FALHA`.
+
+## Rotina
+
+| Quando | O que fazer |
+|---|---|
+| Toda semana | Abrir os PRs do Dependabot (segundas-feiras). Se os checks estão verdes, mergear; depois [atualizar](#atualizar-com-segurança). |
+| Todo mês | `sudo ./scripts/backup-verificar.sh` (modo completo). O `diagnostico.sh` avisa se faz mais de 45 dias. |
+| Todo mês | `sudo ./scripts/diagnostico.sh` e ler tudo que não for `OK`. |
+| De vez em quando | Em **Membros > Limpar antigas**, remover máquinas que não voltam. Conferir o **Registro de atividades** (filtrar por `login_failed` e `telegram_denied`). |
+| Se o serviço de heartbeat alertar | Seção [A](#a-algo-parou). |
+
+---
+
+## A. Algo parou
+
+1. **Ver o estado:** `sudo ./scripts/diagnostico.sh` (cole a saída inteira ao pedir ajuda).
+2. **Containers:** `sudo docker compose ps`. Cada um precisa estar `running`; `headscale` e `panel` também `healthy`.
+3. **Logs:** `sudo docker compose logs --tail=100 panel` (ou `headscale`, `caddy`).
+4. **Reiniciar um serviço:** `sudo docker compose restart panel` (ou `headscale`, `caddy`). Tudo de uma vez: `sudo docker compose up -d`.
+5. **Disco cheio** (`df -h`): o heartbeat falha acima de 90%. Veja `du -sh backups data/*`; os backups locais antigos saem sozinhos
+   depois de 14 dias; `sudo docker system prune -f` remove imagens e contêineres parados (não toca nos dados em `data/`).
+6. **Certificado ou HTTPS fora:** `sudo docker compose logs --tail=100 caddy`; confira que as portas 80 e 443 estão liberadas no `ufw` **e** no firewall do provedor.
+
+**O que esperar das máquinas enquanto algo está fora:**
+- Só o **painel** caiu: a VPN entre as máquinas já conectadas não depende dele. Não dá para criar redes, aprovar pedidos nem entrar por convite.
+- O **Headscale** caiu: máquinas já conectadas diretamente tendem a continuar; as que passam pelo servidor de retransmissão (DERP, que fica **dentro** do Headscale) caem, e ninguém novo entra.
+- O **VPS** caiu: o monitoramento externo avisa. Veja a seção B se ele não voltar.
+
+---
+
+## B. Restaurar num VPS novo
+
+O backup tem `.env`, o banco e as chaves do Headscale e o banco do painel. **Não** tem os certificados do Caddy (são emitidos de novo, sozinhos),
+**nem a configuração do rclone** (`~/.config/rclone/rclone.conf`, tem credenciais da nuvem) e **nem os agendamentos** (`/etc/cron.d`).
+
+**Antes de começar, uma limitação importante:** os endereços do painel e do Headscale embutem o IP do servidor (`hs.<IP>.sslip.io`).
+- **Mesmo IP no servidor novo** (por exemplo, o provedor reatribuiu): tudo volta e **as máquinas reconectam sozinhas**.
+- **IP diferente:** o `.env` restaurado aponta para o IP antigo. Corrija `PUBLIC_IP`, `HS_HOST` e `VPN_HOST` no `.env`, mas as máquinas guardam o endereço
+  antigo do servidor de controle: **cada máquina precisa sair da rede e entrar de novo** (app: Rede > Sair da rede, depois entrar). Um domínio próprio evitaria isso
+  (está na lista de melhorias).
+
+**Passos:**
+
+1. Servidor Linux novo (Ubuntu 22.04+ ou Debian 12+), portas liberadas (README).
+2. `sudo git clone https://github.com/diasguerreirorogerio/RGConnect.git /opt/rgconnect && cd /opt/rgconnect`
+3. `sudo ./install.sh` (instala o Docker, pergunta IP, e-mail e uma senha, cria um `.env` temporário e sobe tudo). O que vem a seguir **substitui** esse `.env` e os dados.
+4. Instale as ferramentas: `sudo apt install -y age rclone`.
+5. Recupere o backup mais recente:
+   - **Da nuvem:** `rclone config` (recrie o destino **com o mesmo nome de antes**) e use o seu `BACKUP_REMOTE` (o padrão do assistente é `nuvem:rgconnect-backups`):
+     `rclone lsf nuvem:rgconnect-backups | sort | tail -n1` mostra o mais recente; `rclone copy nuvem:rgconnect-backups/ARQUIVO.tar.gz.age .`
+   - **De um backup local que você guardou:** copie o `.tar.gz` para a pasta `backups/`.
+6. Coloque a chave privada num arquivo temporário (`chave.txt`) e restaure:
+   ```bash
+   AGE_IDENTITY=chave.txt sudo -E ./scripts/restaurar.sh ARQUIVO.tar.gz.age     # backup externo (.age)
+   sudo ./scripts/restaurar.sh backups/rgconnect-AAAAMMDD-HHMMSS.tar.gz         # backup local
+   shred -u chave.txt                                                           # apague a chave do VPS
+   ```
+   O script move `data/` para `data.antes-restauracao-<hora>` (não apaga nada) e sobe os serviços de novo.
+7. Se o IP mudou, ajuste `PUBLIC_IP`, `HS_HOST` e `VPN_HOST` no `.env` e rode `sudo docker compose up -d` (depois, reconecte as máquinas, como acima).
+8. Refaça os agendamentos e o destino do backup: `sudo ./scripts/monitor-configurar.sh` (Enter nas perguntas mantém as URLs do `.env`) e, se faltar o rclone, `rclone config`.
+9. `sudo ./scripts/diagnostico.sh` e abra o painel. Em **Redes**, as máquinas devem aparecer.
+10. Rode `sudo ./scripts/backup.sh` e depois `sudo ./scripts/backup-verificar.sh --sem-chave` para ver o backup novo chegar à nuvem.
+
+---
+
+## C. Perdi a chave privada do backup
+
+Sem ela, os backups **externos** não abrem (de propósito: quem invadir a nuvem também não abre). Os backups **locais** (`backups/`, em texto não criptografado dentro do VPS) continuam valendo.
+
+1. Gere uma chave nova: `sudo ./scripts/backup-configurar.sh`, responda **N** a "Você já tem uma chave pública" e **guarde a nova chave privada** na hora.
+2. Mande um backup novo: `sudo ./scripts/backup.sh`. Confirme com `sudo ./scripts/backup-verificar.sh`.
+3. Os backups externos antigos ficam ilegíveis: apague-os da nuvem quando o novo estiver verificado.
+
+Até o passo 2 terminar, **o VPS é o único lugar com seus dados**. Faça isso no mesmo dia.
+
+---
+
+## D. Perdi o acesso de administrador
+
+O **dono** é definido no `.env` (`ADMIN_USER`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET`).
+
+- **Esqueci a senha:** edite `ADMIN_PASSWORD` no `.env` (entre aspas simples, sem aspas simples dentro) e `sudo docker compose up -d panel`.
+- **Perdi o celular do 2FA do dono:** deixe `ADMIN_TOTP_SECRET=` vazio, `sudo docker compose up -d panel`, entre só com a senha e gere outro com
+  `sudo ./scripts/gerar-totp.sh` (depois `sudo docker compose up -d panel`).
+- **Suspeito que a senha do dono vazou:** troque `ADMIN_PASSWORD` **e** derrube todas as sessões abertas (a sessão do dono vale 12 horas e a troca de senha sozinha não a encerra):
+  ```bash
+  sudo sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -hex 32)|" .env
+  sudo docker compose up -d panel
+  ```
+  Mudar o `SESSION_SECRET` invalida todas as sessões de todas as contas (todos precisam entrar de novo).
+
+## E. Conta de técnico
+
+Um administrador, em **Usuários**: **Nova senha** (derruba as sessões abertas dessa conta), **Redefinir 2FA** (idem), **Desativar** (derruba na hora) ou **Remover**.
+Ninguém desativa, rebaixa nem remove a **própria** conta por ali (evita se trancar por engano): peça a outro administrador, ou use o dono. Trocar a própria senha é permitido (a sessão atual continua).
+
+## F. Vazamento ou máquina suspeita
+
+| O que vazou | O que fazer |
+|---|---|
+| Chave para instalação em massa | **Convites > Chaves para instalação em massa ativas > Revogar**. Vale na hora. Máquinas que já entraram continuam: confira **Membros** e remova as que não reconhece. |
+| Link de convite | **Convites > Cancelar**. |
+| Senha de uma rede | **Configurar** a rede e defina outra. Ligue **Exigir minha aprovação**, se não estiver ligado. Máquinas já dentro continuam. |
+| Uma máquina suspeita | **Membros > Remover** (perde o acesso na hora). Depois troque a senha da rede e olhe o **Registro de atividades** (filtre pelo nome da máquina, pelo IP e pelo período). |
+| Token do bot do Telegram | No @BotFather, revogue o token, atualize `TELEGRAM_BOT_TOKEN` no `.env` e `sudo docker compose up -d panel`. |
+| Endereço de aviso do monitoramento (heartbeat) | Gere outro no serviço, atualize `HEARTBEAT_URL` / `BACKUP_HEARTBEAT_URL` no `.env`. |
+| Chave privada do backup | Gere uma nova (seção C) e **apague os backups externos antigos**, que a chave vazada ainda abre. |
+
+## G. Telegram
+
+1. Painel: botão **Testar aviso**. Se recusar, veja `sudo docker compose logs --tail=50 panel`.
+2. Confira `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` no `.env`.
+3. Botões de aprovar/recusar não respondem: o bot não pode ter um webhook ativo em outro lugar (o painel consulta com `getUpdates`). O log avisa "outro programa ou um webhook já recebe as atualizações".
+4. Depois de mudar o `.env`: `sudo docker compose up -d panel`.
+
+---
+
+## Atualizar com segurança
+
+```bash
+cd /opt/rgconnect && sudo ./scripts/atualizar.sh
+```
+O script faz um backup, `git pull`, baixa as imagens e reinicia. Depois rode `sudo ./scripts/diagnostico.sh`.
+
+- **Versão nova do Headscale:** o README exige subir **uma versão menor por vez** (0.29 para 0.30, depois 0.31) e ler as notas de versão.
+  **Antes** de trocar `HEADSCALE_VERSION` no `.env`, rode no GitHub *Actions > Integração (Headscale real) > Run workflow* informando a versão nova:
+  ele testa o painel contra aquela versão. Só troque se passar.
+- **Se algo quebrar depois de atualizar:** o backup feito pelo `atualizar.sh` está em `backups/`. Para voltar: `sudo ./scripts/restaurar.sh backups/rgconnect-...tar.gz`
+  restaura os **dados** (não o código; para o código, `git log` e `git checkout <commit anterior>`, e `sudo docker compose up -d --build`).
+- **App Windows novo:** ao mergear uma mudança em `windows-app/`, o exe precisa ser recompilado e a versão subida (README do app). O job `exe-confere` falha se não bater.
+
+---
+
+## O que guardar fora do VPS
+
+Se o VPS some, só o que está **fora** dele salva você. Guarde num gerenciador de senhas (e, para a chave do backup, em **dois** lugares):
+
+| Item | Por quê |
+|---|---|
+| **Chave privada do backup (age)** | Sem ela, os backups externos não abrem. Nunca no mesmo lugar dos backups. |
+| Senha do dono e o segredo do 2FA dele | Entrar no painel. (Também estão no `.env`, que está no backup.) |
+| Credenciais do destino do backup (rclone) | Não vão no backup: sem elas você não alcança a nuvem num servidor novo. |
+| Endereços dos checks de monitoramento | Para recriar os agendamentos. |
+| Acesso ao provedor do VPS, ao GitHub e ao serviço de monitoramento | Para recriar o servidor e receber os alertas. |
+
+## Referência rápida
+
+- **Onde está tudo:** `/opt/rgconnect`. Dados em `data/` (`data/headscale`, `data/panel`, `data/caddy`), backups em `backups/`, configuração em `.env` (permissão 600; guarda segredos).
+- **Logs:** `sudo docker compose logs -f panel` (também `headscale`, `caddy`). Estado: `sudo docker compose ps`.
+- **Scripts:** `install.sh`, `scripts/atualizar.sh`, `backup.sh`, `backup-externo.sh`, `backup-configurar.sh`, `backup-verificar.sh`, `restaurar.sh`,
+  `monitor-configurar.sh`, `heartbeat.sh`, `diagnostico.sh`, `gerar-totp.sh`.
+- **Agendamentos:** `/etc/cron.d/rgconnect-backup` (3h) e `/etc/cron.d/rgconnect-heartbeat` (a cada 5 minutos).
+- **Portas:** 22/tcp (SSH), 80/tcp, 443/tcp, 443/udp, 3478/udp. Libere também no firewall do provedor.
+- **Variáveis do `.env`:** veja `.env.example`; cada grupo tem um comentário.
+
+## Limites conhecidos
+
+- **Endereço preso ao IP** (`sslip.io`): trocar de IP exige reconectar todas as máquinas. Um domínio próprio resolve (adiado).
+- **Exe sem assinatura digital:** o Windows mostra o aviso do SmartScreen no primeiro uso (adiado).
+- **Backup externo:** quem perde a chave privada perde os backups externos (seção C).
+- Os testes automáticos usam um Headscale simulado e um de verdade, **sem máquinas reais**: o que depende de máquinas conectadas (online, rotas, renomear) só se confirma no uso.
