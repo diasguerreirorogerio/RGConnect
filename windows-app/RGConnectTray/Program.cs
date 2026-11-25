@@ -20,6 +20,16 @@ namespace RGConnectTray
         [STAThread]
         static void Main(string[] args)
         {
+            // .NET Framework 4.8 no Windows 10 pode usar TLS antigo por padrão.
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol =
+                    System.Net.SecurityProtocolType.Tls12 | (System.Net.SecurityProtocolType)12288;
+            }
+            catch (Exception)
+            {
+                try { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; } catch (Exception) { }
+            }
             bool minimized = false;
             bool updated = false;
             string invite = null;
