@@ -87,6 +87,7 @@ pre {
 .netlist li.active { background: color-mix(in srgb, var(--brand) 14%, transparent); }
 .badge { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); white-space: nowrap; }
 .badge.support { border-color: var(--brand); color: var(--brand); }
+.badge.warn { background: var(--warn-bg); border-color: #bf8700; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -128,6 +129,7 @@ body[data-role="tecnico"] .admin-only { display: none !important; }
   td:first-child { display: block; text-align: left; font-weight: 600; }
   td:first-child::before, td[data-label=""]::before { content: none; }
   td[data-label=""] { justify-content: flex-start; padding-top: 6px; }
+  td:empty { display: none; }
   .row-actions { justify-content: flex-start; }
   dialog { padding: 14px; }
 }

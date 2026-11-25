@@ -51,6 +51,13 @@ export function openDb(dataDir) {
       decided_by  TEXT
     );
 
+    -- Versão do app Windows que cada máquina informa (autodeclarada, só para exibição). Chave: IP da máquina na VPN.
+    CREATE TABLE IF NOT EXISTS app_versions (
+      ip          TEXT PRIMARY KEY,
+      version     TEXT NOT NULL,
+      reported_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS audit_log (
       id      INTEGER PRIMARY KEY AUTOINCREMENT,
       ts      TEXT NOT NULL DEFAULT (datetime('now')),

@@ -195,6 +195,20 @@ Para ativar:
    e rode `sudo docker compose up -d panel`.
 5. No painel, use o botão **Testar aviso** no topo.
 
+**Aprovar pedidos de entrada pelo Telegram (opcional).** O aviso de "pediu para entrar" pode trazer os botões
+**✅ Aprovar** e **❌ Recusar**. Para ligar, informe em `TELEGRAM_APPROVER_IDS` (no `.env`) os ids numéricos de usuário do Telegram
+de quem pode decidir, separados por vírgula, e rode `sudo docker compose up -d panel`. Para descobrir o seu id, mande uma
+mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o número está em `"from":{"id":...}`.
+
+- Sem `TELEGRAM_APPROVER_IDS` não há botões (é o padrão).
+- Só vale clique de quem está na lista, numa mensagem do chat de `TELEGRAM_CHAT_ID`. Em grupo, os outros membros veem os
+  botões mas o painel ignora o clique deles e registra a tentativa na auditoria.
+- É só para pedidos de entrada, com o mesmo poder de um técnico. **Esse caminho não passa pelo login nem pelo 2FA do painel:**
+  vale a segurança da conta do Telegram (e do celular) de quem aprova. Quem decide fica no registro de atividades como `telegram:@usuario`.
+- O painel consulta o Telegram (`getUpdates`); não abre nenhum endereço novo. Se o bot tiver um webhook configurado em outro lugar,
+  o `getUpdates` falha: remova o webhook do bot.
+- Pedidos expiram em 24 horas; um botão antigo responde que o pedido expirou.
+
 ### 7. Área de Trabalho Remota pelo painel
 
 Na lista de membros, o botão **RDP** baixa um arquivo `.rdp` já apontando para o IP da máquina na VPN.
@@ -227,6 +241,18 @@ nome da rede ou sub-rede (sem diferenciar acentos e maiúsculas). Cada resultado
 ### Remover uma máquina
 
 No painel, **Remover**. Ela perde o acesso na hora. Para voltar, precisa entrar de novo.
+
+**Limpar máquinas antigas.** Máquinas que nunca voltam continuam contando no limite de membros da rede. Em **Membros > Limpar antigas**
+(só administradores), escolha há quantos dias a máquina está offline (de 7 a 3650; padrão 30), confira a lista e marque o que remover.
+Nada vem marcado, máquinas que servem uma sub-rede são sinalizadas, e quem voltou ao ar entre a busca e a remoção é preservado.
+Fica registrado na auditoria quais máquinas saíram.
+
+### Versão do app nas máquinas
+
+A partir do app 1.2.4, cada máquina informa ao painel a versão do app (ao conectar e a cada 6 horas). Na lista de **Membros**
+aparece `app 1.2.4`, e as que estão atrás da versão publicada pelo painel ficam com **desatualizado** e num aviso no topo da lista.
+É uma informação **autodeclarada**, só para exibição: nunca decide acesso. Máquinas com app anterior à 1.2.4, ou que entraram
+pelo script (Linux, PowerShell), não mostram versão.
 
 ## Manutenção
 

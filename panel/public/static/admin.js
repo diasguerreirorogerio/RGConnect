@@ -168,7 +168,8 @@
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
           <br><code class="muted small" title="nome na rede">${esc(m.fqdn)}</code>
           ${m.routes.filter((r) => r.approved).map((r) => `<br><span class="badge" title="sub-rede">${esc(r.cidr)}${r.mode === 'via' ? ' · 4via6' : ''}</span>`).join('')}
-          ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}</td>
+          ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}
+          ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
@@ -180,9 +181,68 @@
         </div></td>
       </tr>`).join('');
     show($('#noMembers'), list.length === 0);
+    const old = list.filter((m) => m.appOutdated);
+    $('#outdatedNotice').textContent = old.length
+      ? `${old.length} máquina(s) com o app RGConnect desatualizado (versão atual: ${old[0].appLatest}): ${old.map((m) => m.name).join(', ')}. O app confere sozinho a cada 6 horas e se atualiza quando está ligado.`
+      : '';
+    show($('#outdatedNotice'), old.length > 0);
   }
 
   $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); });
+
+  // ---------- limpeza de máquinas antigas ----------
+  let staleList = [];
+  const staleChecks = () => $$('#stRows input[type=checkbox]');
+  function updateStaleButton() {
+    const n = staleChecks().filter((c) => c.checked).length;
+    $('#stRemove').disabled = n === 0;
+    $('#stRemove').textContent = n ? `Remover selecionadas (${n})` : 'Remover selecionadas';
+    $('#stAll').checked = n > 0 && n === staleChecks().length;
+  }
+  async function searchStale() {
+    showErr($('#stError'), null);
+    try {
+      const r = await api('GET', `/api/admin/networks/${current.id}/stale?days=${encodeURIComponent($('#stDays').value)}`);
+      staleList = r.machines;
+      $('#stSummary').textContent = staleList.length
+        ? `${staleList.length} máquina(s) offline há ${r.days} dias ou mais. Nada vem marcado: escolha o que remover.`
+        : `Nenhuma máquina está offline há ${r.days} dias ou mais.`;
+      $('#stRows').innerHTML = staleList.map((m) => `
+        <tr>
+          <td><label class="check" style="margin:0"><input type="checkbox" value="${esc(m.id)}"> <b>${esc(m.name)}</b></label></td>
+          <td><code>${esc(m.ipv4)}</code></td>
+          <td class="small">${esc(fmtAgo(m.lastSeen))}</td>
+          <td class="small">${m.servesSubnets ? '<span class="badge">serve sub-rede</span>' : ''}</td>
+        </tr>`).join('');
+      show($('#stResult'), true);
+      updateStaleButton();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#stError'), e); }
+  }
+  $('#btnStale').addEventListener('click', () => {
+    $('#stName').textContent = current.displayName;
+    show($('#stResult'), false);
+    showErr($('#stError'), null);
+    $('#stRemove').disabled = true;
+    $('#dlgStale').showModal();
+    searchStale();
+  });
+  $('#stSearch').addEventListener('click', searchStale);
+  $('#stAll').addEventListener('change', () => { staleChecks().forEach((c) => { c.checked = $('#stAll').checked; }); updateStaleButton(); });
+  $('#stRows').addEventListener('change', updateStaleButton);
+  $('#stRemove').addEventListener('click', async () => {
+    const chosen = staleChecks().filter((c) => c.checked);
+    const names = chosen.map((c) => staleList.find((m) => m.id === c.value)?.name).filter(Boolean);
+    const withRoutes = chosen.some((c) => staleList.find((m) => m.id === c.value)?.servesSubnets);
+    if (!confirm(`Remover ${names.length} máquina(s)?\n\n${names.join('\n')}${withRoutes ? '\n\nAtenção: alguma serve uma sub-rede (rede local da loja).' : ''}\n\nElas perdem o acesso e precisam entrar de novo.`)) return;
+    try {
+      const r = await api('POST', `/api/admin/networks/${current.id}/stale/remove`, {
+        days: Number($('#stDays').value), ids: chosen.map((c) => c.value),
+      });
+      await searchStale();
+      showErr($('#stError'), r.skipped.length ? new Error(`${r.removed.length} removida(s). ${r.skipped.length} foi(ram) preservada(s): voltou(aram) ao ar ou mudou(aram) desde a busca.`) : null);
+      loadNetworks(true); loadMembers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#stError'), e); }
+  });
 
   $('#memberRows').addEventListener('click', async (ev) => {
     const r = ev.target.closest('[data-rename]');
@@ -604,7 +664,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', invite_create: 'Convite criado',
+    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', invite_create: 'Convite criado',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',

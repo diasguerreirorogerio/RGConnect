@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, audit } from './db.js';
 import { createNotifier, createMonitor, escHtml } from './notifier.js';
+import { createApprover, parseApproverIds } from './telegram-approval.js';
 import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError } from './service.js';
@@ -30,16 +31,18 @@ export function createApp(opts = {}) {
 
   const db = opts.db || openDb(env.DATA_DIR || './data');
   const hs = opts.hs || createHeadscale({ baseUrl: env.HEADSCALE_URL, apiKey: env.HEADSCALE_API_KEY });
-  const svc = createService({ db, hs, loginServer, publicUrl, magicDomain });
+  const svc = createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion: () => (appInfo() || {}).version || null });
   const sessions = createSessionStore(db, env.SESSION_SECRET);
   const users = createUserStore(db, { ownerUser: adminUser, ownerPassword: env.ADMIN_PASSWORD, ownerTotp: totpSecret });
   const notifier = opts.notifier || createNotifier({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID });
+  const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS) });
   const monitor = createMonitor({ hs, db, notifier, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
 
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
   const joinLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 20 });
   // Erros de senha por rede (soma de todos os IPs): trava palpites distribuídos na senha da rede.
   const networkGuessLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
+  const reportLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 120 });
   const apiLimiter = createRateLimiter({ windowMs: 60e3, max: 300 });
   const pollLimiter = createRateLimiter({ windowMs: 60e3, max: 120 });
 
@@ -154,8 +157,9 @@ export function createApp(opts = {}) {
         detail: { network: result.networkName, via: invite ? 'convite' : 'senha' },
       });
       if (result.pending) {
+        const kb = approver.keyboard(result.networkId, result.requestId);
         notifier.send(`🔔 <b>${escHtml(result.hostname)}</b> pediu para entrar na rede <b>${escHtml(result.network)}</b>.\n` +
-          `Aprove em ${publicUrl}/admin`);
+          (kb ? 'Aprove aqui ou em ' : 'Aprove em ') + `${publicUrl}/admin`, kb ? { replyMarkup: kb } : {});
       }
       res.status(result.pending ? 202 : 200).json(result);
     } catch (e) {
@@ -165,6 +169,16 @@ export function createApp(opts = {}) {
       }
       throw e;
     }
+  }));
+
+  // O app Windows informa a própria versão (aparece na lista de máquinas). Responde sempre igual, para não
+  // revelar quais IPs da VPN existem. Autodeclarado: só exibição.
+  app.post('/api/app/report', wrap(async (req, res) => {
+    const lim = reportLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, version } = req.body || {};
+    await svc.recordAppVersion(ip, version);
+    res.json({ ok: true });
   }));
 
   // Cliente aguardando aprovação consulta aqui (a cada poucos segundos).
@@ -297,6 +311,17 @@ export function createApp(opts = {}) {
     res.json(m);
   }));
 
+  // limpeza de máquinas offline há muito tempo (primeiro lista, depois o administrador escolhe o que remover)
+  admin.get('/networks/:id/stale', adminOnly, wrap(async (req, res) => {
+    res.json(await svc.staleMembers(Number(req.params.id), req.query.days));
+  }));
+  admin.post('/networks/:id/stale/remove', adminOnly, wrap(async (req, res) => {
+    const { days, ids } = req.body || {};
+    const r = await svc.cleanupStale(Number(req.params.id), days, ids);
+    log(req, 'stale_cleanup', { network: req.params.id, days, removed: r.removed.map((m) => m.name), skipped: r.skipped.length });
+    res.json(r);
+  }));
+
   admin.get('/members/:nodeId/rdp', wrap(async (req, res) => {
     const f = await svc.rdpFile(req.params.nodeId);
     res.type('application/x-rdp')
@@ -348,7 +373,7 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   }));
   admin.get('/notifications', (req, res) => res.json({
-    telegram: notifier.enabled, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
+    telegram: notifier.enabled, telegramApproval: approver.enabled, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
   }));
   admin.post('/notifications/test', adminOnly, wrap(async (req, res) => {
     if (!notifier.enabled) throw new UserError('Avisos pelo Telegram não configurados no .env.');
@@ -377,12 +402,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier };
+  return { app, svc, db, monitor, notifier, approver };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier } = createApp();
+  const { app, svc, monitor, notifier, approver } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -402,6 +427,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (notifier.enabled) {
       console.log('Avisos pelo Telegram ativados.');
       monitor.start(60000);
+      if (approver.enabled) { console.log('Aprovação de pedidos pelo Telegram ativada.'); approver.start(); }
     }
   });
 }

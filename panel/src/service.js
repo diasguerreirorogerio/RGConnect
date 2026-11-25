@@ -78,7 +78,20 @@ export function toMemberDto(node, magicDomain) {
   };
 }
 
-export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
+const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+
+/** Compara versões 1.2.3: negativo se a < b, 0 se iguais, positivo se a > b. */
+export function compareVersions(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+export function createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion = () => null }) {
   const getNetwork = (id) => db.prepare('SELECT * FROM networks WHERE id = ?').get(id);
   const getNetworkByName = (name) => db.prepare('SELECT * FROM networks WHERE name = ?').get(name);
   const allNetworks = () => db.prepare('SELECT * FROM networks ORDER BY display_name COLLATE NOCASE').all();
@@ -191,11 +204,42 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     return { removedMembers: nodes.length };
   }
 
+  // ---------- versão do app Windows ----------
+
+  /**
+   * O app informa a própria versão (e o IP dele na VPN). É autodeclarado e só serve para exibir "desatualizado":
+   * sem prova de que quem escreve é a máquina, nunca vira decisão de acesso. Só grava se o IP é de uma máquina conhecida.
+   */
+  async function recordAppVersion(ip, version) {
+    if (!VERSION_RE.test(String(version || ''))) throw new UserError('Versão inválida.');
+    const nodes = await hs.listNodes();
+    const known = nodes.some((x) => (x.ipAddresses || []).includes(String(ip)));
+    if (!known) return false;
+    db.prepare(`
+      INSERT INTO app_versions (ip, version, reported_at) VALUES (?, ?, datetime('now'))
+      ON CONFLICT(ip) DO UPDATE SET version = excluded.version, reported_at = excluded.reported_at
+    `).run(String(ip), String(version));
+    db.prepare("DELETE FROM app_versions WHERE reported_at < datetime('now', '-120 days')").run();
+    return true;
+  }
+
+  function withAppVersion(dto) {
+    const row = dto.ipv4 ? db.prepare('SELECT version, reported_at FROM app_versions WHERE ip = ?').get(dto.ipv4) : null;
+    const current = currentAppVersion();
+    return {
+      ...dto,
+      appVersion: row ? row.version : null,
+      appReportedAt: row ? row.reported_at.replace(' ', 'T') + 'Z' : null,
+      appOutdated: !!(row && current && compareVersions(row.version, current) < 0),
+      appLatest: current,
+    };
+  }
+
   async function members(networkId) {
     const n = getNetwork(networkId);
     if (!n) throw new UserError('Rede não encontrada.', 404);
     const nodes = await hs.listNodes(n.name);
-    return nodes.map((x) => toMemberDto(x, magicDomain))
+    return nodes.map((x) => withAppVersion(toMemberDto(x, magicDomain)))
       .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   }
 
@@ -326,6 +370,69 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     return toMemberDto(node, magicDomain);
   }
 
+  // ---------- limpeza de máquinas antigas ----------
+
+  const DAY_MS = 86400e3;
+  const validTime = (iso) => {
+    const t = Date.parse(iso || '');
+    // o Headscale usa 0001-01-01 para "nunca": não é uma data confiável
+    return Number.isNaN(t) || new Date(t).getFullYear() < 2000 ? null : t;
+  };
+
+  function parseStaleDays(days) {
+    const d = Number(days);
+    if (!Number.isInteger(d) || d < 7 || d > 3650) throw new UserError('Informe de 7 a 3650 dias.');
+    return d;
+  }
+
+  /** Offline há pelo menos N dias (desde o último contato; sem contato, desde que foi criada). Sem data confiável, nunca é antiga. */
+  function staleSince(node, days, now) {
+    if (node.online) return null;
+    const ref = validTime(node.lastSeen) ?? validTime(node.createdAt);
+    if (ref === null || now - ref < days * DAY_MS) return null;
+    return Math.floor((now - ref) / DAY_MS);
+  }
+
+  async function staleNodes(networkId, days, now = Date.now()) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    days = parseStaleDays(days);
+    const out = [];
+    for (const node of await hs.listNodes(n.name)) {
+      const d = staleSince(node, days, now);
+      if (d !== null) out.push({ node, daysOffline: d });
+    }
+    return out.sort((a, b) => b.daysOffline - a.daysOffline);
+  }
+
+  async function staleMembers(networkId, days) {
+    const list = await staleNodes(networkId, days);
+    return {
+      days: Number(days),
+      machines: list.map(({ node, daysOffline }) => ({
+        ...toMemberDto(node, magicDomain),
+        daysOffline,
+        servesSubnets: (node.approvedRoutes || []).some((r) => !isExitRoute(r)),
+      })),
+    };
+  }
+
+  /** Remove só as máquinas pedidas que continuam antigas agora (uma que voltou ao ar nesse meio tempo é preservada). */
+  async function cleanupStale(networkId, days, ids) {
+    if (!Array.isArray(ids) || !ids.length) throw new UserError('Escolha ao menos uma máquina.');
+    if (ids.length > 500) throw new UserError('Máquinas demais de uma vez.');
+    const stale = new Map((await staleNodes(networkId, days)).map(({ node }) => [String(node.id), node]));
+    const removed = [];
+    const skipped = [];
+    for (const raw of ids) {
+      const id = String(raw);
+      const node = stale.get(id);
+      if (!node) { skipped.push({ id, reason: 'não está mais offline há tanto tempo, ou não é desta rede' }); continue; }
+      removed.push(await removeMember(id));
+    }
+    return { removed: removed.map((m) => ({ id: m.id, name: m.name })), skipped };
+  }
+
   // ---------- convites ----------
 
   function listInvites(networkId) {
@@ -446,6 +553,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
       return {
         pending: true,
         requestId: Number(info.lastInsertRowid),
+        networkId: n.id,
         token,
         network: n.display_name,
         networkName: n.name,
@@ -492,6 +600,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
   function decideJoinRequest(networkId, requestId, approve, actor) {
     const r = db.prepare(`SELECT * FROM join_requests WHERE id = ? AND network_id = ?`).get(requestId, networkId);
     if (!r || r.status !== 'pending') throw new UserError('Pedido não encontrado ou já decidido.', 404);
+    // pedidos expiram em 24 horas (a lista do painel já os esconde; o Telegram pode mostrar um botão antigo)
+    if (db.prepare(`SELECT created_at < datetime('now', '-1 day') AS expired FROM join_requests WHERE id = ?`).get(r.id).expired) {
+      throw new UserError('Este pedido expirou. A máquina precisa pedir de novo.', 410);
+    }
     db.prepare(`UPDATE join_requests SET status = ?, decided_at = datetime('now'), decided_by = ? WHERE id = ?`)
       .run(approve ? 'approved' : 'rejected', actor, r.id);
     db.prepare(`DELETE FROM join_requests WHERE created_at < datetime('now', '-7 days')`).run();
@@ -500,7 +612,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
-    members, renameMember, removeMember, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    members, recordAppVersion, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };

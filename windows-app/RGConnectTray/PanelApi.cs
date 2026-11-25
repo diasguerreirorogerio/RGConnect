@@ -82,6 +82,18 @@ namespace RGConnectTray
             }
         }
 
+        /// <summary>
+        /// Informa ao painel a versão deste app e o IP desta máquina na VPN (aparece na lista de máquinas, para saber
+        /// quem está desatualizado). É autodeclarado e só informativo; quem chama ignora os erros.
+        /// </summary>
+        public static void ReportVersion(string panelUrl, string ip, string version)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["version"] = version;
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/report", body);
+        }
+
         public static string GetLoginServer(string panelUrl)
         {
             var d = Call("GET", panelUrl + "/api/public/info", null);

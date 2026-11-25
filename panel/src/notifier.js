@@ -8,13 +8,16 @@ export function createNotifier({ token, chatId, fetchImpl = fetch, log = console
   const enabled = !!(token && chatId);
   const sent = [];
 
-  async function send(html) {
+  async function send(html, { replyMarkup } = {}) {
     if (!enabled) return false;
     try {
       const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true }),
+        body: JSON.stringify({
+          chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        }),
         signal: AbortSignal.timeout(10000),
       });
       if (!res.ok) {
@@ -30,7 +33,26 @@ export function createNotifier({ token, chatId, fetchImpl = fetch, log = console
     }
   }
 
-  return { enabled, send, sent };
+  /** Chamada genérica à API de bots do Telegram (getUpdates, answerCallbackQuery, editMessageText...). Retorna o campo "result". */
+  async function call(method, payload = {}, timeoutMs = 10000) {
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    let data = {};
+    try { data = JSON.parse(text); } catch { /* resposta fora do padrão */ }
+    if (!res.ok || data.ok === false) {
+      const err = new Error(`Telegram ${method}: ${data.description || res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data.result;
+  }
+
+  return { enabled, send, call, sent, chatId };
 }
 
 /**
