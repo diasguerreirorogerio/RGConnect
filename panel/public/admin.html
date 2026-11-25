@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administração · RGConnect</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">RG<span>Connect</span> <span class="muted small">administração</span></div>
+    <div class="toolbar">
+      <span id="whoami" class="whoami hidden"></span>
+      <button id="btnTestNotify" class="secondary small hidden admin-only" title="Enviar mensagem de teste no Telegram">Testar aviso</button>
+      <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
+      <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
+      <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
+      <button id="btnLogout" class="secondary small hidden">Sair</button>
+    </div>
+  </header>
+
+  <!-- login -->
+  <main id="loginView" class="narrow hidden">
+    <div class="card">
+      <h1>Entrar</h1>
+      <form id="loginForm">
+        <label for="lUser">Usuário</label>
+        <input id="lUser" autocomplete="username" required>
+        <label for="lPass">Senha</label>
+        <input id="lPass" type="password" autocomplete="current-password" required>
+        <div id="totpField" class="hidden">
+          <label for="lTotp">Código do autenticador</label>
+          <input id="lTotp" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+        </div>
+        <div class="actions"><button type="submit">Entrar</button></div>
+        <div id="loginError" class="error hidden"></div>
+      </form>
+    </div>
+  </main>
+
+  <!-- painel -->
+  <main id="appView" class="hidden">
+    <div class="layout">
+      <aside class="card">
+        <div class="row" style="align-items:center">
+          <h2 style="margin:0">Redes</h2>
+          <button id="btnNewNet" class="small admin-only" style="flex:0 0 auto">+ Nova rede</button>
+        </div>
+        <input id="search" type="search" placeholder="Buscar máquina, IP ou rede..." style="margin-top:10px" autocomplete="off">
+        <ul id="netList" class="netlist" style="margin-top:10px"></ul>
+        <p id="noNets" class="muted small hidden">Nenhuma rede ainda. Crie a primeira.</p>
+      </aside>
+
+      <section>
+        <div id="emptyDetail" class="card muted">Selecione uma rede.</div>
+
+        <div id="searchCard" class="card hidden">
+          <div class="row" style="align-items:center">
+            <h2 style="margin:0">Busca <span id="searchCount" class="muted small"></span></h2>
+            <div class="actions" style="flex:0 0 auto;margin-top:0"><button id="btnClearSearch" class="secondary small">Limpar busca</button></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Máquina</th><th>IP</th><th>Rede</th><th>Último contato</th><th></th></tr></thead>
+              <tbody id="searchRows"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="detail" class="hidden">
+          <div class="card">
+            <div class="row" style="align-items:start">
+              <div style="flex:3 1 300px">
+                <h1 id="dTitle" style="margin-bottom:2px"></h1>
+                <div class="muted small">Nome técnico: <code id="dName"></code></div>
+                <p id="dDesc" class="muted"></p>
+              </div>
+              <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnEditNet" class="secondary small admin-only">Configurar</button>
+                <button id="btnDelNet" class="danger small admin-only">Excluir</button>
+              </div>
+            </div>
+            <div id="dFlags" class="actions" style="margin-top:6px"></div>
+          </div>
+
+          <div id="reqCard" class="card hidden" style="border-color:var(--brand)">
+            <h2>Pedidos de entrada</h2>
+            <p class="small muted">Estas máquinas informaram a senha da rede e aguardam sua aprovação. Pedidos expiram em 24 horas.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Máquina</th><th>IP de origem</th><th>Pedido em</th><th></th></tr></thead>
+                <tbody id="reqRows"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row" style="align-items:center">
+              <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
+              <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnRefresh" class="secondary small">Atualizar</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Máquina</th><th>IP</th><th>Último contato</th><th></th></tr></thead>
+                <tbody id="memberRows"></tbody>
+              </table>
+            </div>
+            <p id="noMembers" class="muted small hidden">Nenhuma máquina nesta rede ainda. Envie um convite ou o nome e a senha da rede.</p>
+          </div>
+
+          <div class="card">
+            <div class="row" style="align-items:center">
+              <h2 style="margin:0">Convites</h2>
+              <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnInvite" class="small">+ Convite</button>
+                <button id="btnKey" class="secondary small admin-only">Chave para instalação em massa</button>
+              </div>
+            </div>
+            <p class="muted small">Um convite é um link que dispensa a senha da rede. Ele expira e tem número limitado de usos.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Código</th><th>Usos</th><th>Expira</th><th>Observação</th><th></th></tr></thead>
+                <tbody id="inviteRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- diálogos -->
+  <dialog id="dlgNet">
+    <form id="netForm" method="dialog">
+      <h2 id="netFormTitle">Nova rede</h2>
+      <div id="nfNameWrap">
+        <label for="nfName">Nome técnico</label>
+        <input id="nfName" placeholder="ex.: loja-centro" pattern="[a-z][a-z0-9-]{1,31}" autocapitalize="none" spellcheck="false">
+        <p class="small muted">Letras minúsculas, números e hífen. É o que o usuário digita para entrar. Não pode ser alterado depois.</p>
+      </div>
+      <label for="nfDisplay">Nome de exibição</label>
+      <input id="nfDisplay" placeholder="ex.: Loja Centro">
+      <label for="nfDesc">Descrição</label>
+      <input id="nfDesc" placeholder="opcional">
+      <label for="nfPass" id="nfPassLabel">Senha da rede</label>
+      <input id="nfPass" type="text" autocomplete="off">
+      <div class="row">
+        <div><label for="nfMax">Limite de membros</label><input id="nfMax" type="number" min="1" max="1000" value="50"></div>
+      </div>
+      <label class="check"><input id="nfJoin" type="checkbox" checked> Aceitando novos membros</label>
+      <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
+      <label class="check"><input id="nfNotify" type="checkbox"> Avisar no Telegram quando máquinas desta rede ficarem offline</label>
+      <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
+      <div id="netFormError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Salvar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgInvite">
+    <form id="inviteForm" method="dialog">
+      <h2>Novo convite</h2>
+      <div class="row">
+        <div><label for="ivHours">Validade (horas)</label><input id="ivHours" type="number" min="1" max="720" value="24"></div>
+        <div><label for="ivUses">Número de usos</label><input id="ivUses" type="number" min="1" max="500" value="1"></div>
+      </div>
+      <label for="ivNote">Observação</label>
+      <input id="ivNote" placeholder="ex.: caixas da loja centro">
+      <div id="inviteError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Criar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgKey">
+    <form id="keyForm" method="dialog">
+      <h2>Chave para instalação em massa</h2>
+      <p class="small muted">Para servidores ou várias máquinas configuradas por script. Quem tiver a chave entra na rede sem senha,
+        então guarde com cuidado.</p>
+      <div class="row">
+        <div><label for="kHours">Validade (horas)</label><input id="kHours" type="number" min="1" max="2160" value="24"></div>
+      </div>
+      <label class="check"><input id="kReusable" type="checkbox"> Reutilizável (várias máquinas)</label>
+      <div id="keyResult" class="hidden">
+        <label>Chave</label>
+        <div class="copy-wrap"><pre id="kKey"></pre><button type="button" class="small secondary" data-copy="kKey">Copiar</button></div>
+        <label>Windows (PowerShell como administrador)</label>
+        <div class="copy-wrap"><pre id="kWin"></pre><button type="button" class="small secondary" data-copy="kWin">Copiar</button></div>
+        <label>Linux</label>
+        <div class="copy-wrap"><pre id="kLinux"></pre><button type="button" class="small secondary" data-copy="kLinux">Copiar</button></div>
+        <p class="small muted">Acrescente <code>--hostname=nome</code> para definir o nome de cada máquina.</p>
+      </div>
+      <div id="keyError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" id="kSubmit" value="ok">Gerar chave</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgShowInvite">
+    <h2>Convite criado</h2>
+    <p class="small muted">Envie o link para quem vai entrar. No Windows, o mais simples é o link do aplicativo.</p>
+    <label>Link</label>
+    <div class="copy-wrap"><pre id="siLink"></pre><button class="small secondary" data-copy="siLink">Copiar</button></div>
+    <label>Aplicativo para Windows (já entra na rede com este convite)</label>
+    <div class="copy-wrap"><pre id="siApp"></pre><button class="small secondary" data-copy="siApp">Copiar</button></div>
+    <label>Windows (PowerShell)</label>
+    <div class="copy-wrap"><pre id="siPs"></pre><button class="small secondary" data-copy="siPs">Copiar</button></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgRoutes" style="max-width:720px">
+    <h2>Sub-redes de <span id="rtName"></span></h2>
+    <p class="small muted">Uma máquina da loja pode dar acesso à rede local inteira dela (impressoras, PDVs, câmeras,
+      outros computadores sem o RGConnect). Só as máquinas desta rede e a rede de suporte conseguem usar.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Sub-rede</th><th>Modo</th><th>Como acessar</th><th>Situação</th><th></th></tr></thead>
+        <tbody id="rtRows"></tbody>
+      </table>
+    </div>
+
+    <form id="rtForm" class="card" style="margin-top:14px">
+      <h3 style="margin-top:0">Adicionar sub-rede</h3>
+      <div class="row">
+        <div><label for="rtCidr">Faixa da rede local</label><input id="rtCidr" placeholder="ex.: 192.168.0.0/24"></div>
+      </div>
+      <label class="check"><input type="radio" name="rtMode" value="via" checked> Sem conflito (4via6): recomendado quando várias lojas usam a mesma faixa</label>
+      <label class="check"><input type="radio" name="rtMode" value="direct"> Direto (IPv4): acesso pelo IP normal, só se a faixa for única</label>
+      <div id="rtError" class="error hidden"></div>
+      <div class="actions"><button type="submit">Adicionar e aprovar</button></div>
+    </form>
+
+    <div id="rtCmds">
+      <h3>Comando para rodar na máquina <span id="rtName2"></span></h3>
+      <p class="small muted">Depois de adicionar ou remover sub-redes, rode o comando atualizado na máquina (como administrador).
+        Ele substitui a lista anunciada.</p>
+      <label>Windows (PowerShell como administrador)</label>
+      <div class="copy-wrap"><pre id="rtWin"></pre><button type="button" class="small secondary" data-copy="rtWin">Copiar</button></div>
+      <label>Linux</label>
+      <div class="copy-wrap"><pre id="rtLinux"></pre><button type="button" class="small secondary" data-copy="rtLinux">Copiar</button></div>
+    </div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgUsers" style="max-width:900px">
+    <h2>Usuários do painel</h2>
+    <p class="small muted"><b>Administrador</b> pode tudo. <b>Técnico</b> vê redes e máquinas, usa RDP e a busca, aprova pedidos
+      de entrada e cria convites, mas não cria, altera ou exclui redes, não remove máquinas e não mexe em sub-redes.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Usuário</th><th>Papel</th><th>2FA</th><th>Último acesso</th><th></th></tr></thead>
+        <tbody id="userRows"></tbody>
+      </table>
+    </div>
+    <form id="userForm" class="card" style="margin-top:14px">
+      <h3 style="margin-top:0">Novo usuário</h3>
+      <div class="row">
+        <div><label for="ufName">Usuário</label><input id="ufName" placeholder="ex.: joao" autocapitalize="none" spellcheck="false"></div>
+        <div><label for="ufDisplay">Nome</label><input id="ufDisplay" placeholder="ex.: João Silva"></div>
+      </div>
+      <div class="row">
+        <div><label for="ufPass">Senha inicial (mín. 10)</label><input id="ufPass" type="text" autocomplete="off"></div>
+        <div><label for="ufRole">Papel</label>
+          <select id="ufRole"><option value="tecnico">Técnico</option><option value="admin">Administrador</option></select></div>
+      </div>
+      <label class="check"><input id="ufTotp" type="checkbox" checked> Exigir código do aplicativo autenticador (2FA)</label>
+      <div id="userError" class="error hidden"></div>
+      <div class="actions"><button type="submit">Criar usuário</button></div>
+    </form>
+    <div id="totpBox" class="notice hidden">
+      <b>Configure o autenticador de <span id="totpUser"></span></b> (Google Authenticator, Microsoft Authenticator, Authy...).
+      No aplicativo, escolha "inserir chave" e digite o segredo abaixo. Ele não será mostrado de novo.
+      <label>Segredo</label>
+      <div class="copy-wrap"><pre id="totpSecret"></pre><button type="button" class="small secondary" data-copy="totpSecret">Copiar</button></div>
+      <label>Link (para gerar QR code, se preferir)</label>
+      <div class="copy-wrap"><pre id="totpUri"></pre><button type="button" class="small secondary" data-copy="totpUri">Copiar</button></div>
+    </div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgMyPass">
+    <form id="myPassForm" method="dialog">
+      <h2>Trocar minha senha</h2>
+      <label for="mpCurrent">Senha atual</label>
+      <input id="mpCurrent" type="password" autocomplete="current-password">
+      <label for="mpNew">Nova senha (mín. 10 caracteres)</label>
+      <input id="mpNew" type="password" autocomplete="new-password">
+      <label for="mpNew2">Repita a nova senha</label>
+      <input id="mpNew2" type="password" autocomplete="new-password">
+      <div id="myPassError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Salvar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgAudit" style="max-width:900px">
+    <h2>Registro de atividades</h2>
+    <div class="table-wrap" style="max-height:60vh;overflow:auto">
+      <table>
+        <thead><tr><th>Data</th><th>Quem</th><th>Ação</th><th>Detalhes</th><th>IP</th></tr></thead>
+        <tbody id="auditRows"></tbody>
+      </table>
+    </div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <script src="/static/common.js"></script>
+  <script src="/static/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# Detecção de portal cativo do Tailscale (precisa responder em HTTP puro).
+http://{$HS_HOST} {
+	handle /generate_204 {
+		respond 204
+	}
+	handle {
+		redir https://{host}{uri}
+	}
+}
+
+# Servidor de controle (Headscale). Os clientes Tailscale conectam aqui.
+{$HS_HOST} {
+	reverse_proxy headscale:8080
+}
+
+# Painel web do RGConnect.
+{$VPN_HOST} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	reverse_proxy panel:3000
+}
+
+# Outros sites deste VPS (por exemplo o MCP do price_watch) podem ser
+# acrescentados em caddy/sites/*.caddy sem mexer neste arquivo.
+import /etc/caddy/sites/*.caddy

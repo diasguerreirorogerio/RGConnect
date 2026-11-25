@@ -1,0 +1,27 @@
+{
+  "Version": "1.92.3-t1234",
+  "TUN": true,
+  "BackendState": "Running",
+  "AuthURL": "",
+  "TailscaleIPs": ["100.64.0.3", "fd7a:115c:a1e0::3"],
+  "Self": {
+    "ID": "3", "PublicKey": "nodekey:aaa", "HostName": "CAIXA01", "DNSName": "caixa01.rgconnect.internal.",
+    "OS": "windows", "UserID": 5, "TailscaleIPs": ["100.64.0.3", "fd7a:115c:a1e0::3"], "Online": true
+  },
+  "MagicDNSSuffix": "rgconnect.internal",
+  "CurrentTailnet": {"Name": "loja-centro", "MagicDNSSuffix": "rgconnect.internal", "MagicDNSEnabled": true},
+  "Peer": {
+    "nodekey:bbb": {
+      "ID": "7", "HostName": "caixa02", "DNSName": "caixa02.rgconnect.internal.", "OS": "windows", "UserID": 5,
+      "TailscaleIPs": ["100.64.0.7", "fd7a:115c:a1e0::7"], "LastSeen": "2026-11-20T13:45:10Z", "Online": false
+    },
+    "nodekey:ccc": {
+      "ID": "4", "HostName": "GERENCIA", "DNSName": "gerencia.rgconnect.internal.", "OS": "windows", "UserID": 5,
+      "TailscaleIPs": ["100.64.0.4", "fd7a:115c:a1e0::4"], "LastSeen": "0001-01-01T00:00:00Z", "Online": true,
+      "PrimaryRoutes": ["fd7a:115c:a1e0:b1a:0:7:c0a8:0/120", "0.0.0.0/0"]
+    }
+  },
+  "User": {
+    "5": {"ID": 5, "LoginName": "loja-centro", "DisplayName": "Loja Centro", "ProfilePicURL": ""}
+  }
+}

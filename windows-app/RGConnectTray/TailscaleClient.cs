@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace RGConnectTray
+{
+    public class Peer
+    {
+        public string Id;
+        public string Name;        // nome curto (primeira parte do nome DNS)
+        public string DnsName;     // ex.: caixa01.rgconnect.internal
+        public string IPv4;
+        public string OS;
+        public bool Online;
+        public DateTime? LastSeen;
+        public string UserId;
+        public List<string> Routes = new List<string>();   // sub-redes servidas por esta máquina
+    }
+
+    public class Status
+    {
+        public bool Installed;
+        public bool ServiceOk;
+        public string BackendState = "";     // Running, Stopped, NeedsLogin, NoState, Starting
+        public string SelfName = "";
+        public string SelfHost = "";
+        public string SelfDns = "";
+        public string SelfIPv4 = "";
+        public string NetworkName = "";
+        public string NetworkDisplay = "";
+        public string Error = "";
+        public List<Peer> Peers = new List<Peer>();
+
+        public bool Connected { get { return BackendState == "Running"; } }
+        public bool LoggedIn { get { return BackendState == "Running" || BackendState == "Stopped" || BackendState == "Starting"; } }
+    }
+
+    public class CommandResult
+    {
+        public int ExitCode;
+        public string Output = "";
+        public bool Cancelled;
+        public bool Ok { get { return !Cancelled && ExitCode == 0; } }
+    }
+
+    /// <summary>Conversa com o cliente Tailscale instalado no Windows (tailscale.exe).</summary>
+    public static class TailscaleClient
+    {
+        public static string ExePath
+        {
+            get
+            {
+                var candidates = new[]
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe"),
+                    Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432") ?? "C:\\Program Files", "Tailscale", "tailscale.exe"),
+                    @"C:\Program Files\Tailscale\tailscale.exe",
+                };
+                foreach (var c in candidates) if (File.Exists(c)) return c;
+                return null;
+            }
+        }
+
+        public static bool IsInstalled { get { return ExePath != null; } }
+
+        /// <summary>Lê o status (não precisa de administrador).</summary>
+        public static Status GetStatus()
+        {
+            var st = new Status();
+            var exe = ExePath;
+            if (exe == null) return st;
+            st.Installed = true;
+
+            var r = Run(exe, "status --json --peers=true", 8000);
+            return ParseStatus(r.Output);
+        }
+
+        /// <summary>Interpreta a saída de "tailscale status --json".</summary>
+        public static Status ParseStatus(string text)
+        {
+            var st = new Status { Installed = true };
+            text = text ?? "";
+            int brace = text.IndexOf('{');
+            if (brace < 0)
+            {
+                st.Error = text.Trim();
+                return st;
+            }
+            st.ServiceOk = true;
+
+            Dictionary<string, object> d;
+            try { d = Json.Parse(text.Substring(brace)); }
+            catch (Exception e) { st.Error = e.Message; return st; }
+
+            st.BackendState = Json.Str(d, "BackendState");
+            var self = Json.Obj(d, "Self");
+            string selfUserId = "";
+            if (self != null)
+            {
+                st.SelfHost = Json.Str(self, "HostName");
+                st.SelfDns = Json.Str(self, "DNSName").TrimEnd('.');
+                st.SelfName = ShortName(st.SelfDns, st.SelfHost);
+                st.SelfIPv4 = Json.StrList(self, "TailscaleIPs").FirstOrDefault(ip => ip.Contains(".")) ?? "";
+                selfUserId = Json.Str(self, "UserID");
+            }
+
+            var users = Json.Obj(d, "User");
+            if (users != null && selfUserId.Length > 0)
+            {
+                var u = Json.Obj(users, selfUserId);
+                if (u != null)
+                {
+                    st.NetworkName = Json.Str(u, "LoginName");
+                    st.NetworkDisplay = Json.Str(u, "DisplayName");
+                    if (st.NetworkDisplay.Length == 0) st.NetworkDisplay = st.NetworkName;
+                }
+            }
+
+            var peers = Json.Obj(d, "Peer");
+            if (peers != null)
+            {
+                foreach (var kv in peers)
+                {
+                    var p = kv.Value as Dictionary<string, object>;
+                    if (p == null) continue;
+                    var dns = Json.Str(p, "DNSName").TrimEnd('.');
+                    var peer = new Peer
+                    {
+                        Id = Json.Str(p, "ID").Length > 0 ? Json.Str(p, "ID") : kv.Key,
+                        DnsName = dns,
+                        Name = ShortName(dns, Json.Str(p, "HostName")),
+                        IPv4 = Json.StrList(p, "TailscaleIPs").FirstOrDefault(ip => ip.Contains(".")) ?? "",
+                        OS = Json.Str(p, "OS"),
+                        Online = Json.Bool(p, "Online"),
+                        UserId = Json.Str(p, "UserID"),
+                    };
+                    foreach (var r in Json.StrList(p, "PrimaryRoutes"))
+                        if (r != "0.0.0.0/0" && r != "::/0") peer.Routes.Add(r);
+                    DateTime ls;
+                    if (DateTime.TryParse(Json.Str(p, "LastSeen"), CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out ls) && ls.Year > 2000)
+                        peer.LastSeen = ls;
+                    st.Peers.Add(peer);
+                }
+            }
+            st.Peers = st.Peers.OrderByDescending(p => p.Online).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            return st;
+        }
+
+        static string ShortName(string dns, string host)
+        {
+            if (!string.IsNullOrEmpty(dns))
+            {
+                int i = dns.IndexOf('.');
+                return i > 0 ? dns.Substring(0, i) : dns;
+            }
+            return host ?? "";
+        }
+
+        /// <summary>Executa sem janela e captura a saída.</summary>
+        public static CommandResult Run(string exe, string args, int timeoutMs)
+        {
+            var res = new CommandResult();
+            try
+            {
+                var psi = new ProcessStartInfo(exe, args)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
+                };
+                using (var p = Process.Start(psi))
+                {
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    var errTask = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch { }
+                        res.ExitCode = -1;
+                        res.Output = "Tempo esgotado.";
+                        return res;
+                    }
+                    res.ExitCode = p.ExitCode;
+                    res.Output = outTask.Result + errTask.Result;
+                }
+            }
+            catch (Exception e)
+            {
+                res.ExitCode = -1;
+                res.Output = e.Message;
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// Executa como administrador (o Windows mostra a confirmação do UAC).
+        /// A saída vai para um arquivo temporário para podermos mostrar erros.
+        /// </summary>
+        public static CommandResult RunElevated(string exe, string args, int timeoutMs)
+        {
+            var res = new CommandResult();
+            var log = Path.Combine(Path.GetTempPath(), "rgconnect-" + Guid.NewGuid().ToString("N") + ".log");
+            try
+            {
+                var cmdLine = "/c \"\"" + exe + "\" " + args + " > \"" + log + "\" 2>&1\"";
+                var psi = new ProcessStartInfo("cmd.exe", cmdLine)
+                {
+                    UseShellExecute = true,
+                    Verb = IsAdmin() ? "" : "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    CreateNoWindow = true,
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        res.ExitCode = -1;
+                        res.Output = "Tempo esgotado.";
+                        return res;
+                    }
+                    res.ExitCode = p.ExitCode;
+                }
+                if (File.Exists(log)) res.Output = File.ReadAllText(log);
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                res.Cancelled = true;
+                res.ExitCode = -1;
+                res.Output = "Operação cancelada.";
+            }
+            catch (Exception e)
+            {
+                res.ExitCode = -1;
+                res.Output = e.Message;
+            }
+            finally
+            {
+                try { if (File.Exists(log)) File.Delete(log); } catch { }
+            }
+            return res;
+        }
+
+        public static bool IsAdmin()
+        {
+            try
+            {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        static string Q(string s) { return "\"" + (s ?? "").Replace("\"", "") + "\""; }
+
+        /// <summary>
+        /// Religa depois de um "down". O "tailscale up" sem parâmetros reaproveita a configuração atual
+        /// (inclusive sub-redes anunciadas). Só se ele falhar tentamos com o servidor explícito.
+        /// </summary>
+        public static CommandResult Up(string loginServer, string hostname)
+        {
+            var r = RunElevated(ExePath, "up", 60000);
+            if (r.Ok || r.Cancelled || string.IsNullOrEmpty(loginServer)) return r;
+            var args = "up --login-server=" + Q(loginServer) + " --unattended --accept-dns=true --accept-routes=true";
+            if (!string.IsNullOrEmpty(hostname)) args += " --hostname=" + Q(hostname);
+            return RunElevated(ExePath, args, 60000);
+        }
+
+        public static CommandResult Join(string loginServer, string authKey, string hostname)
+        {
+            var args = "up --login-server=" + Q(loginServer) + " --authkey=" + Q(authKey) + " --hostname=" + Q(hostname) +
+                       " --unattended --accept-dns=true --accept-routes=true --force-reauth --reset";
+            return RunElevated(ExePath, args, 90000);
+        }
+
+        /// <summary>Define a lista completa de sub-redes anunciadas (vazia = parar de compartilhar).</summary>
+        public static CommandResult AdvertiseRoutes(IEnumerable<string> routes)
+        {
+            return RunElevated(ExePath, "set --advertise-routes=" + string.Join(",", routes), 30000);
+        }
+
+        public static CommandResult Down() { return RunElevated(ExePath, "down", 30000); }
+
+        public static CommandResult Logout() { return RunElevated(ExePath, "logout", 30000); }
+
+        /// <summary>Baixa e instala o Tailscale (MSI oficial) em modo silencioso.</summary>
+        public static CommandResult Install(Action<string> progress)
+        {
+            var res = new CommandResult();
+            try
+            {
+                string arch = Environment.Is64BitOperatingSystem ? "amd64" : "x86";
+                var pa = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "";
+                var paw = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? "";
+                if (pa.Equals("ARM64", StringComparison.OrdinalIgnoreCase) || paw.Equals("ARM64", StringComparison.OrdinalIgnoreCase)) arch = "arm64";
+                var url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-" + arch + ".msi";
+                var msi = Path.Combine(Path.GetTempPath(), "tailscale-setup-" + arch + ".msi");
+                if (progress != null) progress("Baixando o cliente Tailscale...");
+                using (var wc = new System.Net.WebClient()) wc.DownloadFile(url, msi);
+                if (progress != null) progress("Instalando (confirme a janela do Windows)...");
+                var psi = new ProcessStartInfo("msiexec.exe", "/i \"" + msi + "\" /quiet /norestart")
+                {
+                    UseShellExecute = true,
+                    Verb = IsAdmin() ? "" : "runas",
+                };
+                using (var p = Process.Start(psi))
+                {
+                    p.WaitForExit(10 * 60 * 1000);
+                    res.ExitCode = p.ExitCode == 3010 ? 0 : p.ExitCode;
+                }
+                try { File.Delete(msi); } catch { }
+                // espera o serviço subir
+                for (int i = 0; i < 30 && !IsInstalled; i++) System.Threading.Thread.Sleep(1000);
+                System.Threading.Thread.Sleep(3000);
+                res.Output = res.ExitCode == 0 ? "Instalado." : "O instalador retornou o código " + res.ExitCode + ".";
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                res.Cancelled = true;
+                res.ExitCode = -1;
+                res.Output = "Instalação cancelada.";
+            }
+            catch (Exception e)
+            {
+                res.ExitCode = -1;
+                res.Output = e.Message;
+            }
+            return res;
+        }
+    }
+}

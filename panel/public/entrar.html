@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entrar em uma rede · RGConnect</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">RG<span>Connect</span></div>
+    <a class="small" href="/admin">Administração</a>
+  </header>
+
+  <main class="narrow">
+    <div class="card">
+      <h1>Entrar em uma rede</h1>
+      <p class="muted">Conecte este computador a uma rede privada do RGConnect. Depois de conectado,
+        ele recebe um IP fixo e passa a enxergar as outras máquinas da mesma rede.</p>
+
+      <h3>Windows: aplicativo RGConnect</h3>
+      <p class="small muted">Baixe e abra o aplicativo. Ele fica perto do relógio, mostra quem está online
+        e instala o que for preciso na primeira vez.</p>
+      <div class="actions" style="margin-top:4px"><a id="dlApp" class="btn" href="/download/RGConnect.exe">Baixar RGConnect para Windows</a></div>
+      <p class="small muted">Se o Windows avisar que o aplicativo não é reconhecido, clique em <b>Mais informações</b> e depois em <b>Executar assim mesmo</b>.</p>
+
+      <h3>Windows sem instalar o aplicativo</h3>
+      <p class="small muted">Abra o <b>PowerShell</b> (menu Iniciar, digite "PowerShell") e cole o comando abaixo.
+        Ele instala o que for preciso e pede o nome e a senha da rede.</p>
+      <div class="copy-wrap"><pre id="psCmd"></pre><button class="small secondary" data-copy="psCmd">Copiar</button></div>
+
+      <h3>Linux</h3>
+      <div class="copy-wrap"><pre id="shCmd"></pre><button class="small secondary" data-copy="shCmd">Copiar</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Ou gere os comandos aqui</h2>
+      <form id="joinForm" autocomplete="off">
+        <div id="inviteBox" class="notice hidden"></div>
+        <div id="pwFields">
+          <label for="network">Nome da rede</label>
+          <input id="network" name="network" placeholder="ex.: loja-centro" autocapitalize="none" spellcheck="false">
+          <label for="password">Senha da rede</label>
+          <input id="password" name="password" type="password">
+        </div>
+        <label for="hostname">Nome desta máquina</label>
+        <input id="hostname" name="hostname" placeholder="ex.: caixa01" autocapitalize="none" spellcheck="false" required>
+        <p class="small muted">Use letras, números e hífen. Será o nome da máquina na rede.</p>
+        <div class="actions"><button type="submit">Entrar na rede</button></div>
+        <div id="joinError" class="error hidden"></div>
+      </form>
+    </div>
+
+    <div id="waiting" class="card hidden">
+      <h2>Aguardando aprovação</h2>
+      <p>O pedido da máquina <b id="wHost"></b> para entrar na rede <b id="wNet"></b> foi enviado.
+        Deixe esta página aberta: assim que o administrador aprovar, os comandos aparecem aqui.</p>
+      <p class="small muted" id="wStatus">Verificando...</p>
+    </div>
+
+    <div id="result" class="card hidden">
+      <h2>Pronto! Agora conecte a máquina</h2>
+      <p>Rede: <b id="rNet"></b> · Nome: <b id="rHost"></b></p>
+      <div class="notice small">A chave abaixo vale por <b>30 minutos</b> e só pode ser usada uma vez.</div>
+
+      <div class="tabs">
+        <button type="button" class="active" data-tab="win">Windows</button>
+        <button type="button" data-tab="linux">Linux</button>
+        <button type="button" data-tab="mac">macOS</button>
+      </div>
+
+      <div data-pane="win">
+        <ol>
+          <li>Instale o Tailscale para Windows:
+            <a href="https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi">baixar instalador</a>.</li>
+          <li>Abra o <b>PowerShell como administrador</b> e rode:</li>
+        </ol>
+        <div class="copy-wrap"><pre id="cWin"></pre><button class="small secondary" data-copy="cWin">Copiar</button></div>
+      </div>
+      <div data-pane="linux" class="hidden">
+        <ol>
+          <li>Instale o Tailscale: <code>curl -fsSL https://tailscale.com/install.sh | sh</code></li>
+          <li>Rode:</li>
+        </ol>
+        <div class="copy-wrap"><pre id="cLinux"></pre><button class="small secondary" data-copy="cLinux">Copiar</button></div>
+      </div>
+      <div data-pane="mac" class="hidden">
+        <ol>
+          <li>Instale o Tailscale pelo site oficial ou com <code>brew install tailscale</code>.</li>
+          <li>No Terminal, rode:</li>
+        </ol>
+        <div class="copy-wrap"><pre id="cMac"></pre><button class="small secondary" data-copy="cMac">Copiar</button></div>
+      </div>
+
+      <p class="small muted">Depois de conectado, as outras máquinas acessam esta pelo nome
+        <code id="rFqdn"></code> ou pelo IP mostrado no ícone do Tailscale.</p>
+    </div>
+  </main>
+  <script src="/static/common.js"></script>
+  <script src="/static/entrar.js"></script>
+</body>
+</html>

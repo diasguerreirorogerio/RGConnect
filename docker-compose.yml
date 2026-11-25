@@ -1,0 +1,75 @@
+name: rgconnect
+
+services:
+  headscale:
+    image: docker.io/headscale/headscale:${HEADSCALE_VERSION:-0.29.7}
+    container_name: rgconnect-headscale
+    restart: unless-stopped
+    read_only: true
+    command: serve
+    tmpfs:
+      - /var/run/headscale
+    environment:
+      HEADSCALE_SERVER_URL: https://${HS_HOST}
+      HEADSCALE_DERP_SERVER_IPV4: ${PUBLIC_IP}
+    volumes:
+      - ./headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - ./data/headscale:/var/lib/headscale
+    ports:
+      # STUN do DERP embutido (descoberta de NAT).
+      - "3478:3478/udp"
+    healthcheck:
+      test: ["CMD", "headscale", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  panel:
+    build: ./panel
+    image: rgconnect-panel:local
+    container_name: rgconnect-panel
+    restart: unless-stopped
+    depends_on:
+      - headscale
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATA_DIR: /data
+      HEADSCALE_URL: http://headscale:8080
+      HEADSCALE_API_KEY: ${HEADSCALE_API_KEY}
+      LOGIN_SERVER: https://${HS_HOST}
+      PUBLIC_URL: https://${VPN_HOST}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
+      SESSION_SECRET: ${SESSION_SECRET}
+      MAGIC_DNS_DOMAIN: rgconnect.internal
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      OFFLINE_ALERT_MINUTES: ${OFFLINE_ALERT_MINUTES:-10}
+      TRUST_PROXY: "1"
+    volumes:
+      - ./data/panel:/data
+
+  caddy:
+    image: docker.io/library/caddy:2-alpine
+    container_name: rgconnect-caddy
+    restart: unless-stopped
+    depends_on:
+      - headscale
+      - panel
+    environment:
+      HS_HOST: ${HS_HOST}
+      VPN_HOST: ${VPN_HOST}
+      ACME_EMAIL: ${ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/sites:/etc/caddy/sites:ro
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config

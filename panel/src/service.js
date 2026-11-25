@@ -1,0 +1,487 @@
+import { buildPolicy, policyToString, routesFromNodes } from './policy.js';
+import { parseIPv4Cidr, toVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
+import crypto from 'node:crypto';
+import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
+
+export class UserError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const NETWORK_NAME_RE = /^[a-z][a-z0-9-]{1,31}$/;
+const HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export function normalizeHostname(name) {
+  const h = String(name || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().trim()
+    .replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
+    .slice(0, 63);
+  if (!HOSTNAME_RE.test(h)) throw new UserError('Nome da máquina inválido. Use letras, números e hífen.');
+  return h;
+}
+
+function toNetworkDto(n) {
+  return {
+    id: n.id,
+    name: n.name,
+    displayName: n.display_name,
+    description: n.description,
+    isSupport: !!n.is_support,
+    joinEnabled: !!n.join_enabled,
+    requireApproval: !!n.require_approval,
+    notifyOffline: !!n.notify_offline,
+    maxMembers: n.max_members,
+    createdAt: n.created_at,
+  };
+}
+
+function routeInfo(node) {
+  const available = (node.availableRoutes || []).filter((r) => !isExitRoute(r));
+  const approved = (node.approvedRoutes || []).filter((r) => !isExitRoute(r));
+  const serving = new Set(node.subnetRoutes || []);
+  const all = [...new Set([...approved, ...available])].sort();
+  return all.map((r) => ({
+    ...describeRoute(r),
+    advertised: available.includes(r),
+    approved: approved.includes(r),
+    serving: serving.has(r),
+  }));
+}
+
+export function toMemberDto(node, magicDomain) {
+  const name = node.givenName || node.name;
+  return {
+    routes: routeInfo(node),
+    id: String(node.id),
+    name,
+    hostname: node.name,
+    fqdn: magicDomain ? `${name}.${magicDomain}` : name,
+    ips: node.ipAddresses || [],
+    ipv4: (node.ipAddresses || []).find((ip) => ip.includes('.')) || '',
+    online: !!node.online,
+    lastSeen: node.lastSeen || null,
+    createdAt: node.createdAt || null,
+    expiry: node.expiry || null,
+    network: node.user?.name || '',
+  };
+}
+
+export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
+  const getNetwork = (id) => db.prepare('SELECT * FROM networks WHERE id = ?').get(id);
+  const getNetworkByName = (name) => db.prepare('SELECT * FROM networks WHERE name = ?').get(name);
+  const allNetworks = () => db.prepare('SELECT * FROM networks ORDER BY display_name COLLATE NOCASE').all();
+
+  async function syncPolicy() {
+    const nodes = await hs.listNodes();
+    const policy = policyToString(buildPolicy(allNetworks(), routesFromNodes(nodes)));
+    await hs.setPolicy(policy);
+    return policy;
+  }
+
+  // Garante que toda rede do painel tem um usuário correspondente no Headscale.
+  async function syncUsers() {
+    const users = await hs.listUsers();
+    const byName = new Map(users.map((u) => [u.name, u]));
+    for (const n of allNetworks()) {
+      let u = byName.get(n.name);
+      if (!u) u = await hs.createUser(n.name, n.display_name);
+      if (String(u.id) !== String(n.hs_user_id)) {
+        db.prepare('UPDATE networks SET hs_user_id = ? WHERE id = ?').run(String(u.id), n.id);
+      }
+    }
+  }
+
+  async function startupSync() {
+    await syncUsers();
+    await syncPolicy();
+  }
+
+  async function overview() {
+    const nodes = await hs.listNodes();
+    return allNetworks().map((n) => {
+      const members = nodes.filter((x) => x.user?.name === n.name);
+      return {
+        ...toNetworkDto(n),
+        siteId: n.id,
+        pendingCount: db.prepare(`SELECT COUNT(*) AS c FROM join_requests WHERE network_id = ? AND status = 'pending'
+          AND created_at > datetime('now', '-1 day')`).get(n.id).c,
+        subnetCount: members.reduce((acc, m) => acc + (m.approvedRoutes || []).filter((r) => !isExitRoute(r)).length, 0),
+        memberCount: members.length,
+        onlineCount: members.filter((m) => m.online).length,
+      };
+    });
+  }
+
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval = false, notifyOffline = false }) {
+    name = String(name || '').trim().toLowerCase();
+    if (!NETWORK_NAME_RE.test(name)) {
+      throw new UserError('Nome técnico inválido: 2 a 32 caracteres, começando por letra, só letras minúsculas, números e hífen.');
+    }
+    if (getNetworkByName(name)) throw new UserError('Já existe uma rede com esse nome.', 409);
+    if (!password || String(password).length < 6) throw new UserError('A senha da rede precisa ter pelo menos 6 caracteres.');
+    maxMembers = Number(maxMembers);
+    if (!Number.isInteger(maxMembers) || maxMembers < 1 || maxMembers > 1000) throw new UserError('Limite de membros inválido.');
+    displayName = String(displayName || name).trim().slice(0, 80);
+
+    const existing = (await hs.listUsers()).find((u) => u.name === name);
+    const user = existing || (await hs.createUser(name, displayName));
+    const info = db.prepare(`
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
+      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0);
+    await syncPolicy();
+    return toNetworkDto(getNetwork(info.lastInsertRowid));
+  }
+
+  async function updateNetwork(id, patch) {
+    const n = getNetwork(id);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const fields = [];
+    const values = [];
+    if (patch.displayName !== undefined) { fields.push('display_name = ?'); values.push(String(patch.displayName).trim().slice(0, 80) || n.name); }
+    if (patch.description !== undefined) { fields.push('description = ?'); values.push(String(patch.description).slice(0, 300)); }
+    if (patch.joinEnabled !== undefined) { fields.push('join_enabled = ?'); values.push(patch.joinEnabled ? 1 : 0); }
+    if (patch.notifyOffline !== undefined) { fields.push('notify_offline = ?'); values.push(patch.notifyOffline ? 1 : 0); }
+    if (patch.requireApproval !== undefined) { fields.push('require_approval = ?'); values.push(patch.requireApproval ? 1 : 0); }
+    if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
+    if (patch.maxMembers !== undefined) {
+      const m = Number(patch.maxMembers);
+      if (!Number.isInteger(m) || m < 1 || m > 1000) throw new UserError('Limite de membros inválido.');
+      fields.push('max_members = ?'); values.push(m);
+    }
+    if (patch.password) {
+      if (String(patch.password).length < 6) throw new UserError('A senha da rede precisa ter pelo menos 6 caracteres.');
+      fields.push('password_hash = ?'); values.push(hashPassword(String(patch.password)));
+    }
+    if (fields.length) db.prepare(`UPDATE networks SET ${fields.join(', ')} WHERE id = ?`).run(...values, id);
+    if (patch.isSupport !== undefined && !!patch.isSupport !== !!n.is_support) await syncPolicy();
+    return toNetworkDto(getNetwork(id));
+  }
+
+  async function deleteNetwork(id) {
+    const n = getNetwork(id);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const nodes = await hs.listNodes(n.name);
+    for (const node of nodes) await hs.deleteNode(node.id);
+    for (const k of await hs.listPreAuthKeys()) {
+      if (k.user?.name === n.name && !k.used) {
+        try { await hs.expirePreAuthKey(k.id); } catch { /* chave já expirada */ }
+      }
+    }
+    db.prepare('DELETE FROM networks WHERE id = ?').run(id);
+    await syncPolicy();
+    if (n.hs_user_id) {
+      try { await hs.deleteUser(n.hs_user_id); } catch { /* usuário pode ter chaves antigas; não impede a remoção da rede */ }
+    }
+    return { removedMembers: nodes.length };
+  }
+
+  async function members(networkId) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const nodes = await hs.listNodes(n.name);
+    return nodes.map((x) => toMemberDto(x, magicDomain))
+      .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  }
+
+  async function findNode(nodeId) {
+    const node = (await hs.listNodes()).find((x) => String(x.id) === String(nodeId));
+    if (!node) throw new UserError('Máquina não encontrada.', 404);
+    return node;
+  }
+
+  /** Busca máquinas em todas as redes por nome, IP, nome DNS ou nome da rede. */
+  async function searchMachines(q) {
+    const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const term = norm(q).trim();
+    const nets = new Map(allNetworks().map((n) => [n.name, n]));
+    const nodes = await hs.listNodes();
+    const out = [];
+    for (const node of nodes) {
+      const n = nets.get(node.user?.name);
+      if (!n) continue;
+      const m = toMemberDto(node, magicDomain);
+      const hay = norm([m.name, m.hostname, m.fqdn, ...m.ips, n.name, n.display_name, ...m.routes.map((r) => r.cidr)].join(' '));
+      if (term && !term.split(/\s+/).every((w) => hay.includes(w))) continue;
+      out.push({ ...m, networkId: n.id, networkDisplay: n.display_name });
+    }
+    out.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+    return { total: out.length, results: out.slice(0, 100) };
+  }
+
+  /** Arquivo .rdp para abrir a Área de Trabalho Remota da máquina. */
+  async function rdpFile(nodeId) {
+    const m = toMemberDto(await findNode(nodeId), magicDomain);
+    if (!m.ipv4) throw new UserError('A máquina não tem IP na rede.', 404);
+    const lines = [
+      `full address:s:${m.ipv4}`,
+      'prompt for credentials:i:1',
+      'administrative session:i:0',
+      'screen mode id:i:2',
+      'use multimon:i:0',
+      'redirectclipboard:i:1',
+      'redirectprinters:i:0',
+      'authentication level:i:2',
+      'autoreconnection enabled:i:1',
+      `alternate full address:s:${m.ipv4}`,
+    ];
+    return { filename: `${m.name}.rdp`, content: lines.join('\r\n') + '\r\n' };
+  }
+
+  async function renameMember(nodeId, newName) {
+    const node = await findNode(nodeId);
+    const name = normalizeHostname(newName);
+    return toMemberDto(await hs.renameNode(node.id, name), magicDomain);
+  }
+
+  // ---------- sub-redes ----------
+
+  function siteIdFor(network) {
+    if (network.id > MAX_SITE_ID) throw new UserError('Esta rede não pode usar o modo sem conflito (site ID acima de 65535).');
+    return network.id;
+  }
+
+  function routesResult(node) {
+    const approved = (node.approvedRoutes || []).filter((r) => !isExitRoute(r));
+    return {
+      member: toMemberDto(node, magicDomain),
+      commands: routerCommands(approved),
+    };
+  }
+
+  async function memberRoutes(nodeId) {
+    return routesResult(await findNode(nodeId));
+  }
+
+  async function addSubnet(nodeId, { cidr, mode = 'via' }) {
+    const node = await findNode(nodeId);
+    const n = getNetworkByName(node.user?.name);
+    if (!n) throw new UserError('A máquina não pertence a uma rede do painel.', 400);
+    let parsed;
+    try { parsed = parseIPv4Cidr(cidr); } catch (e) { throw new UserError(e.message); }
+    const route = mode === 'direct' ? parsed.cidr : toVia(siteIdFor(n), parsed.cidr);
+
+    // Sub-rede direta repetida em outra máquina conflita (o tráfego iria para uma só delas).
+    if (mode === 'direct') {
+      const all = await hs.listNodes();
+      const clash = all.find((x) => String(x.id) !== String(node.id) && (x.approvedRoutes || []).includes(route));
+      if (clash) {
+        throw new UserError(`A sub-rede ${route} já está aprovada na máquina "${clash.givenName || clash.name}" ` +
+          `(rede ${clash.user?.name}). Use o modo sem conflito (4via6).`, 409);
+      }
+    }
+    const approved = [...new Set([...(node.approvedRoutes || []), route])];
+    const updated = await hs.setApprovedRoutes(node.id, approved);
+    await syncPolicy();
+    return { route: describeRoute(route), ...routesResult(updated) };
+  }
+
+  async function setRouteApproval(nodeId, route, approve) {
+    const node = await findNode(nodeId);
+    const current = node.approvedRoutes || [];
+    const known = new Set([...current, ...(node.availableRoutes || [])]);
+    if (!known.has(route)) throw new UserError('Rota não encontrada nesta máquina.', 404);
+    if (isExitRoute(route)) throw new UserError('Saída para a internet não é gerenciada pelo painel.');
+    if (approve && describeRoute(route).mode === 'direct') {
+      const clash = (await hs.listNodes()).find((x) => String(x.id) !== String(node.id) && (x.approvedRoutes || []).includes(route));
+      if (clash) {
+        throw new UserError(`A sub-rede ${route} já está aprovada na máquina "${clash.givenName || clash.name}" ` +
+          `(rede ${clash.user?.name}). Peça para a máquina compartilhar no modo sem conflito.`, 409);
+      }
+    }
+    const next = approve ? [...new Set([...current, route])] : current.filter((r) => r !== route);
+    const updated = await hs.setApprovedRoutes(node.id, next);
+    await syncPolicy();
+    return routesResult(updated);
+  }
+
+  async function removeMember(nodeId) {
+    const node = await findNode(nodeId);
+    await hs.deleteNode(node.id);
+    if ((node.approvedRoutes || []).length) await syncPolicy();
+    return toMemberDto(node, magicDomain);
+  }
+
+  // ---------- convites ----------
+
+  function listInvites(networkId) {
+    return db.prepare(`
+      SELECT * FROM invites WHERE network_id = ? AND expires_at > datetime('now') AND uses < max_uses
+      ORDER BY created_at DESC
+    `).all(networkId).map((i) => ({
+      id: i.id, code: i.code, maxUses: i.max_uses, uses: i.uses, expiresAt: i.expires_at.replace(' ', 'T') + 'Z', note: i.note,
+      link: `${publicUrl}/entrar?convite=${i.code}`,
+    }));
+  }
+
+  function createInvite(networkId, { hours = 24, maxUses = 1, note = '' }) {
+    if (!getNetwork(networkId)) throw new UserError('Rede não encontrada.', 404);
+    hours = Number(hours); maxUses = Number(maxUses);
+    if (!(hours > 0 && hours <= 24 * 30)) throw new UserError('Validade deve ser entre 1 hora e 30 dias.');
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new UserError('Número de usos inválido.');
+    const code = randomCode(10);
+    db.prepare(`
+      INSERT INTO invites (network_id, code, max_uses, expires_at, note)
+      VALUES (?, ?, ?, datetime('now', ?), ?)
+    `).run(networkId, code, maxUses, `+${Math.round(hours * 60)} minutes`, String(note).slice(0, 120));
+    return listInvites(networkId).find((i) => i.code === code);
+  }
+
+  function deleteInvite(networkId, inviteId) {
+    db.prepare('DELETE FROM invites WHERE id = ? AND network_id = ?').run(inviteId, networkId);
+  }
+
+  function inviteInfo(code) {
+    const inv = db.prepare(`
+      SELECT i.*, n.display_name FROM invites i JOIN networks n ON n.id = i.network_id
+      WHERE i.code = ? AND i.expires_at > datetime('now') AND i.uses < i.max_uses AND n.join_enabled = 1
+    `).get(String(code || '').toUpperCase().trim());
+    return inv ? { network: inv.display_name } : null;
+  }
+
+  // ---------- chave direta (instalação em massa / servidores) ----------
+
+  async function createDirectKey(networkId, { hours = 24, reusable = false }) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    hours = Number(hours);
+    if (!(hours > 0 && hours <= 24 * 90)) throw new UserError('Validade deve ser entre 1 hora e 90 dias.');
+    const key = await hs.createPreAuthKey({
+      userId: n.hs_user_id, reusable: !!reusable, expiresAt: new Date(Date.now() + hours * 3600e3),
+    });
+    return { key: key.key, expiresAt: key.expiration, reusable: !!reusable, commands: joinCommands(key.key, null) };
+  }
+
+  // ---------- entrada na rede (página pública e script do Windows) ----------
+
+  function joinCommands(authKey, hostname) {
+    const h = hostname ? ` --hostname=${hostname}` : '';
+    return {
+      windows: `& "C:\\Program Files\\Tailscale\\tailscale.exe" up --login-server=${loginServer} --authkey=${authKey}${h} --unattended --accept-dns=true --accept-routes=true --force-reauth --reset`,
+      linux: `sudo tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --accept-dns=true --accept-routes=true --force-reauth --reset`,
+      mac: `tailscale up --login-server=${loginServer} --authkey=${authKey}${h} --accept-routes=true --force-reauth --reset`,
+    };
+  }
+
+  async function checkCapacity(n, host) {
+    const nodes = await hs.listNodes(n.name);
+    const already = nodes.some((x) => (x.givenName || x.name) === host || x.name === host);
+    if (!already && nodes.length >= n.max_members) {
+      throw new UserError(`A rede atingiu o limite de ${n.max_members} membros.`, 403);
+    }
+    return already;
+  }
+
+  async function issueJoin(n, host) {
+    const already = await checkCapacity(n, host);
+    // Chave de uso único, válida por 30 minutos.
+    const key = await hs.createPreAuthKey({
+      userId: n.hs_user_id, reusable: false, expiresAt: new Date(Date.now() + 30 * 60e3),
+    });
+    return {
+      network: n.display_name,
+      networkName: n.name,
+      siteId: n.id,
+      hostname: host,
+      fqdn: `${host}.${magicDomain}`,
+      loginServer,
+      authKey: key.key,
+      expiresAt: key.expiration,
+      commands: joinCommands(key.key, host),
+      replacesExisting: already,
+    };
+  }
+
+  const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+
+  async function join({ network, password, invite, hostname, ip = '' }) {
+    const host = normalizeHostname(hostname);
+    let n;
+    let inv;
+    if (invite) {
+      inv = db.prepare(`
+        SELECT * FROM invites WHERE code = ? AND expires_at > datetime('now') AND uses < max_uses
+      `).get(String(invite).toUpperCase().trim());
+      if (!inv) throw new UserError('Convite inválido ou expirado.', 403);
+      n = getNetwork(inv.network_id);
+    } else {
+      n = getNetworkByName(String(network || '').trim().toLowerCase());
+      if (!n || !verifyPassword(String(password || ''), n.password_hash)) {
+        throw new UserError('Rede ou senha incorreta.', 403);
+      }
+    }
+    if (!n || !n.join_enabled) throw new UserError('Esta rede não está aceitando novos membros.', 403);
+
+    // Convites já são uma autorização do administrador; a senha da rede, com aprovação ativa, não é.
+    if (n.require_approval && !inv) {
+      await checkCapacity(n, host);
+      const token = crypto.randomBytes(24).toString('base64url');
+      const info = db.prepare(`
+        INSERT INTO join_requests (network_id, token_hash, hostname, ip) VALUES (?, ?, ?, ?)
+      `).run(n.id, sha256(token), host, String(ip).slice(0, 64));
+      return {
+        pending: true,
+        requestId: Number(info.lastInsertRowid),
+        token,
+        network: n.display_name,
+        networkName: n.name,
+        hostname: host,
+        message: 'Pedido enviado. Aguarde o administrador aprovar a entrada desta máquina.',
+      };
+    }
+
+    const result = await issueJoin(n, host);
+    if (inv) db.prepare('UPDATE invites SET uses = uses + 1 WHERE id = ?').run(inv.id);
+    return result;
+  }
+
+  /** Consulta de um pedido de entrada pelo cliente. Quando aprovado, entrega a chave uma única vez. */
+  async function joinRequestStatus(id, token) {
+    const r = db.prepare(`SELECT *, created_at < datetime('now', '-1 day') AS expired FROM join_requests WHERE id = ?`).get(Number(id));
+    if (!r || !token || !safeEqualStrings(sha256(token), r.token_hash)) throw new UserError('Pedido não encontrado.', 404);
+    if (r.status === 'rejected') throw new UserError('O administrador recusou a entrada desta máquina.', 403);
+    if (r.status === 'used') throw new UserError('Este pedido já foi usado. Peça para entrar de novo.', 410);
+    if (r.expired) throw new UserError('O pedido expirou. Peça para entrar de novo.', 410);
+    if (r.status === 'pending') return { pending: true, status: 'pending' };
+
+    const n = getNetwork(r.network_id);
+    if (!n) throw new UserError('A rede não existe mais.', 410);
+    // Marca como usado antes de emitir, para não entregar duas chaves em consultas simultâneas.
+    const upd = db.prepare(`UPDATE join_requests SET status = 'used' WHERE id = ? AND status = 'approved'`).run(r.id);
+    if (upd.changes !== 1) throw new UserError('Este pedido já foi usado. Peça para entrar de novo.', 410);
+    try {
+      return await issueJoin(n, r.hostname);
+    } catch (e) {
+      db.prepare(`UPDATE join_requests SET status = 'approved' WHERE id = ?`).run(r.id);
+      throw e;
+    }
+  }
+
+  function listJoinRequests(networkId) {
+    return db.prepare(`
+      SELECT id, hostname, ip, created_at FROM join_requests
+      WHERE network_id = ? AND status = 'pending' AND created_at > datetime('now', '-1 day')
+      ORDER BY created_at
+    `).all(networkId).map((r) => ({ id: r.id, hostname: r.hostname, ip: r.ip, createdAt: r.created_at.replace(' ', 'T') + 'Z' }));
+  }
+
+  function decideJoinRequest(networkId, requestId, approve, actor) {
+    const r = db.prepare(`SELECT * FROM join_requests WHERE id = ? AND network_id = ?`).get(requestId, networkId);
+    if (!r || r.status !== 'pending') throw new UserError('Pedido não encontrado ou já decidido.', 404);
+    db.prepare(`UPDATE join_requests SET status = ?, decided_at = datetime('now'), decided_by = ? WHERE id = ?`)
+      .run(approve ? 'approved' : 'rejected', actor, r.id);
+    db.prepare(`DELETE FROM join_requests WHERE created_at < datetime('now', '-7 days')`).run();
+    return { id: r.id, hostname: r.hostname, approved: !!approve };
+  }
+
+  return {
+    startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
+    members, renameMember, removeMember, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
+    getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
+  };
+}

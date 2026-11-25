@@ -1,0 +1,79 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function openDb(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const db = new DatabaseSync(path.join(dataDir, 'rgconnect.sqlite'));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS networks (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      name          TEXT NOT NULL UNIQUE,          -- nome técnico = usuário no Headscale
+      display_name  TEXT NOT NULL,
+      description   TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL,
+      hs_user_id    TEXT,
+      is_support    INTEGER NOT NULL DEFAULT 0,    -- rede de técnicos: acessa todas as redes
+      join_enabled  INTEGER NOT NULL DEFAULT 1,
+      max_members   INTEGER NOT NULL DEFAULT 50,
+      created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS invites (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      network_id  INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+      code        TEXT NOT NULL UNIQUE,
+      max_uses    INTEGER NOT NULL DEFAULT 1,
+      uses        INTEGER NOT NULL DEFAULT 0,
+      expires_at  TEXT NOT NULL,
+      note        TEXT NOT NULL DEFAULT '',
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id          TEXT PRIMARY KEY,
+      username    TEXT NOT NULL,
+      expires_at  INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS join_requests (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      network_id  INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+      token_hash  TEXT NOT NULL,
+      hostname    TEXT NOT NULL,
+      ip          TEXT NOT NULL DEFAULT '',
+      status      TEXT NOT NULL DEFAULT 'pending',   -- pending, approved, rejected, used
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      decided_at  TEXT,
+      decided_by  TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts      TEXT NOT NULL DEFAULT (datetime('now')),
+      actor   TEXT NOT NULL,
+      action  TEXT NOT NULL,
+      detail  TEXT NOT NULL DEFAULT '',
+      ip      TEXT NOT NULL DEFAULT ''
+    );
+  `);
+
+  // Migrações de bancos criados por versões anteriores.
+  const cols = db.prepare('PRAGMA table_info(networks)').all().map((c) => c.name);
+  if (!cols.includes('require_approval')) {
+    db.exec('ALTER TABLE networks ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!cols.includes('notify_offline')) {
+    db.exec('ALTER TABLE networks ADD COLUMN notify_offline INTEGER NOT NULL DEFAULT 0');
+  }
+  return db;
+}
+
+export function audit(db, { actor, action, detail = '', ip = '' }) {
+  db.prepare('INSERT INTO audit_log (actor, action, detail, ip) VALUES (?, ?, ?, ?)')
+    .run(actor, action, typeof detail === 'string' ? detail : JSON.stringify(detail), ip || '');
+  db.prepare("DELETE FROM audit_log WHERE ts < datetime('now', '-180 days')").run();
+}
