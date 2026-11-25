@@ -33,6 +33,7 @@ export function createApp(opts = {}) {
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
   const joinLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 20 });
   const apiLimiter = createRateLimiter({ windowMs: 60e3, max: 300 });
+  const pollLimiter = createRateLimiter({ windowMs: 60e3, max: 120 });
 
   const app = express();
   app.disable('x-powered-by');
@@ -106,18 +107,30 @@ export function createApp(opts = {}) {
     }
     const { network, password, invite, hostname } = req.body || {};
     try {
-      const result = await svc.join({ network, password, invite, hostname });
+      const result = await svc.join({ network, password, invite, hostname, ip: req.ip });
       audit(db, {
-        actor: `entrada:${result.hostname}`, action: 'join', ip: req.ip,
+        actor: `entrada:${result.hostname}`, action: result.pending ? 'join_request' : 'join', ip: req.ip,
         detail: { network: result.networkName, via: invite ? 'convite' : 'senha' },
       });
-      res.json(result);
+      res.status(result.pending ? 202 : 200).json(result);
     } catch (e) {
       if (e instanceof UserError) {
         audit(db, { actor: 'entrada', action: 'join_failed', ip: req.ip, detail: { network, invite: !!invite, error: e.message } });
       }
       throw e;
     }
+  }));
+
+  // Cliente aguardando aprovação consulta aqui (a cada poucos segundos).
+  app.get('/api/join/requests/:id', wrap(async (req, res) => {
+    const lim = pollLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const token = req.get('X-Join-Token') || String(req.query.token || '');
+    const r = await svc.joinRequestStatus(req.params.id, token);
+    if (!r.pending) {
+      audit(db, { actor: `entrada:${r.hostname}`, action: 'join', ip: req.ip, detail: { network: r.networkName, via: 'aprovação' } });
+    }
+    res.status(r.pending ? 202 : 200).json(r);
   }));
 
   // ---------- autenticação do administrador ----------
@@ -211,6 +224,14 @@ export function createApp(opts = {}) {
     log(req, approved ? 'route_approve' : 'route_remove', { node: req.params.nodeId, route });
     res.json(r);
   }));
+
+  admin.get('/networks/:id/requests', (req, res) => res.json(svc.listJoinRequests(Number(req.params.id))));
+  admin.post('/networks/:id/requests/:reqId', (req, res) => {
+    const approve = !!(req.body || {}).approve;
+    const r = svc.decideJoinRequest(Number(req.params.id), Number(req.params.reqId), approve, req.admin.username);
+    log(req, approve ? 'join_approve' : 'join_reject', { network: req.params.id, hostname: r.hostname });
+    res.json(r);
+  });
 
   admin.get('/networks/:id/invites', (req, res) => res.json(svc.listInvites(Number(req.params.id))));
   admin.post('/networks/:id/invites', (req, res) => {

@@ -43,6 +43,7 @@ namespace RGConnectTray
             main.SettingsRequested += (s, e) => Settings();
             main.ExitRequested += (s, e) => ExitApp();
             main.RefreshRequested += (s, e) => Refresh();
+            main.ShareLanRequested += (s, e) => ShareLan();
             // cria o handle da janela para podermos usar BeginInvoke mesmo com ela escondida
             var h = main.Handle;
             ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -232,6 +233,27 @@ namespace RGConnectTray
                                 f.ByPassword.Checked ? f.Password.Text : null,
                                 f.ByInvite.Checked ? f.Invite.Text.Trim() : null,
                                 f.Hostname.Text.Trim());
+                            if (j.Pending)
+                            {
+                                bf.SetText("Pedido enviado. Aguardando o administrador aprovar a entrada de \"" + j.Hostname +
+                                           "\" na rede \"" + j.Network + "\"...");
+                                bf.AllowCancel();
+                                var started = DateTime.Now;
+                                while (j.Pending)
+                                {
+                                    for (int i = 0; i < 50 && !bf.CancelRequested; i++) Thread.Sleep(100);
+                                    if (bf.CancelRequested) return null;
+                                    j = PanelApi.JoinStatus(cfg.PanelUrl, j.RequestId, j.Token);
+                                    var min = (int)(DateTime.Now - started).TotalMinutes;
+                                    if (j.Pending && min > 0) bf.SetText("Aguardando a aprovação do administrador (" + min + " min)...");
+                                }
+                            }
+                            if (j.SiteId > 0)
+                            {
+                                cfg.SiteNetwork = j.NetworkName;
+                                cfg.SiteId = j.SiteId;
+                                cfg.Save();
+                            }
                             if (j.LoginServer.Length > 0 && j.LoginServer != cfg.LoginServer)
                             {
                                 cfg.LoginServer = j.LoginServer.TrimEnd('/');
@@ -241,7 +263,7 @@ namespace RGConnectTray
                             var r = TailscaleClient.Join(cfg.LoginServer, j.AuthKey, j.Hostname);
                             return Tuple.Create(j, r);
                         });
-                        if (result.Item2.Cancelled) return;
+                        if (result == null || result.Item2.Cancelled) return;
                         if (!result.Item2.Ok)
                         {
                             Error("O cliente retornou erro ao conectar:\n" + result.Item2.Output);
@@ -301,6 +323,66 @@ namespace RGConnectTray
             if (!r.Ok && !r.Cancelled) Error(r.Output);
             lastOnline = null;
             Refresh();
+        }
+
+        void ShareLan()
+        {
+            if (busy || !current.LoggedIn) return;
+            bool viaOk = cfg.SiteId > 0 && cfg.SiteNetwork.Length > 0 && cfg.SiteNetwork == current.NetworkName;
+            var lans = LocalLan.Detect();
+            using (var f = new ShareLanForm(lans, viaOk, cfg.SharedRoutes))
+            {
+                var answer = f.ShowDialog(main);
+                if (answer == DialogResult.Cancel) return;
+
+                var routes = new List<string>();
+                string shownList = "";
+                if (answer == DialogResult.OK)
+                {
+                    var cidrs = new List<string>();
+                    for (int i = 0; i < f.Lans.Items.Count && i < lans.Count; i++)
+                        if (f.Lans.GetItemChecked(i)) cidrs.Add(lans[i].Cidr);
+                    foreach (var extra in f.Extra.Text.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var c = NormalizeCidr(extra.Trim());
+                        if (c == null) { Error("Faixa inválida: " + extra.Trim() + "\nUse o formato 192.168.0.0/24."); return; }
+                        if (!cidrs.Contains(c)) cidrs.Add(c);
+                    }
+                    if (cidrs.Count == 0) { Error("Marque pelo menos uma rede local ou informe uma faixa."); return; }
+                    bool via = f.Via.Checked && viaOk;
+                    foreach (var c in cidrs) routes.Add(via ? LocalLan.ToVia(cfg.SiteId, c) : c);
+                    shownList = string.Join(", ", cidrs) + (via ? " (sem conflito)" : " (direto)");
+                }
+
+                var r = RunBusy(routes.Count > 0 ? "Compartilhando a rede local..." : "Parando de compartilhar...",
+                    bf => TailscaleClient.AdvertiseRoutes(routes));
+                if (r.Cancelled) return;
+                if (!r.Ok) { Error("O cliente retornou erro:\n" + r.Output); return; }
+                cfg.SharedRoutes = shownList;
+                cfg.Save();
+                if (routes.Count > 0)
+                    MessageBox.Show(main, "Rede local anunciada: " + shownList + "\n\nAgora o administrador precisa aprovar no painel " +
+                        "(rede da loja > Sub-redes desta máquina). Depois disso, os técnicos já conseguem acessar.",
+                        "RGConnect", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    MessageBox.Show(main, "Esta máquina parou de compartilhar a rede local.", "RGConnect", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Refresh();
+            }
+        }
+
+        static string NormalizeCidr(string s)
+        {
+            var parts = s.Split('/');
+            System.Net.IPAddress ip;
+            int bits;
+            if (parts.Length != 2 || !System.Net.IPAddress.TryParse(parts[0], out ip) || !int.TryParse(parts[1], out bits)) return null;
+            if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || bits < 8 || bits > 32) return null;
+            var b = ip.GetAddressBytes();
+            uint n = ((uint)b[0] << 24) | ((uint)b[1] << 16) | ((uint)b[2] << 8) | b[3];
+            uint mask = bits == 0 ? 0 : 0xffffffffu << (32 - bits);
+            n &= mask;
+            if (!LocalLan.IsPrivate(n)) return null;
+            return string.Format("{0}.{1}.{2}.{3}/{4}", n >> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255, bits);
         }
 
         void OpenPanel()

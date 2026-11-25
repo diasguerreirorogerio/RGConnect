@@ -79,6 +79,9 @@ No painel, clique em **+ Nova rede**:
 - **Nome técnico**: o que o usuário digita para entrar (ex.: `loja-centro`). Não muda depois.
 - **Senha da rede**: como no Hamachi.
 - **Limite de membros** e **Aceitando novos membros**: controlam quem ainda pode entrar.
+- **Exigir minha aprovação**: quem entrar com a senha fica aguardando até você aprovar em **Pedidos de entrada**
+  (a página de administração mostra o número de pedidos na aba do navegador). Convites não passam por aprovação,
+  porque você já os criou. Pedidos expiram em 24 horas.
 - **Rede de suporte**: marque só na rede dos técnicos.
 
 Sugestão: crie uma rede `suporte` (de suporte) para as suas máquinas e uma rede para cada cliente ou loja.
@@ -156,6 +159,10 @@ impressoras, PDVs, câmeras, o servidor do ERP e computadores sem o RGConnect in
    ```
 
 4. Quando a situação mudar para **ativa**, a sub-rede está pronta.
+
+**Pelo app do Windows**, sem copiar comandos: na máquina da loja, menu **Rede > Compartilhar a rede local desta máquina**.
+O app detecta a rede local, anuncia a sub-rede e o painel mostra como "anunciada, aguardando aprovação": basta clicar
+em **Aprovar** em **Sub-redes**. O modo sem conflito fica disponível quando a máquina entrou na rede pelo próprio app.
 
 Quem pode usar: só as máquinas da mesma rede e a rede de suporte. Outras lojas não enxergam.
 No app do Windows, máquinas que servem sub-redes aparecem com **+ LAN**, e o botão direito mostra os endereços.
@@ -248,5 +255,4 @@ e por convite, limite de membros, isolamento da política, remoção de máquina
 
 ## Próximos passos possíveis
 
-- Aprovação manual de novos membros.
-- Botão no app do Windows para a própria máquina oferecer a rede local dela como sub-rede.
+- Assinatura digital do RGConnect.exe, para o Windows não mostrar o aviso do SmartScreen.

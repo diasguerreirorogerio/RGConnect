@@ -78,12 +78,19 @@
       <li data-id="${n.id}" class="${current && current.id === n.id ? 'active' : ''}">
         <span><b>${esc(n.displayName)}</b>${n.isSupport ? ' <span class="badge support">suporte</span>' : ''}<br>
           <span class="muted small">${esc(n.name)}</span></span>
-        <span class="badge" title="online / total">${n.onlineCount}/${n.memberCount}</span>
+        <span>${n.pendingCount ? `<span class="badge support" title="pedidos de entrada">${n.pendingCount} pedido(s)</span> ` : ''}<span class="badge" title="online / total">${n.onlineCount}/${n.memberCount}</span></span>
       </li>`).join('');
     show($('#noNets'), networks.length === 0);
+    const pending = networks.reduce((a, n) => a + (n.pendingCount || 0), 0);
+    document.title = (pending ? `(${pending}) ` : '') + 'Administração · RGConnect';
     if (current) {
       const fresh = networks.find((n) => n.id === current.id);
-      if (fresh) { current = fresh; renderDetailHeader(); } else { selectNetwork(null); }
+      if (fresh) {
+        const hadPending = current.pendingCount;
+        current = fresh;
+        renderDetailHeader();
+        if (fresh.pendingCount || hadPending) loadRequests();
+      } else { selectNetwork(null); }
     }
   }
 
@@ -97,7 +104,7 @@
     $$('#netList li').forEach((li) => li.classList.toggle('active', current && Number(li.dataset.id) === current.id));
     show($('#emptyDetail'), !current);
     show($('#detail'), !!current);
-    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); }
+    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); }
   }
 
   function renderDetailHeader() {
@@ -107,6 +114,7 @@
     $('#dCount').textContent = `(${current.onlineCount} online de ${current.memberCount}, limite ${current.maxMembers})`;
     $('#dFlags').innerHTML = [
       current.joinEnabled ? '<span class="badge">aceitando novos membros</span>' : '<span class="badge">entrada fechada</span>',
+      current.requireApproval ? '<span class="badge">entrada com aprovação</span>' : '',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
       `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
       current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
@@ -160,6 +168,42 @@
         await api('DELETE', `/api/admin/members/${d.dataset.remove}`);
         loadMembers(); loadNetworks(true);
       }
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+
+  // ---------- pedidos de entrada ----------
+  async function loadRequests() {
+    if (!current) return;
+    const id = current.id;
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${id}/requests`); } catch (e) {
+      if (await handleAuthError(e)) return;
+      return;
+    }
+    if (!current || current.id !== id) return;
+    $('#reqRows').innerHTML = list.map((r) => `
+      <tr>
+        <td><b>${esc(r.hostname)}</b></td>
+        <td class="small">${esc(r.ip)}</td>
+        <td class="small">${esc(fmtDate(r.createdAt))}</td>
+        <td style="white-space:nowrap">
+          <button class="small" data-req-ok="${r.id}">Aprovar</button>
+          <button class="small danger" data-req-no="${r.id}" data-name="${esc(r.hostname)}">Recusar</button>
+        </td>
+      </tr>`).join('');
+    show($('#reqCard'), list.length > 0);
+  }
+
+  $('#reqRows').addEventListener('click', async (ev) => {
+    const ok = ev.target.closest('[data-req-ok]');
+    const no = ev.target.closest('[data-req-no]');
+    if (!ok && !no) return;
+    if (no && !confirm(`Recusar a entrada de "${no.dataset.name}"?`)) return;
+    try {
+      await api('POST', `/api/admin/networks/${current.id}/requests/${(ok || no).dataset[ok ? 'reqOk' : 'reqNo']}`, { approve: !!ok });
+      loadRequests();
+      loadNetworks(true);
+      if (ok) setTimeout(loadMembers, 8000);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
 
@@ -238,6 +282,7 @@
     $('#nfPassLabel').textContent = net ? 'Nova senha da rede (deixe vazio para manter)' : 'Senha da rede';
     $('#nfMax').value = net ? net.maxMembers : 50;
     $('#nfJoin').checked = net ? net.joinEnabled : true;
+    $('#nfApproval').checked = net ? net.requireApproval : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
     showErr($('#netFormError'), null);
     $('#dlgNet').showModal();
@@ -253,6 +298,7 @@
       description: $('#nfDesc').value,
       maxMembers: Number($('#nfMax').value),
       joinEnabled: $('#nfJoin').checked,
+      requireApproval: $('#nfApproval').checked,
       isSupport: $('#nfSupport').checked,
     };
     if ($('#nfPass').value) body.password = $('#nfPass').value;
@@ -366,6 +412,7 @@
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
     member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', invite_create: 'Convite criado',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
+    join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     route_add: 'Sub-rede adicionada', route_approve: 'Sub-rede aprovada', route_remove: 'Sub-rede removida',
   };
 

@@ -35,6 +35,11 @@ static class StatusTest
         Check(ex == "192.168.5.10", "exemplo direto: " + ex);
         Check(!Routes.TryFromVia("192.168.5.0/24", out site, out cidr), "IPv4 não é via");
 
+        Check(LocalLan.ToVia(7, "10.1.1.0/24") == "fd7a:115c:a1e0:b1a:0:7:a01:100/120", "ToVia igual à documentação do Tailscale");
+        Check(LocalLan.ToVia(19, "10.210.115.0/24") == "fd7a:115c:a1e0:b1a:0:13:ad2:7300/120", "ToVia igual ao teste do Headscale");
+        Check(LocalLan.IsPrivate(0xC0A80000) && !LocalLan.IsPrivate(0x08080800), "faixas privadas");
+        Check(LocalLan.Detect() != null, "detecção de redes locais não falha");
+
         var off = TailscaleClient.ParseStatus("{\"BackendState\":\"NeedsLogin\",\"Self\":{\"HostName\":\"pc\"},\"Peer\":null,\"User\":null}");
         Check(!off.Connected && !off.LoggedIn, "NeedsLogin");
         var down = TailscaleClient.ParseStatus("failed to connect to local tailscaled; it doesn't appear to be running");

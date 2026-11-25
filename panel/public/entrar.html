@@ -51,6 +51,13 @@
       </form>
     </div>
 
+    <div id="waiting" class="card hidden">
+      <h2>Aguardando aprovação</h2>
+      <p>O pedido da máquina <b id="wHost"></b> para entrar na rede <b id="wNet"></b> foi enviado.
+        Deixe esta página aberta: assim que o administrador aprovar, os comandos aparecem aqui.</p>
+      <p class="small muted" id="wStatus">Verificando...</p>
+    </div>
+
     <div id="result" class="card hidden">
       <h2>Pronto! Agora conecte a máquina</h2>
       <p>Rede: <b id="rNet"></b> · Nome: <b id="rHost"></b></p>

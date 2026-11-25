@@ -11,6 +11,9 @@ Aplicativo no estilo do Hamachi que fica perto do relógio do Windows.
   o endereço de exemplo (inclusive no formato `192-168-0-10-via-7`) e atalhos de RDP e ping para dentro da sub-rede.
 - Aviso na bandeja quando uma máquina fica online ou offline (pode ser desligado em Configurações).
 - **Rede > Entrar em uma rede**: nome e senha da rede, ou código de convite.
+- **Rede > Compartilhar a rede local desta máquina**: detecta a rede local e oferece como sub-rede
+  (o administrador aprova no painel). Também tem **Parar de compartilhar**.
+- Se a rede exigir aprovação, o app mostra "Aguardando a aprovação do administrador" e conecta sozinho quando for aprovado.
 - **Rede > Sair da rede**.
 - Na primeira vez, instala o cliente Tailscale sozinho (pede confirmação do Windows).
 - Instala a si mesmo em `%LOCALAPPDATA%\Programs\RGConnect`, cria atalho no menu Iniciar e inicia com o Windows.
@@ -63,3 +66,4 @@ e atualize o VPS com `sudo ./scripts/atualizar.sh`.
 | `SelfInstall.cs` | Cópia para `%LOCALAPPDATA%\Programs\RGConnect` e atalho no menu Iniciar |
 | `Icons.cs` | Ícones desenhados em tempo de execução |
 | `Routes.cs` | Leitura das sub-redes, inclusive o formato 4via6 |
+| `LocalLan.cs` | Detecção das redes locais e montagem das rotas para compartilhar |

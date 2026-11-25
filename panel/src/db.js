@@ -39,6 +39,18 @@ export function openDb(dataDir) {
       expires_at  INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS join_requests (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      network_id  INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+      token_hash  TEXT NOT NULL,
+      hostname    TEXT NOT NULL,
+      ip          TEXT NOT NULL DEFAULT '',
+      status      TEXT NOT NULL DEFAULT 'pending',   -- pending, approved, rejected, used
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      decided_at  TEXT,
+      decided_by  TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS audit_log (
       id      INTEGER PRIMARY KEY AUTOINCREMENT,
       ts      TEXT NOT NULL DEFAULT (datetime('now')),
@@ -48,6 +60,12 @@ export function openDb(dataDir) {
       ip      TEXT NOT NULL DEFAULT ''
     );
   `);
+
+  // Migrações de bancos criados por versões anteriores.
+  const cols = db.prepare('PRAGMA table_info(networks)').all().map((c) => c.name);
+  if (!cols.includes('require_approval')) {
+    db.exec('ALTER TABLE networks ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
 }
 

@@ -83,7 +83,7 @@ namespace RGConnectTray
             flow.Controls.Add(Hostname);
             flow.Controls.Add(new Label { Text = "Letras, números e hífen.", AutoSize = true, ForeColor = SystemColors.GrayText, Font = UI.Small });
 
-            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Width = 300, Margin = new Padding(0, 14, 0, 0) };
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 300, Margin = new Padding(0, 14, 0, 0) };
             var ok = UI.Button("Entrar", DialogResult.OK);
             var cancel = UI.Button("Cancelar", DialogResult.Cancel);
             buttons.Controls.Add(cancel);
@@ -148,7 +148,7 @@ namespace RGConnectTray
             Startup.Checked = startup;
             flow.Controls.Add(Notify);
             flow.Controls.Add(Startup);
-            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Width = 360, Margin = new Padding(0, 14, 0, 0) };
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 360, Margin = new Padding(0, 14, 0, 0) };
             var ok = UI.Button("Salvar", DialogResult.OK);
             var cancel = UI.Button("Cancelar", DialogResult.Cancel);
             buttons.Controls.Add(cancel);
@@ -160,10 +160,82 @@ namespace RGConnectTray
         }
     }
 
+    /// <summary>Escolha das redes locais que esta máquina vai oferecer como sub-rede.</summary>
+    public class ShareLanForm : Form
+    {
+        public readonly CheckedListBox Lans = new CheckedListBox { Width = 380, Height = 90, Font = UI.Base, CheckOnClick = true };
+        public readonly TextBox Extra = UI.Text();
+        public readonly RadioButton Via = new RadioButton { Text = "Sem conflito (4via6): recomendado", AutoSize = true, Font = UI.Base, Checked = true };
+        public readonly RadioButton Direct = new RadioButton { Text = "Direto (IPv4): só se a faixa for única entre as lojas", AutoSize = true, Font = UI.Base };
+
+        public ShareLanForm(System.Collections.Generic.List<LanInfo> lans, bool viaAvailable, string currentShared)
+        {
+            UI.Dialog(this, "Compartilhar a rede local");
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(UI.Label("Compartilhar a rede local desta máquina", UI.Title));
+            flow.Controls.Add(new Label
+            {
+                Text = "Os técnicos da rede de suporte e as máquinas da mesma rede passam a acessar os equipamentos da rede local " +
+                       "(impressoras, PDVs, câmeras, outros computadores). O administrador precisa aprovar no painel.",
+                AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Small, ForeColor = SystemColors.GrayText,
+            });
+            if (!string.IsNullOrEmpty(currentShared))
+                flow.Controls.Add(new Label { Text = "Compartilhando agora: " + currentShared, AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Small, ForeColor = Color.DarkGreen });
+
+            flow.Controls.Add(UI.Label("Redes locais encontradas"));
+            foreach (var l in lans) Lans.Items.Add(l.Cidr + "   (" + l.Interface + ", este PC: " + l.LocalIp + ")", lans.Count == 1);
+            if (lans.Count == 0) Lans.Items.Add("(nenhuma rede local privada encontrada)");
+            Lans.Enabled = lans.Count > 0;
+            flow.Controls.Add(Lans);
+            flow.Controls.Add(UI.Label("Outra faixa (opcional)"));
+            Extra.Width = 380;
+            flow.Controls.Add(Extra);
+            flow.Controls.Add(new Label { Text = "Ex.: 192.168.10.0/24. Separe várias por vírgula.", AutoSize = true, Font = UI.Small, ForeColor = SystemColors.GrayText });
+
+            flow.Controls.Add(UI.Label("Modo"));
+            flow.Controls.Add(Via);
+            flow.Controls.Add(Direct);
+            if (!viaAvailable)
+            {
+                Via.Enabled = false;
+                Via.Checked = false;
+                Direct.Checked = true;
+                flow.Controls.Add(new Label
+                {
+                    Text = "O modo sem conflito fica disponível quando a máquina entra na rede pelo próprio app.",
+                    AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Small, ForeColor = Color.DarkGoldenrod,
+                });
+            }
+
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 380, Margin = new Padding(0, 14, 0, 0) };
+            var ok = UI.Button("Compartilhar", DialogResult.OK);
+            var cancel = UI.Button("Cancelar", DialogResult.Cancel);
+            var stop = UI.Button("Parar de compartilhar", DialogResult.Abort);
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(ok);
+            buttons.Controls.Add(stop);
+            flow.Controls.Add(buttons);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            Controls.Add(flow);
+        }
+    }
+
     /// <summary>Janela de espera enquanto um comando demora.</summary>
     public class BusyForm : Form
     {
         readonly Label msg;
+        readonly Button cancel = new Button { Text = "Cancelar", AutoSize = true, Visible = false, Font = UI.Base, Margin = new Padding(0, 10, 0, 0) };
+        volatile bool cancelRequested;
+
+        public bool CancelRequested { get { return cancelRequested; } }
+
+        /// <summary>Mostra o botão Cancelar (para esperas longas, como a aprovação do administrador).</summary>
+        public void AllowCancel()
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(AllowCancel)); return; }
+            cancel.Visible = true;
+        }
 
         public BusyForm(string text)
         {
@@ -174,6 +246,8 @@ namespace RGConnectTray
             var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
             flow.Controls.Add(msg);
             flow.Controls.Add(bar);
+            flow.Controls.Add(cancel);
+            cancel.Click += (s, e) => { cancelRequested = true; cancel.Enabled = false; SetText("Cancelando..."); };
             Controls.Add(flow);
         }
 

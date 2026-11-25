@@ -1,6 +1,7 @@
 import { buildPolicy, policyToString, routesFromNodes } from './policy.js';
 import { parseIPv4Cidr, toVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
-import { hashPassword, verifyPassword, randomCode } from './auth.js';
+import crypto from 'node:crypto';
+import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
 
 export class UserError extends Error {
   constructor(message, status = 400) {
@@ -30,6 +31,7 @@ function toNetworkDto(n) {
     description: n.description,
     isSupport: !!n.is_support,
     joinEnabled: !!n.join_enabled,
+    requireApproval: !!n.require_approval,
     maxMembers: n.max_members,
     createdAt: n.created_at,
   };
@@ -103,6 +105,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
       return {
         ...toNetworkDto(n),
         siteId: n.id,
+        pendingCount: db.prepare(`SELECT COUNT(*) AS c FROM join_requests WHERE network_id = ? AND status = 'pending'
+          AND created_at > datetime('now', '-1 day')`).get(n.id).c,
         subnetCount: members.reduce((acc, m) => acc + (m.approvedRoutes || []).filter((r) => !isExitRoute(r)).length, 0),
         memberCount: members.length,
         onlineCount: members.filter((m) => m.online).length,
@@ -110,7 +114,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     });
   }
 
-  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50 }) {
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval = false }) {
     name = String(name || '').trim().toLowerCase();
     if (!NETWORK_NAME_RE.test(name)) {
       throw new UserError('Nome técnico inválido: 2 a 32 caracteres, começando por letra, só letras minúsculas, números e hífen.');
@@ -124,10 +128,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     const existing = (await hs.listUsers()).find((u) => u.name === name);
     const user = existing || (await hs.createUser(name, displayName));
     const info = db.prepare(`
-      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
-      String(user.id), isSupport ? 1 : 0, maxMembers);
+      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0);
     await syncPolicy();
     return toNetworkDto(getNetwork(info.lastInsertRowid));
   }
@@ -140,6 +144,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     if (patch.displayName !== undefined) { fields.push('display_name = ?'); values.push(String(patch.displayName).trim().slice(0, 80) || n.name); }
     if (patch.description !== undefined) { fields.push('description = ?'); values.push(String(patch.description).slice(0, 300)); }
     if (patch.joinEnabled !== undefined) { fields.push('join_enabled = ?'); values.push(patch.joinEnabled ? 1 : 0); }
+    if (patch.requireApproval !== undefined) { fields.push('require_approval = ?'); values.push(patch.requireApproval ? 1 : 0); }
     if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
     if (patch.maxMembers !== undefined) {
       const m = Number(patch.maxMembers);
@@ -241,6 +246,13 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     const known = new Set([...current, ...(node.availableRoutes || [])]);
     if (!known.has(route)) throw new UserError('Rota não encontrada nesta máquina.', 404);
     if (isExitRoute(route)) throw new UserError('Saída para a internet não é gerenciada pelo painel.');
+    if (approve && describeRoute(route).mode === 'direct') {
+      const clash = (await hs.listNodes()).find((x) => String(x.id) !== String(node.id) && (x.approvedRoutes || []).includes(route));
+      if (clash) {
+        throw new UserError(`A sub-rede ${route} já está aprovada na máquina "${clash.givenName || clash.name}" ` +
+          `(rede ${clash.user?.name}). Peça para a máquina compartilhar no modo sem conflito.`, 409);
+      }
+    }
     const next = approve ? [...new Set([...current, route])] : current.filter((r) => r !== route);
     const updated = await hs.setApprovedRoutes(node.id, next);
     await syncPolicy();
@@ -315,7 +327,38 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     };
   }
 
-  async function join({ network, password, invite, hostname }) {
+  async function checkCapacity(n, host) {
+    const nodes = await hs.listNodes(n.name);
+    const already = nodes.some((x) => (x.givenName || x.name) === host || x.name === host);
+    if (!already && nodes.length >= n.max_members) {
+      throw new UserError(`A rede atingiu o limite de ${n.max_members} membros.`, 403);
+    }
+    return already;
+  }
+
+  async function issueJoin(n, host) {
+    const already = await checkCapacity(n, host);
+    // Chave de uso único, válida por 30 minutos.
+    const key = await hs.createPreAuthKey({
+      userId: n.hs_user_id, reusable: false, expiresAt: new Date(Date.now() + 30 * 60e3),
+    });
+    return {
+      network: n.display_name,
+      networkName: n.name,
+      siteId: n.id,
+      hostname: host,
+      fqdn: `${host}.${magicDomain}`,
+      loginServer,
+      authKey: key.key,
+      expiresAt: key.expiration,
+      commands: joinCommands(key.key, host),
+      replacesExisting: already,
+    };
+  }
+
+  const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+
+  async function join({ network, password, invite, hostname, ip = '' }) {
     const host = normalizeHostname(hostname);
     let n;
     let inv;
@@ -333,35 +376,72 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain }) {
     }
     if (!n || !n.join_enabled) throw new UserError('Esta rede não está aceitando novos membros.', 403);
 
-    const nodes = await hs.listNodes(n.name);
-    const already = nodes.some((x) => (x.givenName || x.name) === host || x.name === host);
-    if (!already && nodes.length >= n.max_members) {
-      throw new UserError(`A rede atingiu o limite de ${n.max_members} membros.`, 403);
+    // Convites já são uma autorização do administrador; a senha da rede, com aprovação ativa, não é.
+    if (n.require_approval && !inv) {
+      await checkCapacity(n, host);
+      const token = crypto.randomBytes(24).toString('base64url');
+      const info = db.prepare(`
+        INSERT INTO join_requests (network_id, token_hash, hostname, ip) VALUES (?, ?, ?, ?)
+      `).run(n.id, sha256(token), host, String(ip).slice(0, 64));
+      return {
+        pending: true,
+        requestId: Number(info.lastInsertRowid),
+        token,
+        network: n.display_name,
+        networkName: n.name,
+        hostname: host,
+        message: 'Pedido enviado. Aguarde o administrador aprovar a entrada desta máquina.',
+      };
     }
 
-    // Chave de uso único, válida por 30 minutos.
-    const key = await hs.createPreAuthKey({
-      userId: n.hs_user_id, reusable: false, expiresAt: new Date(Date.now() + 30 * 60e3),
-    });
+    const result = await issueJoin(n, host);
     if (inv) db.prepare('UPDATE invites SET uses = uses + 1 WHERE id = ?').run(inv.id);
+    return result;
+  }
 
-    return {
-      network: n.display_name,
-      networkName: n.name,
-      hostname: host,
-      fqdn: `${host}.${magicDomain}`,
-      loginServer,
-      authKey: key.key,
-      expiresAt: key.expiration,
-      commands: joinCommands(key.key, host),
-      replacesExisting: already,
-    };
+  /** Consulta de um pedido de entrada pelo cliente. Quando aprovado, entrega a chave uma única vez. */
+  async function joinRequestStatus(id, token) {
+    const r = db.prepare(`SELECT *, created_at < datetime('now', '-1 day') AS expired FROM join_requests WHERE id = ?`).get(Number(id));
+    if (!r || !token || !safeEqualStrings(sha256(token), r.token_hash)) throw new UserError('Pedido não encontrado.', 404);
+    if (r.status === 'rejected') throw new UserError('O administrador recusou a entrada desta máquina.', 403);
+    if (r.status === 'used') throw new UserError('Este pedido já foi usado. Peça para entrar de novo.', 410);
+    if (r.expired) throw new UserError('O pedido expirou. Peça para entrar de novo.', 410);
+    if (r.status === 'pending') return { pending: true, status: 'pending' };
+
+    const n = getNetwork(r.network_id);
+    if (!n) throw new UserError('A rede não existe mais.', 410);
+    // Marca como usado antes de emitir, para não entregar duas chaves em consultas simultâneas.
+    const upd = db.prepare(`UPDATE join_requests SET status = 'used' WHERE id = ? AND status = 'approved'`).run(r.id);
+    if (upd.changes !== 1) throw new UserError('Este pedido já foi usado. Peça para entrar de novo.', 410);
+    try {
+      return await issueJoin(n, r.hostname);
+    } catch (e) {
+      db.prepare(`UPDATE join_requests SET status = 'approved' WHERE id = ?`).run(r.id);
+      throw e;
+    }
+  }
+
+  function listJoinRequests(networkId) {
+    return db.prepare(`
+      SELECT id, hostname, ip, created_at FROM join_requests
+      WHERE network_id = ? AND status = 'pending' AND created_at > datetime('now', '-1 day')
+      ORDER BY created_at
+    `).all(networkId).map((r) => ({ id: r.id, hostname: r.hostname, ip: r.ip, createdAt: r.created_at.replace(' ', 'T') + 'Z' }));
+  }
+
+  function decideJoinRequest(networkId, requestId, approve, actor) {
+    const r = db.prepare(`SELECT * FROM join_requests WHERE id = ? AND network_id = ?`).get(requestId, networkId);
+    if (!r || r.status !== 'pending') throw new UserError('Pedido não encontrado ou já decidido.', 404);
+    db.prepare(`UPDATE join_requests SET status = ?, decided_at = datetime('now'), decided_by = ? WHERE id = ?`)
+      .run(approve ? 'approved' : 'rejected', actor, r.id);
+    db.prepare(`DELETE FROM join_requests WHERE created_at < datetime('now', '-7 days')`).run();
+    return { id: r.id, hostname: r.hostname, approved: !!approve };
   }
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
     members, renameMember, removeMember, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
-    createDirectKey, join,
+    createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };
 }

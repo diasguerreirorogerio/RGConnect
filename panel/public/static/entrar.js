@@ -19,6 +19,29 @@
     $('#inviteBox').classList.remove('hidden');
   }
 
+  async function waitApproval(p) {
+    $('#wHost').textContent = p.hostname;
+    $('#wNet').textContent = p.network;
+    $('#waiting').classList.remove('hidden');
+    $('#joinForm').classList.add('hidden');
+    $('#waiting').scrollIntoView({ behavior: 'smooth' });
+    const started = Date.now();
+    try {
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 5000));
+        const res = await fetch(`/api/join/requests/${p.requestId}`, { headers: { 'X-Join-Token': p.token } });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 200) return data;
+        if (res.status !== 202 && res.status !== 429) throw new Error(data.error || `Erro ${res.status}`);
+        const min = Math.floor((Date.now() - started) / 60000);
+        $('#wStatus').textContent = `Ainda aguardando${min ? ` (${min} min)` : ''}...`;
+      }
+    } finally {
+      $('#waiting').classList.add('hidden');
+      $('#joinForm').classList.remove('hidden');
+    }
+  }
+
   $('#joinForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const btn = ev.submitter || $('#joinForm button[type=submit]');
@@ -27,12 +50,13 @@
     btn.disabled = true;
     try {
       const useInvite = invite && $('#pwFields').classList.contains('hidden');
-      const r = await api('POST', '/api/join', {
+      let r = await api('POST', '/api/join', {
         invite: useInvite ? invite : undefined,
         network: useInvite ? undefined : $('#network').value,
         password: useInvite ? undefined : $('#password').value,
         hostname: $('#hostname').value,
       });
+      if (r.pending) r = await waitApproval(r);
       $('#rNet').textContent = r.network;
       $('#rHost').textContent = r.hostname;
       $('#rFqdn').textContent = r.fqdn;

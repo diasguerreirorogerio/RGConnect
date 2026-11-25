@@ -14,6 +14,10 @@ namespace RGConnectTray
         public string Fqdn;
         public string LoginServer;
         public string AuthKey;
+        public int SiteId;
+        public bool Pending;
+        public long RequestId;
+        public string Token;
     }
 
     public class PanelException : Exception
@@ -31,7 +35,13 @@ namespace RGConnectTray
 
         static Dictionary<string, object> Call(string method, string url, object body)
         {
+            return Call(method, url, body, null);
+        }
+
+        static Dictionary<string, object> Call(string method, string url, object body, Dictionary<string, string> headers)
+        {
             var req = (HttpWebRequest)WebRequest.Create(url);
+            if (headers != null) foreach (var h in headers) req.Headers[h.Key] = h.Value;
             req.Method = method;
             req.Timeout = 20000;
             req.UserAgent = "RGConnect-Windows/1.0";
@@ -94,9 +104,30 @@ namespace RGConnectTray
                 body["password"] = password;
             }
             body["hostname"] = hostname;
-            var d = Call("POST", panelUrl + "/api/join", body);
+            return ToResult(Call("POST", panelUrl + "/api/join", body, null));
+        }
+
+        /// <summary>Consulta um pedido de entrada que aguarda aprovação.</summary>
+        public static JoinResult JoinStatus(string panelUrl, long requestId, string token)
+        {
+            var headers = new Dictionary<string, string> { { "X-Join-Token", token } };
+            var r = ToResult(Call("GET", panelUrl + "/api/join/requests/" + requestId, null, headers));
+            if (r.Pending) { r.RequestId = requestId; r.Token = token; }
+            return r;
+        }
+
+        static JoinResult ToResult(Dictionary<string, object> d)
+        {
+            int site;
+            long req;
+            int.TryParse(Json.Str(d, "siteId"), out site);
+            long.TryParse(Json.Str(d, "requestId"), out req);
             return new JoinResult
             {
+                Pending = Json.Bool(d, "pending"),
+                RequestId = req,
+                Token = Json.Str(d, "token"),
+                SiteId = site,
                 Network = Json.Str(d, "network"),
                 NetworkName = Json.Str(d, "networkName"),
                 Hostname = Json.Str(d, "hostname"),

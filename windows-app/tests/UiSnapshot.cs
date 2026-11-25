@@ -29,6 +29,19 @@ static class UiSnapshot
         Application.DoEvents();
         Save(s, args[0] + "-settings.png");
 
+        var lans = new System.Collections.Generic.List<LanInfo> {
+            new LanInfo { Cidr = "192.168.0.0/24", Interface = "Ethernet", LocalIp = "192.168.0.15" } };
+        var sh = new ShareLanForm(lans, true, "");
+        sh.Show();
+        Application.DoEvents();
+        Save(sh, args[0] + "-share.png");
+
+        var busy = new BusyForm("Aguardando a aprovação do administrador (2 min)...");
+        busy.AllowCancel();
+        busy.Show();
+        Application.DoEvents();
+        Save(busy, args[0] + "-busy.png");
+
         var off = new MainForm();
         off.Show();
         off.Render(new Status());

@@ -40,6 +40,20 @@ body=$(jq --arg h "$host" '. + {hostname:$h}' <<<"$body_base")
 resp=$(curl -sS -X POST -H 'Content-Type: application/json' --data-binary "$body" -w $'\n%{http_code}' "$PANEL_URL/api/join")
 code=${resp##*$'\n'}
 json=${resp%$'\n'*}
+if [[ "$code" == "202" ]]; then
+  req_id=$(jq -r .requestId <<<"$json")
+  token=$(jq -r .token <<<"$json")
+  echo "Pedido enviado. Aguardando o administrador aprovar a entrada (Ctrl+C para desistir)..."
+  while :; do
+    sleep 5
+    resp=$(curl -sS -H "X-Join-Token: $token" -w $'\n%{http_code}' "$PANEL_URL/api/join/requests/$req_id")
+    code=${resp##*$'\n'}
+    json=${resp%$'\n'*}
+    [[ "$code" == "202" || "$code" == "429" ]] && continue
+    break
+  done
+  [[ "$code" == "200" ]] && echo "Entrada aprovada!"
+fi
 if [[ "$code" != "200" ]]; then
   echo "Nao foi possivel entrar: $(jq -r '.error // "erro desconhecido"' <<<"$json" 2>/dev/null || echo "$json")" >&2
   exit 1

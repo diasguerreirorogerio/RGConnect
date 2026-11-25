@@ -65,6 +65,17 @@
             <div id="dFlags" class="actions" style="margin-top:6px"></div>
           </div>
 
+          <div id="reqCard" class="card hidden" style="border-color:var(--brand)">
+            <h2>Pedidos de entrada</h2>
+            <p class="small muted">Estas máquinas informaram a senha da rede e aguardam sua aprovação. Pedidos expiram em 24 horas.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Máquina</th><th>IP de origem</th><th>Pedido em</th><th></th></tr></thead>
+                <tbody id="reqRows"></tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="card">
             <div class="row" style="align-items:center">
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
@@ -121,6 +132,7 @@
         <div><label for="nfMax">Limite de membros</label><input id="nfMax" type="number" min="1" max="1000" value="50"></div>
       </div>
       <label class="check"><input id="nfJoin" type="checkbox" checked> Aceitando novos membros</label>
+      <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
       <div id="netFormError" class="error hidden"></div>
       <div class="actions">

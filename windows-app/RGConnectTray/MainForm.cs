@@ -17,6 +17,7 @@ namespace RGConnectTray
         public event EventHandler SettingsRequested;
         public event EventHandler ExitRequested;
         public event EventHandler RefreshRequested;
+        public event EventHandler ShareLanRequested;
 
         public bool AllowClose;
 
@@ -33,6 +34,7 @@ namespace RGConnectTray
         readonly ToolStripStatusLabel statusText = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
         readonly ToolStripMenuItem miToggle = new ToolStripMenuItem("Ligar");
         readonly ToolStripMenuItem miLeave = new ToolStripMenuItem("Sair da rede...");
+        readonly ToolStripMenuItem miShare = new ToolStripMenuItem("Compartilhar a rede local desta máquina...");
         readonly ListViewGroup gOnline = new ListViewGroup("online", "Online");
         readonly ListViewGroup gOffline = new ListViewGroup("offline", "Offline");
         readonly ToolTip tip = new ToolTip();
@@ -53,6 +55,9 @@ namespace RGConnectTray
             var mRede = new ToolStripMenuItem("Rede");
             mRede.DropDownItems.Add(new ToolStripMenuItem("Entrar em uma rede...", null, (s, e) => Raise(JoinRequested)));
             mRede.DropDownItems.Add(miToggle);
+            mRede.DropDownItems.Add(new ToolStripSeparator());
+            mRede.DropDownItems.Add(miShare);
+            miShare.Click += (s, e) => Raise(ShareLanRequested);
             mRede.DropDownItems.Add(new ToolStripSeparator());
             mRede.DropDownItems.Add(miLeave);
             miToggle.Click += (s, e) => Raise(ToggleRequested);
@@ -176,7 +181,7 @@ namespace RGConnectTray
                 flow.Controls.Add(tb);
                 var ok = UI.Button("OK", DialogResult.OK);
                 var cancel = UI.Button("Cancelar", DialogResult.Cancel);
-                var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Width = 300, Margin = new Padding(0, 10, 0, 0) };
+                var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 300, Margin = new Padding(0, 10, 0, 0) };
                 buttons.Controls.Add(cancel);
                 buttons.Controls.Add(ok);
                 flow.Controls.Add(buttons);
@@ -287,6 +292,7 @@ namespace RGConnectTray
             miToggle.Text = st.Connected ? "Desligar" : "Ligar";
             miToggle.Enabled = st.Installed && st.LoggedIn;
             miLeave.Enabled = st.Installed && st.LoggedIn;
+            miShare.Enabled = st.Installed && st.LoggedIn;
 
             // lista de máquinas (preserva a seleção)
             string selectedId = Selected() != null ? Selected().Id : null;

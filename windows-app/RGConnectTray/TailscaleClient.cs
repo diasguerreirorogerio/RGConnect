@@ -280,6 +280,12 @@ namespace RGConnectTray
             return RunElevated(ExePath, args, 90000);
         }
 
+        /// <summary>Define a lista completa de sub-redes anunciadas (vazia = parar de compartilhar).</summary>
+        public static CommandResult AdvertiseRoutes(IEnumerable<string> routes)
+        {
+            return RunElevated(ExePath, "set --advertise-routes=" + string.Join(",", routes), 30000);
+        }
+
         public static CommandResult Down() { return RunElevated(ExePath, "down", 30000); }
 
         public static CommandResult Logout() { return RunElevated(ExePath, "logout", 30000); }

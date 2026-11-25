@@ -19,6 +19,11 @@ namespace RGConnectTray
         public string PanelUrl = DefaultPanelUrl;
         public string LoginServer = "";
         public bool NotifyPeers = true;
+        /// <summary>Rede em que esta máquina entrou pelo app e o site ID dela (para compartilhar a rede local sem conflito).</summary>
+        public string SiteNetwork = "";
+        public int SiteId;
+        /// <summary>Sub-redes anunciadas por esta máquina pelo app (o tailscale set substitui a lista inteira).</summary>
+        public string SharedRoutes = "";
         /// <summary>Convite embutido pelo painel no download (não é salvo).</summary>
         public string EmbeddedInvite = "";
 
@@ -62,6 +67,9 @@ namespace RGConnectTray
                     if (d.TryGetValue("panelUrl", out v) && v is string && ((string)v).Length > 0) cfg.PanelUrl = (string)v;
                     if (d.TryGetValue("loginServer", out v) && v is string && ((string)v).Length > 0) cfg.LoginServer = (string)v;
                     if (d.TryGetValue("notifyPeers", out v) && v is bool) cfg.NotifyPeers = (bool)v;
+                    if (d.TryGetValue("siteNetwork", out v) && v is string) cfg.SiteNetwork = (string)v;
+                    if (d.TryGetValue("siteId", out v) && v is int) cfg.SiteId = (int)v;
+                    if (d.TryGetValue("sharedRoutes", out v) && v is string) cfg.SharedRoutes = (string)v;
                 }
             }
             catch { }
@@ -81,6 +89,9 @@ namespace RGConnectTray
                 d["panelUrl"] = PanelUrl;
                 d["loginServer"] = LoginServer;
                 d["notifyPeers"] = NotifyPeers;
+                d["siteNetwork"] = SiteNetwork;
+                d["siteId"] = SiteId;
+                d["sharedRoutes"] = SharedRoutes;
                 File.WriteAllText(FilePath, js.Serialize(d), Encoding.UTF8);
             }
             catch { }
