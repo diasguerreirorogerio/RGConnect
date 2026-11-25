@@ -290,6 +290,72 @@ namespace RGConnectTray
 
         public static CommandResult Logout() { return RunElevated(ExePath, "logout", 30000); }
 
+        /// <summary>
+        /// O certificado que assina o instalador do Tailscale precisa ter este nome como CN ou O.
+        /// (Não basta conter o texto: "OU=Tailscale Inc." ou "O=Nao Tailscale Inc." não valem.)
+        /// </summary>
+        static readonly System.Text.RegularExpressions.Regex TrustedPublisher =
+            new System.Text.RegularExpressions.Regex(@"(^|,\s*)(CN|O)=""?Tailscale Inc\.""?(,|$)");
+
+        public static bool IsTrustedPublisher(string subject)
+        {
+            return !string.IsNullOrEmpty(subject) && TrustedPublisher.IsMatch(subject);
+        }
+
+        /// <summary>
+        /// Confere a assinatura digital (Authenticode) do instalador baixado: a assinatura precisa ser válida
+        /// no Windows (cadeia confiável, arquivo íntegro) e o editor precisa ser a Tailscale Inc.
+        /// Usa o PowerShell, que já vem no Windows, para não depender de chamadas nativas.
+        /// </summary>
+        public static bool VerifyInstaller(string path, out string reason)
+        {
+            reason = "";
+            try
+            {
+                var script =
+                    "$s = Get-AuthenticodeSignature -LiteralPath '" + path.Replace("'", "''") + "'; " +
+                    "if ($s.Status -ne 'Valid') { [Console]::Error.Write('assinatura ' + $s.Status); exit 2 }; " +
+                    "[Console]::Out.Write($s.SignerCertificate.Subject)";
+                var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -EncodedCommand " + encoded)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                using (var p = Process.Start(psi))
+                {
+                    var stdout = p.StandardOutput.ReadToEndAsync();
+                    var stderr = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(60000))
+                    {
+                        try { p.Kill(); } catch { }
+                        reason = "a conferência demorou demais";
+                        return false;
+                    }
+                    var subject = stdout.Result.Trim();
+                    if (p.ExitCode != 0)
+                    {
+                        var err = stderr.Result.Trim();
+                        reason = err.Length > 0 ? err : "não foi possível ler a assinatura";
+                        return false;
+                    }
+                    if (!IsTrustedPublisher(subject))
+                    {
+                        reason = "editor inesperado: " + subject;
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                reason = e.Message;
+                return false;
+            }
+        }
+
         /// <summary>Baixa e instala o Tailscale (MSI oficial) em modo silencioso.</summary>
         public static CommandResult Install(Action<string> progress)
         {
@@ -305,6 +371,16 @@ namespace RGConnectTray
                 if (progress != null) progress("Baixando o cliente Tailscale...");
                 try { System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12; } catch (Exception) { }
                 using (var wc = new System.Net.WebClient()) wc.DownloadFile(url, msi);
+                if (progress != null) progress("Conferindo a assinatura do instalador...");
+                string why;
+                if (!VerifyInstaller(msi, out why))
+                {
+                    try { File.Delete(msi); } catch { }
+                    res.ExitCode = -1;
+                    res.Output = "O instalador baixado não passou na verificação de assinatura (" + why + "). Nada foi instalado. " +
+                                 "Instale o Tailscale manualmente em tailscale.com/download e abra o RGConnect de novo.";
+                    return res;
+                }
                 if (progress != null) progress("Instalando (confirme a janela do Windows)...");
                 var psi = new ProcessStartInfo("msiexec.exe", "/i \"" + msi + "\" /quiet /norestart")
                 {
