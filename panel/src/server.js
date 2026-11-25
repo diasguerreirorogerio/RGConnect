@@ -360,6 +360,12 @@ export function createApp(opts = {}) {
     log(req, 'invite_delete', { network: req.params.id, invite: req.params.inviteId });
     res.json({ ok: true });
   });
+  admin.get('/networks/:id/keys', adminOnly, wrap(async (req, res) => res.json(await svc.listDirectKeys(Number(req.params.id)))));
+  admin.delete('/networks/:id/keys/:keyId', adminOnly, wrap(async (req, res) => {
+    const k = await svc.revokeDirectKey(Number(req.params.id), req.params.keyId);
+    log(req, 'key_revoke', { network: req.params.id, key: k.id, reusable: k.reusable });
+    res.json({ ok: true });
+  }));
   admin.post('/networks/:id/keys', adminOnly, wrap(async (req, res) => {
     const k = await svc.createDirectKey(Number(req.params.id), req.body || {});
     log(req, 'key_create', { network: req.params.id, reusable: k.reusable, expiresAt: k.expiresAt });

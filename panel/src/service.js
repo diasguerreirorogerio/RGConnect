@@ -483,6 +483,40 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return { key: key.key, expiresAt: key.expiration, reusable: !!reusable, commands: joinCommands(key.key, null) };
   }
 
+  /**
+   * Chaves de instalação ativas da rede. O Headscale não diz qual chave foi criada pelo painel para a entrada de
+   * uma máquina (uso único, 30 minutos) e qual é uma chave "em massa": as de entrada duram só 30 minutos e são
+   * descartadas aqui. O valor da chave nunca é listado (só o Headscale a vê, na criação).
+   */
+  async function listDirectKeys(networkId, now = Date.now()) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const out = [];
+    for (const k of await hs.listPreAuthKeys()) {
+      if (k.user?.name !== n.name) continue;
+      const exp = Date.parse(k.expiration || '');
+      const created = Date.parse(k.createdAt || '');
+      if (Number.isNaN(exp) || exp <= now) continue;                 // expirada ou revogada
+      if (!k.reusable && k.used) continue;                           // de uso único e já usada
+      if (!k.reusable && !Number.isNaN(created) && exp - created <= 31 * 60e3) continue; // chave de entrada automática
+      out.push({
+        id: String(k.id), reusable: !!k.reusable, used: !!k.used,
+        createdAt: k.createdAt || null, expiresAt: k.expiration,
+      });
+    }
+    return out.sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt));
+  }
+
+  /** Revoga (expira na hora) uma chave da rede. Só chaves desta rede: o id de outra rede dá 404. */
+  async function revokeDirectKey(networkId, keyId) {
+    const n = getNetwork(networkId);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    const key = (await hs.listPreAuthKeys()).find((k) => String(k.id) === String(keyId) && k.user?.name === n.name);
+    if (!key) throw new UserError('Chave não encontrada nesta rede.', 404);
+    await hs.expirePreAuthKey(key.id);
+    return { id: String(key.id), reusable: !!key.reusable };
+  }
+
   // ---------- entrada na rede (página pública e script do Windows) ----------
 
   function joinCommands(authKey, hostname) {
@@ -613,7 +647,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork,
     members, recordAppVersion, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
-    createDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
+    createDirectKey, listDirectKeys, revokeDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()))),
   };
 }

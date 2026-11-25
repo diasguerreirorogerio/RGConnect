@@ -493,7 +493,38 @@
         <td class="small">${esc(i.note)}</td>
         <td><button class="small danger" data-del-invite="${i.id}">Cancelar</button></td>
       </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhum convite ativo.</td></tr>';
+    loadKeys();
   }
+
+  // chaves de instalação em massa ativas (só administradores)
+  async function loadKeys() {
+    if (!current || me.role !== 'admin') return;
+    const id = current.id;
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${id}/keys`); } catch (e) {
+      if (await handleAuthError(e)) return;
+      return;
+    }
+    if (!current || current.id !== id) return;
+    $('#keyRows').innerHTML = list.map((k) => `
+      <tr>
+        <td>${k.reusable ? 'Reutilizável' : 'Uso único'}</td>
+        <td class="small">${esc(fmtDate(k.createdAt))}</td>
+        <td class="small">${esc(fmtDate(k.expiresAt))}</td>
+        <td><button class="small danger" data-revoke-key="${esc(k.id)}" data-reusable="${k.reusable ? 1 : 0}">Revogar</button></td>
+      </tr>`).join('');
+    show($('#noKeys'), list.length === 0);
+  }
+
+  $('#keyRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-revoke-key]');
+    if (!b) return;
+    if (!confirm(`Revogar esta chave${b.dataset.reusable === '1' ? ' reutilizável' : ''}? Ninguém mais consegue entrar com ela. As máquinas que já entraram continuam na rede.`)) return;
+    try {
+      await api('DELETE', `/api/admin/networks/${current.id}/keys/${b.dataset.revokeKey}`);
+      loadKeys();
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
 
   $('#btnInvite').addEventListener('click', () => {
     showErr($('#inviteError'), null);
@@ -546,6 +577,7 @@
       $('#kLinux').textContent = k.commands.linux;
       show($('#keyResult'), true);
       show($('#kSubmit'), false);
+      loadKeys();
     } catch (e) {
       if (!(await handleAuthError(e))) showErr($('#keyError'), e);
     }
