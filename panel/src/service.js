@@ -97,15 +97,23 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   const allNetworks = () => db.prepare('SELECT * FROM networks ORDER BY display_name COLLATE NOCASE').all();
 
   const allLinks = () => db.prepare(`
-    SELECT l.id, l.created_at, l.created_by, f.id AS from_id, f.name AS from_name, f.display_name AS from_display,
+    SELECT l.id, l.created_at, l.created_by, l.machines, f.id AS from_id, f.name AS from_name, f.display_name AS from_display,
            t.id AS to_id, t.name AS to_name, t.display_name AS to_display
     FROM network_links l JOIN networks f ON f.id = l.from_id JOIN networks t ON t.id = l.to_id
     ORDER BY f.display_name COLLATE NOCASE, t.display_name COLLATE NOCASE`).all();
-  const linkPairs = () => allLinks().map((l) => ({ from: l.from_name, to: l.to_name }));
+  const linkMachineIds = (l) => { try { const a = JSON.parse(l.machines || 'null'); return Array.isArray(a) ? a.map(String) : null; } catch { return null; } };
+  // Ligação só para algumas máquinas: vira os IPs delas (máquina removida deixa de contar; se nenhuma sobra, a ligação não libera nada).
+  const linkPairs = (nodes) => allLinks().map((l) => {
+    const ids = linkMachineIds(l);
+    if (!ids) return { from: l.from_name, to: l.to_name };
+    const srcIps = nodes.filter((x) => x.user?.name === l.from_name && ids.includes(String(x.id)))
+      .flatMap((x) => x.ipAddresses || []);
+    return { from: l.from_name, to: l.to_name, srcIps };
+  });
 
   async function syncPolicy() {
     const nodes = await hs.listNodes();
-    const policy = policyToString(buildPolicy(allNetworks(), routesFromNodes(nodes), linkPairs()));
+    const policy = policyToString(buildPolicy(allNetworks(), routesFromNodes(nodes), linkPairs(nodes)));
     await hs.setPolicy(policy);
     return policy;
   }
@@ -195,29 +203,48 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
 
   // ---------- ligações entre redes ----------
 
-  const toLinkDto = (l) => ({
+  const toLinkDto = (l, nodes = []) => {
+    const ids = linkMachineIds(l);
+    return {
     id: l.id,
     from: { id: l.from_id, name: l.from_name, displayName: l.from_display },
     to: { id: l.to_id, name: l.to_name, displayName: l.to_display },
     createdBy: l.created_by,
     createdAt: l.created_at,
-  });
-  const listLinks = () => allLinks().map(toLinkDto);
+    // null = todas as máquinas da rede de origem
+    machines: ids ? ids.map((id) => { const n = nodes.find((x) => String(x.id) === id); return { id, name: n ? (n.givenName || n.name) : '(removida)' }; }) : null,
+    };
+  };
+  async function listLinks() {
+    const rows = allLinks();
+    const nodes = rows.some((l) => l.machines) ? await hs.listNodes() : [];
+    return rows.map((l) => toLinkDto(l, nodes));
+  }
 
   /**
    * Cria a ligação "de → para" (as máquinas de "de" iniciam conexões para "para"). Com `both`, cria também a volta.
    * Devolve só as ligações criadas agora; se todas já existiam, é 409.
    */
-  async function createLinks({ fromId, toId, both = false }, actor = '') {
+  async function createLinks({ fromId, toId, both = false, machines }, actor = '') {
     const from = getNetwork(Number(fromId));
     const to = getNetwork(Number(toId));
     if (!from || !to) throw new UserError('Rede não encontrada.', 404);
     if (from.id === to.id) throw new UserError('Escolha duas redes diferentes.');
+    // `machines`: só essas máquinas da rede de origem iniciam conexões (e só elas aparecem na rede alcançada)
+    let machinesJson = '';
+    if (machines !== undefined && machines !== null) {
+      if (both) throw new UserError('Escolher máquinas só vale para ligação de um sentido.');
+      if (!Array.isArray(machines) || !machines.length) throw new UserError('Escolha pelo menos uma máquina.');
+      const own = new Set((await hs.listNodes(from.name)).map((x) => String(x.id)));
+      const ids = [...new Set(machines.map(String))];
+      if (ids.some((id) => !own.has(id))) throw new UserError('Máquina não encontrada na rede de origem.', 404);
+      machinesJson = JSON.stringify(ids);
+    }
     const pairs = both ? [[from, to], [to, from]] : [[from, to]];
-    const ins = db.prepare('INSERT OR IGNORE INTO network_links (from_id, to_id, created_by) VALUES (?, ?, ?)');
+    const ins = db.prepare('INSERT OR IGNORE INTO network_links (from_id, to_id, created_by, machines) VALUES (?, ?, ?, ?)');
     const created = [];
     for (const [a, b] of pairs) {
-      if (ins.run(a.id, b.id, String(actor).slice(0, 40)).changes) created.push([a, b]);
+      if (ins.run(a.id, b.id, String(actor).slice(0, 40), machinesJson).changes) created.push([a, b]);
     }
     if (!created.length) throw new UserError('Essa ligação já existe.', 409);
     try { await syncPolicy(); } catch (e) {
@@ -226,7 +253,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       throw e;
     }
     const keys = new Set(created.map(([a, b]) => `${a.id}>${b.id}`));
-    return { links: listLinks().filter((l) => keys.has(`${l.from.id}>${l.to.id}`)), supportNote: !!(from.is_support || to.is_support) };
+    return { links: (await listLinks()).filter((l) => keys.has(`${l.from.id}>${l.to.id}`)), supportNote: !!(from.is_support || to.is_support) };
   }
 
   async function deleteLink(id) {
@@ -234,7 +261,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     if (!row) throw new UserError('Ligação não encontrada.', 404);
     db.prepare('DELETE FROM network_links WHERE id = ?').run(row.id);
     await syncPolicy();
-    return toLinkDto(row);
+    return toLinkDto(row);   // sem nomes das máquinas: a ligação já foi removida
   }
 
   async function deleteNetwork(id) {
@@ -699,6 +726,6 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink,
     members, recordAppVersion, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, listDirectKeys, revokeDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
-    getPolicyPreview: async () => policyToString(buildPolicy(allNetworks(), routesFromNodes(await hs.listNodes()), linkPairs())),
+    getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); return policyToString(buildPolicy(allNetworks(), routesFromNodes(nodesNow), linkPairs(nodesNow))); },
   };
 }

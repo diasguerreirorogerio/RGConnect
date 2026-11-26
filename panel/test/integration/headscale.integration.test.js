@@ -110,6 +110,18 @@ describe('Headscale real', { skip }, () => {
     assert.equal(grants.length, 3);
   });
 
+  test('política com ligação só de algumas máquinas (src por IP) é aceita e devolvida igual', async () => {
+    const a = await hs.createUser(name('it-ip-a'), 'A'); const b = await hs.createUser(name('it-ip-b'), 'B');
+    criados.push(a.id, b.id);
+    const policy = policyToString(buildPolicy(
+      [{ id: 30, name: a.name, is_support: 0 }, { id: 31, name: b.name, is_support: 0 }], {},
+      [{ from: a.name, to: b.name, srcIps: ['100.64.0.7', 'fd7a:115c:a1e0::7'] }],
+    ));
+    await hs.setPolicy(policy);
+    const grants = JSON.parse(await hs.getPolicy()).grants;
+    assert.deepEqual(grants.at(-1), { src: ['100.64.0.7', 'fd7a:115c:a1e0::7'], dst: [`${b.name}@`], ip: ['*'] });
+  });
+
   test('nós: listagem vazia tem o formato esperado', async () => {
     assert.ok(Array.isArray(await hs.listNodes()));
   });

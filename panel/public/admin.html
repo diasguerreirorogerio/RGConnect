@@ -219,9 +219,17 @@
       <select id="lkOther"></select>
       <label for="lkDir">Quem pode iniciar conexões</label>
       <select id="lkDir"></select>
+      <div id="lkMachines" class="hidden">
+        <label>Quais máquinas de <span id="lkOrigin"></span> podem iniciar conexões</label>
+        <label class="check"><input type="radio" name="lkWho" value="all" checked> Todas as máquinas da rede</label>
+        <label class="check"><input type="radio" name="lkWho" value="some"> Só as que eu escolher</label>
+        <div id="lkList" class="hidden" style="margin:4px 0 0 24px"></div>
+        <p class="small muted">Só as máquinas escolhidas aparecem na outra rede. As demais ficam invisíveis para ela.</p>
+      </div>
       <div class="notice small">
-        <b>Atenção:</b> as máquinas das duas redes passam a aparecer uma para a outra, com nome e IP, mesmo quando a conexão só pode ser iniciada num sentido.
-        A rede que não inicia conexões só consegue responder às que recebe.
+        <b>Atenção:</b> as máquinas ligadas passam a aparecer umas para as outras, com nome e IP, mesmo quando a conexão só pode ser iniciada num sentido.
+        Para a VPS (ou outra máquina) não aparecer na outra rede, escolha só as máquinas que precisam falar com ela.
+        Quem não inicia conexões só consegue responder às que recebe.
       </div>
       <label class="check"><input id="lkConfirm" type="checkbox"> Entendi e quero ligar estas redes</label>
       <div id="linkError" class="error hidden"></div>
