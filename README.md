@@ -63,6 +63,18 @@ O instalador:
 | 443/tcp e 443/udp | Painel, Headscale e DERP |
 | 3478/udp | STUN (ajuda as máquinas a se conectarem direto) |
 
+### Domínio próprio (recomendado)
+
+Os endereços de exemplo usam o [sslip.io](https://sslip.io), em que o **IP faz parte do endereço**. Se o IP do VPS mudar, todas as máquinas perdem o servidor e
+precisam ser reconectadas uma a uma. Com um domínio seu, trocar de IP é só mudar o DNS. O `install.sh` já pergunta pelo domínio; para quem instalou com
+sslip.io, o `dominio-configurar.sh` faz a troca **sem derrubar ninguém**: confere o DNS, mantém os endereços antigos funcionando, espera o painel responder no endereço
+novo e **volta sozinho ao que estava** se algo falhar. Passo a passo (registros A, Cloudflare, reconectar as máquinas antigas e trocar o IP depois) no
+[guia de operação](docs/OPERACAO.md#domínio-próprio-e-troca-de-ip).
+
+```bash
+sudo ./scripts/dominio-configurar.sh seudominio.com.br
+```
+
 ### Autenticação em dois fatores (recomendado)
 
 ```bash

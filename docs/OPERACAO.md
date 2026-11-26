@@ -19,12 +19,13 @@ cd /opt/rgconnect
 | Uma chave, convite ou senha de rede vazou; máquina suspeita | [F. Vazamento ou máquina suspeita](#f-vazamento-ou-máquina-suspeita) |
 | Os avisos do Telegram pararam | [G. Telegram](#g-telegram) |
 | Quero atualizar o servidor | [Atualizar com segurança](#atualizar-com-segurança) |
+| Quero usar um domínio próprio, ou vou trocar o IP do servidor | [Domínio próprio e troca de IP](#domínio-próprio-e-troca-de-ip) |
 
 ---
 
 ## Configuração inicial (uma vez, nesta ordem)
 
-1. `sudo ./install.sh` (README, "Instalação no VPS").
+1. `sudo ./install.sh` (README, "Instalação no VPS"). **Prefira informar um domínio próprio** quando ele perguntar (crie antes os dois registros A: veja [Domínio próprio e troca de IP](#domínio-próprio-e-troca-de-ip)); dá para fazer depois com `sudo ./scripts/dominio-configurar.sh`.
 2. **2FA do dono:** `sudo ./scripts/gerar-totp.sh`, cadastre no aplicativo autenticador e `sudo docker compose up -d panel`.
 3. Crie as redes no painel e uma conta para cada técnico (**Usuários**). Use a conta do dono só em emergência.
 4. **Backup externo:** `sudo ./scripts/backup-configurar.sh`. A chave privada aparece **uma única vez**: guarde-a (veja [O que guardar fora do VPS](#o-que-guardar-fora-do-vps)).
@@ -69,11 +70,12 @@ cd /opt/rgconnect
 O backup tem `.env`, o banco e as chaves do Headscale e o banco do painel. **Não** tem os certificados do Caddy (são emitidos de novo, sozinhos),
 **nem a configuração do rclone** (`~/.config/rclone/rclone.conf`, tem credenciais da nuvem) e **nem os agendamentos** (`/etc/cron.d`).
 
-**Antes de começar, uma limitação importante:** os endereços do painel e do Headscale embutem o IP do servidor (`hs.<IP>.sslip.io`).
-- **Mesmo IP no servidor novo** (por exemplo, o provedor reatribuiu): tudo volta e **as máquinas reconectam sozinhas**.
-- **IP diferente:** o `.env` restaurado aponta para o IP antigo. Corrija `PUBLIC_IP`, `HS_HOST` e `VPN_HOST` no `.env`, mas as máquinas guardam o endereço
-  antigo do servidor de controle: **cada máquina precisa sair da rede e entrar de novo** (app: Rede > Sair da rede, depois entrar). Um domínio próprio evitaria isso
-  (está na lista de melhorias).
+**Antes de começar:** o que decide se as máquinas reconectam sozinhas é o **endereço do servidor de controle**, que elas guardam.
+- **Com domínio próprio** (`HS_HOST` é `hs.seudominio...`): aponte os registros A do domínio para o IP do servidor novo e ponha o IP novo em `PUBLIC_IP` no `.env`.
+  **As máquinas reconectam sozinhas**, sem mexer em nenhuma delas.
+- **Com sslip.io** (`HS_HOST` termina em `.sslip.io`) **e o mesmo IP** (o provedor reatribuiu): tudo volta sozinho.
+- **Com sslip.io e IP diferente:** o endereço (`hs.<IP>.sslip.io`) muda, e **cada máquina precisa sair da rede e entrar de novo** (app: Rede > Sair da rede, depois entrar).
+  Foi para evitar isso que existe o [domínio próprio](#domínio-próprio-e-troca-de-ip).
 
 **Passos:**
 
@@ -92,7 +94,7 @@ O backup tem `.env`, o banco e as chaves do Headscale e o banco do painel. **Nã
    shred -u chave.txt                                                           # apague a chave do VPS
    ```
    O script move `data/` para `data.antes-restauracao-<hora>` (não apaga nada) e sobe os serviços de novo.
-7. Se o IP mudou, ajuste `PUBLIC_IP`, `HS_HOST` e `VPN_HOST` no `.env` e rode `sudo docker compose up -d` (depois, reconecte as máquinas, como acima).
+7. Se o IP mudou, ajuste `PUBLIC_IP` no `.env` (e, se usa sslip.io, também `HS_HOST` e `VPN_HOST`) e rode `sudo docker compose up -d`. Com domínio próprio, falta só apontar os registros A para o IP novo.
 8. Refaça os agendamentos e o destino do backup: `sudo ./scripts/monitor-configurar.sh` (Enter nas perguntas mantém as URLs do `.env`) e, se faltar o rclone, `rclone config`.
 9. `sudo ./scripts/diagnostico.sh` e abra o painel. Em **Redes**, as máquinas devem aparecer.
 10. Rode `sudo ./scripts/backup.sh` e depois `sudo ./scripts/backup-verificar.sh --sem-chave` para ver o backup novo chegar à nuvem.
@@ -167,6 +169,33 @@ O script faz um backup, `git pull`, baixa as imagens e reinicia. Depois rode `su
 
 ---
 
+## Domínio próprio e troca de IP
+
+Com **sslip.io** o IP faz parte do endereço (`hs.203.0.113.7.sslip.io`): se o IP mudar, todas as máquinas perdem o servidor. Com um **domínio seu**, trocar de IP é só mudar o registro DNS.
+
+**Passar para um domínio próprio** (sem derrubar ninguém):
+
+1. No DNS do seu domínio, crie **dois registros do tipo A** apontando para o IP do VPS (`PUBLIC_IP` no `.env`):
+   `vpn.seudominio.com.br` (painel) e `hs.seudominio.com.br` (servidor de controle).
+   Na Cloudflare, deixe a nuvem **cinza** (somente DNS): o proxy laranja não serve para a VPN. Não crie registro AAAA (IPv6).
+2. Espere alguns minutos e rode: `sudo ./scripts/dominio-configurar.sh seudominio.com.br`.
+3. O script confere o DNS, guarda uma cópia do `.env` (`.env.antes-dominio-<hora>`), troca os endereços, sobe os serviços e **espera o painel responder
+   no endereço novo**. Se não responder, **volta sozinho ao que estava**. Por padrão ele **mantém os endereços antigos funcionando**
+   (`caddy/sites/legado.caddy`): quem já entrou continua conectado, e quem entrar agora já usa o domínio.
+4. Passe as máquinas antigas para o domínio com calma: no app, **Rede > Sair da rede** e entrar de novo (o painel entrega o endereço novo). Nos scripts de
+   entrada (PowerShell, Linux), rode de novo o comando de entrada do endereço novo. **Só é obrigatório antes de trocar o IP do servidor.**
+5. Quando nenhuma máquina usar mais os endereços antigos, apague `caddy/sites/legado.caddy`, esvazie `HS_HOST_LEGADO` e `VPN_HOST_LEGADO` no `.env` e rode `sudo docker compose up -d`.
+
+`--so-novos` desliga os endereços antigos na hora (todas as máquinas perdem o contato até serem reconectadas): só para quem tem poucas.
+
+**Trocar o IP do servidor depois** (já com domínio próprio):
+
+1. Aponte os dois registros A para o IP novo (baixe o TTL do DNS antes, se puder).
+2. No `.env`, troque `PUBLIC_IP` e rode `sudo docker compose up -d` (o IP vai para o servidor de retransmissão embutido).
+3. `sudo ./scripts/diagnostico.sh`. As máquinas reconectam sozinhas quando o DNS propagar.
+
+---
+
 ## O que guardar fora do VPS
 
 Se o VPS some, só o que está **fora** dele salva você. Guarde num gerenciador de senhas (e, para a chave do backup, em **dois** lugares):
@@ -184,14 +213,14 @@ Se o VPS some, só o que está **fora** dele salva você. Guarde num gerenciador
 - **Onde está tudo:** `/opt/rgconnect`. Dados em `data/` (`data/headscale`, `data/panel`, `data/caddy`), backups em `backups/`, configuração em `.env` (permissão 600; guarda segredos).
 - **Logs:** `sudo docker compose logs -f panel` (também `headscale`, `caddy`). Estado: `sudo docker compose ps`.
 - **Scripts:** `install.sh`, `scripts/atualizar.sh`, `backup.sh`, `backup-externo.sh`, `backup-configurar.sh`, `backup-verificar.sh`, `restaurar.sh`,
-  `monitor-configurar.sh`, `heartbeat.sh`, `diagnostico.sh`, `gerar-totp.sh`.
+  `monitor-configurar.sh`, `heartbeat.sh`, `dominio-configurar.sh`, `diagnostico.sh`, `gerar-totp.sh`.
 - **Agendamentos:** `/etc/cron.d/rgconnect-backup` (3h) e `/etc/cron.d/rgconnect-heartbeat` (a cada 5 minutos).
 - **Portas:** 22/tcp (SSH), 80/tcp, 443/tcp, 443/udp, 3478/udp. Libere também no firewall do provedor.
 - **Variáveis do `.env`:** veja `.env.example`; cada grupo tem um comentário.
 
 ## Limites conhecidos
 
-- **Endereço preso ao IP** (`sslip.io`): trocar de IP exige reconectar todas as máquinas. Um domínio próprio resolve (adiado).
+- **Endereço preso ao IP** (`sslip.io`): trocar de IP exige reconectar todas as máquinas. Resolva passando para um domínio próprio (seção acima).
 - **Exe sem assinatura digital:** o Windows mostra o aviso do SmartScreen no primeiro uso (adiado).
 - **Backup externo:** quem perde a chave privada perde os backups externos (seção C).
 - Os testes automáticos usam um Headscale simulado e um de verdade, **sem máquinas reais**: o que depende de máquinas conectadas (online, rotas, renomear) só se confirma no uso.

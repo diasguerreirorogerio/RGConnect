@@ -47,12 +47,17 @@ if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
 fi
 note "o firewall do painel do provedor não dá para conferir daqui: libere 80/tcp, 443/tcp, 443/udp e 3478/udp"
 
-section "DNS (sslip.io)"
+section "DNS"
 for h in "$HS_HOST" "$VPN_HOST"; do
   ip="$(getent ahostsv4 "$h" | awk 'NR==1 {print $1}')"
   if [[ "$ip" == "$PUBLIC_IP" ]]; then pass "$h -> $ip"
   else bad "$h resolve para '${ip:-nada}', esperado $PUBLIC_IP"; hint "confira PUBLIC_IP no .env e o DNS do VPS"; fi
 done
+if [[ -n "${VPN_HOST_LEGADO:-}" ]]; then
+  note "endereços antigos ainda ativos: ${VPN_HOST_LEGADO} e ${HS_HOST_LEGADO:-}"
+  hint "máquinas que entraram por eles continuam funcionando; reconecte-as no domínio novo quando puder (veja docs/OPERACAO.md)"
+fi
+case "$VPN_HOST" in *sslip.io) note "ainda usando sslip.io: o IP faz parte do endereço, e trocar de IP exige reconectar todas as máquinas"; hint "sudo ./scripts/dominio-configurar.sh" ;; esac
 
 section "HTTPS e certificados"
 for h in "$HS_HOST" "$VPN_HOST"; do

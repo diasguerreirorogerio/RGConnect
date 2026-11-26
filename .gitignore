@@ -1,4 +1,6 @@
 .env
+.env.antes-*
+caddy/sites/legado.caddy
 data/
 backups/
 node_modules/
