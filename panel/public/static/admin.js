@@ -259,8 +259,8 @@
     showErr($('#linkError'), null);
     $('#lkConfirm').checked = false;
     $('#lkSave').disabled = true;
-    document.querySelector('input[name=lkWho][value=all]').checked = true;
-    show($('#lkList'), false);
+    document.querySelector('input[name=lkWho][value=some]').checked = true;
+    show($('#lkList'), true);
     $('#lkOther').innerHTML = others.map((n) => `<option value="${n.id}">${esc(n.displayName)}${n.isSupport ? ' (suporte)' : ''}</option>`).join('');
     updateLinkDirs();
     if (!others.length) { showErr($('#linkError'), new Error('Crie outra rede para poder ligá-las.')); }
