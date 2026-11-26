@@ -146,7 +146,7 @@ Ninguém desativa, rebaixa nem remove a **própria** conta por ali (evita se tra
 
 ## G. Telegram
 
-1. Painel: botão **Testar aviso**. Se recusar, veja `sudo docker compose logs --tail=50 panel`.
+1. Painel: botão **Avisos do Telegram** (ganha um ⚠ quando a última tentativa falhou) mostra os últimos avisos e **o motivo** de cada falha (`HTTP 401: Unauthorized` = token errado ou revogado; `HTTP 403`/`chat not found` = chat id errado ou o bot foi bloqueado ou removido do grupo). Depois, o botão **Testar aviso**. Se recusar, veja também `sudo docker compose logs --tail=50 panel`.
 2. Confira `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` no `.env`.
 3. Botões de aprovar/recusar não respondem: o bot não pode ter um webhook ativo em outro lugar (o painel consulta com `getUpdates`). O log avisa "outro programa ou um webhook já recebe as atualizações".
 4. Depois de mudar o `.env`: `sudo docker compose up -d panel`.

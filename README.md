@@ -209,6 +209,11 @@ Para ativar:
    e rode `sudo docker compose up -d panel`.
 5. No painel, use o botão **Testar aviso** no topo.
 
+**Histórico dos avisos.** O botão **Avisos do Telegram** (só administradores) mostra os últimos avisos enviados e os que **falharam, com o motivo**
+(por exemplo `HTTP 401: Unauthorized` quando o token foi revogado). Se a última tentativa falhou, o botão ganha um ⚠ e o diálogo mostra um aviso.
+Como os avisos só saem quando algo acontece, o painel também confere sozinho a conexão com o Telegram a cada 6 horas (`getMe`, sem mandar mensagem), então um
+token revogado aparece mesmo sem eventos. Guarda 90 dias (até 1000 avisos). O token nunca é gravado no histórico.
+
 **Aprovar pedidos de entrada pelo Telegram (opcional).** O aviso de "pediu para entrar" pode trazer os botões
 **✅ Aprovar** e **❌ Recusar**. Para ligar, informe em `TELEGRAM_APPROVER_IDS` (no `.env`) os ids numéricos de usuário do Telegram
 de quem pode decidir, separados por vírgula, e rode `sudo docker compose up -d panel`. Para descobrir o seu id, mande uma

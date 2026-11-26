@@ -25,6 +25,7 @@
     show($('#btnLogout'), false);
     show($('#btnAudit'), false);
     show($('#btnTestNotify'), false);
+    show($('#btnNotices'), false);
     show($('#loginView'), true);
     show($('#totpField'), false);
     $('#lTotp').value = '';
@@ -76,6 +77,8 @@
     try {
       const n = await api('GET', '/api/admin/notifications');
       show($('#btnTestNotify'), n.telegram && me.role === 'admin');
+      show($('#btnNotices'), n.telegram && me.role === 'admin');
+      markNoticeHealth(n.telegramHealth);
       $('#nfNotify').disabled = !n.telegram;
       $('#nfNotify').parentElement.title = n.telegram
         ? `Avisa depois de ${n.offlineMinutes} minutos offline`
@@ -581,6 +584,44 @@
     } catch (e) {
       if (!(await handleAuthError(e))) showErr($('#keyError'), e);
     }
+  });
+
+  // ---------- histórico dos avisos do Telegram ----------
+  const noticeKinds = {
+    join_request: 'Pedido de entrada', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
+    teste: 'Teste', verificacao: 'Verificação da conexão', aviso: 'Aviso',
+  };
+  function markNoticeHealth(h) {
+    const bad = !!(h && h.failing);
+    $('#btnNotices').textContent = bad ? 'Avisos do Telegram ⚠' : 'Avisos do Telegram';
+    $('#btnNotices').title = bad ? 'A última tentativa de falar com o Telegram FALHOU. Clique para ver o motivo.' : 'Últimos avisos enviados pelo Telegram, e as falhas';
+  }
+  async function loadNotices() {
+    try {
+      const r = await api('GET', '/api/admin/notifications/history?limit=100');
+      markNoticeHealth(r.health);
+      const h = r.health;
+      $('#noticeSummary').textContent = h.lastOkAt
+        ? `Último sucesso: ${fmtDate(h.lastOkAt)} (${fmtAgo(h.lastOkAt)}). Falhas nas últimas 24 h: ${h.failures24h}.`
+        : `Nenhum aviso entregue ainda. Falhas nas últimas 24 h: ${h.failures24h}.`;
+      $('#noticeAlert').textContent = h.failing
+        ? `A última tentativa falhou${h.lastFailAt ? ` (${fmtAgo(h.lastFailAt)})` : ''}. Confira TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env e o erro abaixo. Se o token foi trocado ou revogado, atualize e rode: docker compose up -d panel.`
+        : '';
+      show($('#noticeAlert'), !!h.failing);
+      $('#noticeRows').innerHTML = r.rows.length ? r.rows.map((x) => `
+        <tr>
+          <td class="small" style="white-space:nowrap">${esc(fmtDate(x.ts))}</td>
+          <td class="small">${esc(noticeKinds[x.kind] || x.kind)}</td>
+          <td class="small">${x.ok ? '✅ enviado' : '❌ falhou'}</td>
+          <td class="small">${esc(x.text)}</td>
+          <td class="small">${esc(x.error)}</td>
+        </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhum aviso registrado ainda.</td></tr>';
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  }
+  $('#btnNotices').addEventListener('click', async () => { $('#dlgNotices').showModal(); await loadNotices(); });
+  $('#noticeTest').addEventListener('click', async () => {
+    try { await api('POST', '/api/admin/notifications/test', {}); } catch (e) { if (await handleAuthError(e)) return; }
+    loadNotices();
   });
 
   $('#btnTestNotify').addEventListener('click', async () => {

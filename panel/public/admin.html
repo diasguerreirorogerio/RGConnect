@@ -12,6 +12,7 @@
     <div class="toolbar">
       <span id="whoami" class="whoami hidden"></span>
       <button id="btnTestNotify" class="secondary small hidden admin-only" title="Enviar mensagem de teste no Telegram">Testar aviso</button>
+      <button id="btnNotices" class="secondary small hidden admin-only" title="Últimos avisos enviados pelo Telegram, e as falhas">Avisos do Telegram</button>
       <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
@@ -342,6 +343,23 @@
         <button type="button" class="secondary" data-close>Cancelar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlgNotices" style="max-width:900px">
+    <h2>Avisos do Telegram</h2>
+    <p id="noticeSummary" class="small muted"></p>
+    <div id="noticeAlert" class="notice small hidden"></div>
+    <div class="table-wrap" style="max-height:50vh;overflow:auto">
+      <table>
+        <thead><tr><th>Data</th><th>Tipo</th><th>Situação</th><th>Mensagem</th><th>Erro</th></tr></thead>
+        <tbody id="noticeRows"></tbody>
+      </table>
+    </div>
+    <p class="small muted">Guarda os últimos 90 dias (até 1000 avisos). A conexão com o Telegram é conferida sozinha a cada 6 horas, sem mandar mensagem.</p>
+    <div class="actions">
+      <button type="button" id="noticeTest" class="secondary">Enviar aviso de teste</button>
+      <button type="button" class="secondary" data-close>Fechar</button>
+    </div>
   </dialog>
 
   <dialog id="dlgAudit" style="max-width:960px">

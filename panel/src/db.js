@@ -58,6 +58,16 @@ export function openDb(dataDir) {
       reported_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- Histórico dos avisos pelo Telegram (enviados e falhos), para notar que ele parou sem entrar no VPS.
+    CREATE TABLE IF NOT EXISTS notice_log (
+      id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts    TEXT NOT NULL DEFAULT (datetime('now')),
+      kind  TEXT NOT NULL,
+      ok    INTEGER NOT NULL,
+      text  TEXT NOT NULL DEFAULT '',
+      error TEXT NOT NULL DEFAULT ''
+    );
+
     CREATE TABLE IF NOT EXISTS audit_log (
       id      INTEGER PRIMARY KEY AUTOINCREMENT,
       ts      TEXT NOT NULL DEFAULT (datetime('now')),
