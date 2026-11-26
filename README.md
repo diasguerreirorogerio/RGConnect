@@ -34,7 +34,9 @@ Endereços (o [sslip.io](https://sslip.io) faz o nome apontar para o IP, sem pre
   As redes de clientes não conseguem iniciar conexão para a rede de suporte.
 - **Ligações entre redes**: para liberar só algumas redes (em vez de todas), crie uma ligação na tela da rede
   ("Ligações com outras redes"). Ela vale num sentido ou nos dois. Sem ligação, as redes ficam isoladas.
-  Atenção: as máquinas das redes ligadas passam a **aparecer** uma para a outra (nome e IP), mesmo quando a conexão
+  Numa ligação de um sentido dá para escolher **só algumas máquinas** da rede de origem (ex.: o seu PC, e não a VPS):
+  só elas iniciam conexões e só elas aparecem na outra rede.
+  Atenção: as máquinas ligadas passam a **aparecer** umas para as outras (nome e IP), mesmo quando a conexão
   só pode ser iniciada num sentido. Isso vale também para a rede de suporte. Cada ligação criada ou removida entra
   no registro de atividades e gera aviso no Telegram.
 - O tráfego de internet das máquinas **não** passa pelo VPN, só o tráfego entre as máquinas da rede.

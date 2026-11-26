@@ -208,7 +208,8 @@
     const mine = all.filter((l) => l.from.id === id || l.to.id === id);
     $('#linkRows').innerHTML = mine.map((l) => `
       <tr>
-        <td>${esc(l.from.displayName)}${l.from.id === id ? ' <span class="badge">esta rede</span>' : ''}</td>
+        <td>${esc(l.from.displayName)}${l.from.id === id ? ' <span class="badge">esta rede</span>' : ''}
+          <br><span class="muted small">${l.machines ? `só: ${esc(l.machines.map((m) => m.name).join(', '))}` : 'todas as máquinas'}</span></td>
         <td>${esc(l.to.displayName)}${l.to.id === id ? ' <span class="badge">esta rede</span>' : ''}</td>
         <td class="small">${esc(fmtAgo(String(l.createdAt).replace(" ", "T") + "Z"))}${l.createdBy ? ` · ${esc(l.createdBy)}` : ''}</td>
         <td><div class="row-actions"><button class="small danger" data-unlink="${l.id}" data-desc="${esc(l.from.displayName)} → ${esc(l.to.displayName)}">Remover</button></div></td>
@@ -222,6 +223,26 @@
     if (!confirm(`Remover a ligação ${b.dataset.desc}?\nAs duas redes voltam a ficar isoladas nesse sentido.`)) return;
     try { await api('DELETE', `/api/admin/links/${encodeURIComponent(b.dataset.unlink)}`); loadLinks(); } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
+  // máquinas da rede de origem: só para ligação de um sentido
+  async function loadLinkMachines() {
+    const dir = $('#lkDir').value;
+    const other = networks.find((n) => String(n.id) === $('#lkOther').value);
+    const origin = dir === 'in' ? other : current;
+    show($('#lkMachines'), dir !== 'both' && !!origin);
+    if (dir === 'both' || !origin) return;
+    $('#lkOrigin').textContent = origin.displayName;
+    $('#lkList').innerHTML = '<span class="muted small">Carregando...</span>';
+    try {
+      const list = await api('GET', `/api/admin/networks/${origin.id}/members`);
+      if ($('#lkOther').value !== String(other.id) || $('#lkDir').value !== dir) return;
+      $('#lkList').innerHTML = list.length
+        ? list.map((m) => `<label class="check"><input type="checkbox" value="${esc(m.id)}"> ${esc(m.name)} <code class="muted small">&nbsp;${esc(m.ipv4)}</code></label>`).join('')
+        : '<span class="muted small">Esta rede ainda não tem máquinas.</span>';
+    } catch (e) { $('#lkList').textContent = e.message; }
+  }
+  const linkWho = () => document.querySelector('input[name=lkWho]:checked').value;
+  document.querySelectorAll('input[name=lkWho]').forEach((r) => r.addEventListener('change', () => show($('#lkList'), linkWho() === 'some')));
+  $('#lkDir').addEventListener('change', loadLinkMachines);
   function updateLinkDirs() {
     const other = networks.find((n) => String(n.id) === $('#lkOther').value);
     if (!other) { $('#lkDir').innerHTML = ''; return; }
@@ -230,6 +251,7 @@
       ['in', `Só ${other.displayName} inicia conexões para ${current.displayName}`],
       ['both', 'As duas redes iniciam conexões uma para a outra'],
     ].map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
+    loadLinkMachines();
   }
   $('#btnLink').addEventListener('click', () => {
     const others = networks.filter((n) => n.id !== current.id);
@@ -237,6 +259,8 @@
     showErr($('#linkError'), null);
     $('#lkConfirm').checked = false;
     $('#lkSave').disabled = true;
+    document.querySelector('input[name=lkWho][value=all]').checked = true;
+    show($('#lkList'), false);
     $('#lkOther').innerHTML = others.map((n) => `<option value="${n.id}">${esc(n.displayName)}${n.isSupport ? ' (suporte)' : ''}</option>`).join('');
     updateLinkDirs();
     if (!others.length) { showErr($('#linkError'), new Error('Crie outra rede para poder ligá-las.')); }
@@ -249,6 +273,10 @@
     const other = Number($('#lkOther').value);
     const dir = $('#lkDir').value;
     const body = dir === 'in' ? { fromId: other, toId: current.id } : { fromId: current.id, toId: other, both: dir === 'both' };
+    if (dir !== 'both' && linkWho() === 'some') {
+      body.machines = [...$$('#lkList input[type=checkbox]')].filter((c) => c.checked).map((c) => c.value);
+      if (!body.machines.length) { showErr($('#linkError'), new Error('Marque pelo menos uma máquina, ou escolha "Todas as máquinas da rede".')); return; }
+    }
     try {
       await api('POST', '/api/admin/links', body);
       $('#dlgLink').close();

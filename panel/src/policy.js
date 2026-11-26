@@ -8,7 +8,9 @@
 //    iniciam conexões para a rede de suporte (a resposta das conexões abertas pelo
 //    técnico passa normalmente, porque o filtro é com estado).
 //  - Ligações entre redes: a rede "de" inicia conexões para a rede "para" (e para as sub-redes
-//    dela), só nesse sentido. Nos dois sentidos são duas ligações.
+//    dela), só nesse sentido. Nos dois sentidos são duas ligações. Uma ligação pode valer só para
+//    algumas máquinas da rede de origem (srcIps): só essas iniciam conexões e só elas aparecem na
+//    rede alcançada (o Headscale só mostra uma máquina a quem pode falar com ela ou ouvi-la).
 //  - Sem redes cadastradas, nada se comunica.
 
 import { isExitRoute, fromVia } from './routes.js';
@@ -16,7 +18,8 @@ import { isExitRoute, fromVia } from './routes.js';
 /**
  * @param networks lista de redes (name, is_support)
  * @param routesByNetwork { [nomeDaRede]: string[] } rotas aprovadas das máquinas de cada rede
- * @param links ligações entre redes: [{ from: nomeDaRede, to: nomeDaRede }] (a rede "from" inicia conexões para "to")
+ * @param links ligações entre redes: [{ from, to, srcIps? }] (a rede "from" inicia conexões para "to";
+ *   com srcIps, só as máquinas com esses IPs; lista vazia = ninguém)
  */
 export function buildPolicy(networks, routesByNetwork = {}, links = []) {
   const grants = [];
@@ -38,8 +41,10 @@ export function buildPolicy(networks, routesByNetwork = {}, links = []) {
     const to = byName.get(l.to);
     // ligação com rede que não existe, consigo mesma, repetida ou de rede de suporte (já alcança tudo): ignorada
     if (!from || !to || from === to || from.is_support || seen.has(`${l.from}>${l.to}`)) continue;
+    if (l.srcIps && !l.srcIps.length) continue;
     seen.add(`${l.from}>${l.to}`);
-    grants.push({ src: [`${from.name}@`], dst: [`${to.name}@`, ...routesOf(to)], ip: ['*'] });
+    const src = l.srcIps ? [...new Set(l.srcIps)].sort() : [`${from.name}@`];
+    grants.push({ src, dst: [`${to.name}@`, ...routesOf(to)], ip: ['*'] });
   }
   return { grants };
 }

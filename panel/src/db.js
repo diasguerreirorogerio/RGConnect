@@ -98,6 +98,11 @@ export function openDb(dataDir) {
   if (!cols.includes('notify_offline')) {
     db.exec('ALTER TABLE networks ADD COLUMN notify_offline INTEGER NOT NULL DEFAULT 0');
   }
+  const linkCols = db.prepare('PRAGMA table_info(network_links)').all().map((c) => c.name);
+  if (!linkCols.includes('machines')) {
+    // '' = todas as máquinas da rede de origem; senão, lista JSON com os ids das máquinas que podem iniciar conexões
+    db.exec("ALTER TABLE network_links ADD COLUMN machines TEXT NOT NULL DEFAULT ''");
+  }
   return db;
 }
 

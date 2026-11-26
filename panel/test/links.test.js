@@ -132,3 +132,64 @@ test('técnico não vê nem mexe nas ligações; sem login, 401', async () => {
     assert.equal((await req('DELETE', '/api/admin/links/1')).status, 403);
   } finally { close(); }
 });
+
+// ---------- ligação só para algumas máquinas da rede de origem ----------
+
+async function comMaquinas() {
+  const s = await startServer();
+  await s.login();
+  const rr = await mk(s.req, 'rederogerio');
+  const nca = await mk(s.req, 'nca');
+  const entra = async (rede, host) => {
+    const j = (await s.req('POST', '/api/join', { network: rede, password: SENHA, hostname: host }, { admin: false })).data;
+    return s.hs._registerWithKey(j.authKey, host);
+  };
+  const vps = await entra('rederogerio', 'vps');
+  const pc = await entra('rederogerio', 'pc-rogerio');
+  await entra('nca', 'pc-nca');
+  return { s, rr, nca, vps, pc };
+}
+const srcs = (hs) => grants(hs).filter((g) => g.dst.includes('nca@') && !g.src.includes('nca@')).map((g) => g.src);
+
+test('ligação só com o PC: a VPS não entra na regra, então não aparece na nca', async () => {
+  const { s, rr, nca, vps, pc } = await comMaquinas();
+  try {
+    const r = await s.req('POST', '/api/admin/links', { fromId: rr.id, toId: nca.id, machines: [pc.id] });
+    assert.equal(r.status, 201);
+    assert.deepEqual(r.data.links[0].machines, [{ id: pc.id, name: 'pc-rogerio' }]);
+    const g = grants(s.hs).find((x) => x.dst.includes('nca@') && !x.src.includes('nca@'));
+    assert.deepEqual(g.src, [...pc.ipAddresses].sort(), 'só os IPs do PC');
+    assert.ok(!JSON.stringify(g.src).includes(vps.ipAddresses[0]), 'a VPS fica de fora');
+    const list = (await s.req('GET', '/api/admin/links')).data;
+    assert.deepEqual(list[0].machines, [{ id: pc.id, name: 'pc-rogerio' }]);
+    const audit = (await s.req('GET', '/api/admin/audit')).data;
+    assert.ok(audit.some((a) => a.action === 'link_create' && /pc-rogerio/.test(a.detail)));
+  } finally { s.close(); }
+});
+
+test('máquinas escolhidas: validação (rede errada, vazio, dois sentidos) e remoção da máquina', async () => {
+  const { s, rr, nca, vps, pc } = await comMaquinas();
+  try {
+    const ncaPc = s.hs.state.nodes.find((n) => n.name === 'pc-nca');
+    assert.equal((await s.req('POST', '/api/admin/links', { fromId: rr.id, toId: nca.id, machines: [ncaPc.id] })).status, 404, 'máquina de outra rede');
+    assert.equal((await s.req('POST', '/api/admin/links', { fromId: rr.id, toId: nca.id, machines: [] })).status, 400);
+    assert.equal((await s.req('POST', '/api/admin/links', { fromId: rr.id, toId: nca.id, machines: [pc.id], both: true })).status, 400);
+    assert.deepEqual((await s.req('GET', '/api/admin/links')).data, [], 'nada gravado nos erros');
+
+    await s.req('POST', '/api/admin/links', { fromId: rr.id, toId: nca.id, machines: [pc.id] });
+    // a máquina escolhida sai da rede: a ligação não libera ninguém (não vira "todas")
+    await s.req('DELETE', `/api/admin/members/${pc.id}`);
+    await s.req('POST', '/api/admin/policy/sync');
+    assert.deepEqual(srcs(s.hs), [], 'sem máquina escolhida, sem regra');
+    assert.equal((await s.req('GET', '/api/admin/links')).data[0].machines[0].name, '(removida)');
+    assert.ok(vps);
+  } finally { s.close(); }
+});
+
+test('política: srcIps vazio não libera nada; sem srcIps vale a rede toda', () => {
+  const nets = [{ id: 1, name: 'a', is_support: 0 }, { id: 2, name: 'b', is_support: 0 }];
+  assert.equal(buildPolicy(nets, {}, [{ from: 'a', to: 'b', srcIps: [] }]).grants.length, 2);
+  const p = buildPolicy(nets, {}, [{ from: 'a', to: 'b', srcIps: ['100.64.0.2', '100.64.0.2', 'fd7a::2'] }]);
+  assert.deepEqual(p.grants[2].src, ['100.64.0.2', 'fd7a::2']);
+  assert.deepEqual(buildPolicy(nets, {}, [{ from: 'a', to: 'b' }]).grants[2].src, ['a@']);
+});

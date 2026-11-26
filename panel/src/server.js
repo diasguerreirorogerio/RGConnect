@@ -304,12 +304,12 @@ export function createApp(opts = {}) {
   }));
 
   // ligações entre redes (quem inicia conexões para quem)
-  admin.get('/links', adminOnly, (req, res) => res.json(svc.listLinks()));
+  admin.get('/links', adminOnly, wrap(async (req, res) => res.json(await svc.listLinks())));
   admin.post('/links', adminOnly, wrap(async (req, res) => {
     const r = await svc.createLinks(req.body || {}, req.admin.username);
     for (const l of r.links) {
-      log(req, 'link_create', { from: l.from.name, to: l.to.name });
-      notifier.send(`🔗 ${escHtml(req.admin.username)} liberou a rede <b>${escHtml(l.from.displayName)}</b> para iniciar conexões na rede <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_create' });
+      log(req, 'link_create', { from: l.from.name, to: l.to.name, ...(l.machines ? { machines: l.machines.map((m) => m.name) } : {}) });
+      notifier.send(`🔗 ${escHtml(req.admin.username)} liberou ${l.machines ? `só ${l.machines.map((m) => escHtml(m.name)).join(', ')} da rede` : 'a rede'} <b>${escHtml(l.from.displayName)}</b> para iniciar conexões na rede <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_create' });
     }
     res.status(201).json(r);
   }));

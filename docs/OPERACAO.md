@@ -163,7 +163,10 @@ só uma das redes ou as duas. A política do Headscale é atualizada na hora.
 
 - Para o técnico que atende só alguns clientes: crie uma rede para ele e ligue-a, num sentido, a cada cliente.
   Não marque essa rede como suporte (suporte alcança todas).
-- As máquinas das redes ligadas aparecem uma para a outra, com nome e IP. A conexão só pode ser iniciada no
+- Para uma máquina (a VPS, por exemplo) **não aparecer** na outra rede: numa ligação de um sentido, escolha "Só as que eu escolher"
+  e marque as máquinas que precisam alcançar a outra rede. Máquina nova da rede de origem não entra sozinha: edite
+  removendo e criando a ligação de novo. Se a máquina escolhida sair da rede, a ligação deixa de liberar qualquer acesso.
+- As máquinas ligadas aparecem umas para as outras, com nome e IP. A conexão só pode ser iniciada no
   sentido liberado, mas a lista de máquinas é vista dos dois lados. Isso é do Tailscale e não dá para esconder.
 - Para desfazer: **Remover** na linha da ligação. A rede volta ao isolamento.
 - Tudo fica no registro de atividades (`link_create`, `link_delete`) e vai para o Telegram.
