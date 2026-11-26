@@ -30,10 +30,27 @@ VPN_HOST_LEGADO=
 EOF
 novo_ambiente() { cp .env.base .env; chmod 600 .env; rm -f .env.antes-* caddy/sites/legado.caddy "$W/docker.log"; : > "$W/docker.log"; }
 
+REAL_CADDY="$(command -v caddy 2>/dev/null || true)"   # o caddy de verdade (os falsos entram no PATH depois)
 # ---- falsos ----------------------------------------------------------------------------------------------------------------
 cat > "$W/bin/docker" <<EOS
 #!/usr/bin/env bash
 echo "\$*" >> "$W/docker.log"
+if [[ "\$*" == *"config --services"* ]]; then
+  echo headscale; echo panel; [[ "\${FAKE_NO_CADDY:-0}" == 1 ]] || echo caddy
+fi
+exit 0
+EOS
+# caddy e systemctl falsos para o modo "Caddy do servidor" (FAKE_CADDY_INVALID=1: validate recusa; FAKE_RELOAD_FAIL=1: reload falha)
+cat > "$W/bin/caddy" <<EOS
+#!/usr/bin/env bash
+echo "caddy \$*" >> "$W/caddy.log"
+[[ "\$1" == validate && "\${FAKE_CADDY_INVALID:-0}" == 1 ]] && { echo "Error: Caddyfile inválido de mentira" >&2; exit 1; }
+exit 0
+EOS
+cat > "$W/bin/systemctl" <<EOS
+#!/usr/bin/env bash
+echo "systemctl \$*" >> "$W/caddy.log"
+[[ "\$1" == reload && "\${FAKE_RELOAD_FAIL:-0}" == 1 ]] && exit 1
 exit 0
 EOS
 # DNS: FAKE_DNS="nome=ip nome2=ip"; FAKE_DNS6="nome=ip6"
@@ -56,7 +73,7 @@ host="\${url#https://}"; host="\${host%%/*}"
 for h in \$FAKE_OK_HOSTS; do [[ "\$h" == "\$host" ]] && { printf 'ok'; exit 0; }; done
 exit 22
 EOS
-chmod +x "$W/bin/docker" "$W/bin/getent" "$W/bin/curl"
+chmod +x "$W/bin/docker" "$W/bin/getent" "$W/bin/curl" "$W/bin/caddy" "$W/bin/systemctl"
 export PATH="$W/bin:$PATH" DOMINIO_TENTATIVAS=2 DOMINIO_ESPERA_S=0
 
 DOM=exemplo.com.br
@@ -140,6 +157,153 @@ printf '# legado antigo\n' > caddy/sites/legado.caddy; cp caddy/sites/legado.cad
 printf '\n\n' | FAKE_OK_HOSTS="vpn.$IP.sslip.io" run $DOM >/dev/null; rc=$?
 check "$([[ $rc -eq 1 ]] && cmp -s caddy/sites/legado.caddy "$W/legado.orig" && echo 0 || echo 1)" "falha de saúde: um legado que já existia volta como estava"
 
+
+# ---------------------------------------------------------------------------------------------------------------------------
+echo "-- Caddy instalado no servidor (o compose sem o serviço caddy)"
+export FAKE_NO_CADDY=1
+CF="$W/Caddyfile.host"
+export CADDYFILE="$CF"
+export FAKE_OK_HOSTS="vpn.$DOM hs.$DOM vpn.$IP.sslip.io"
+host_ambiente() {
+  novo_ambiente; rm -f Caddyfile.antes-* "$W/caddy.log"; : > "$W/caddy.log"
+  cat > "$CF" <<EOC
+{
+	email teste@exemplo.com
+}
+
+# Outro site do servidor
+outro.exemplo.net {
+	reverse_proxy 127.0.0.1:9000
+}
+
+http://hs.$IP.sslip.io {
+	handle /generate_204 {
+		respond 204
+	}
+	handle {
+		redir https://{host}{uri}
+	}
+}
+
+hs.$IP.sslip.io {
+	reverse_proxy 127.0.0.1:8080
+}
+
+vpn.$IP.sslip.io {
+	encode zstd gzip
+	header {
+		-Server
+	}
+	reverse_proxy 127.0.0.1:3000
+}
+EOC
+  cp "$CF" "$W/caddyfile.orig"
+}
+
+host_ambiente; cp .env "$W/env.orig"
+out="$(printf '\n\n' | run $DOM)"; rc=$?
+check "$rc" "servidor: troca com sucesso (código 0)"
+check "$(grep -q 'Caddy do servidor detectado' <<<"$out" && echo 0 || echo 1)" "servidor: avisa que detectou o Caddy do servidor"
+check "$(grep -q "^vpn.$DOM {" "$CF" && grep -q "^hs.$DOM {" "$CF" && grep -q "^http://hs.$DOM {" "$CF" && echo 0 || echo 1)" "servidor: blocos novos acrescentados (painel, controle e o http de portal cativo)"
+check "$(awk '/^vpn.'"$DOM"' \{/,/^\}/' "$CF" | grep -q 'reverse_proxy 127.0.0.1:3000' && awk '/^hs.'"$DOM"' \{/,/^\}/' "$CF" | grep -q 'reverse_proxy 127.0.0.1:8080' && echo 0 || echo 1)" "servidor: os blocos novos apontam para os MESMOS destinos dos antigos"
+check "$(awk '/^vpn.'"$DOM"' \{/,/^\}/' "$CF" | grep -q 'encode zstd gzip' && echo 0 || echo 1)" "servidor: o bloco copiado leva os cabeçalhos e o encode do original"
+check "$(head -n "$(wc -l < "$W/caddyfile.orig")" "$CF" | cmp -s - "$W/caddyfile.orig" && echo 0 || echo 1)" "servidor: o conteúdo antigo do Caddyfile fica intacto (só acrescenta no fim)"
+check "$(grep -q "outro.exemplo.net" "$CF" && ! grep -q "outro.$DOM\|exemplo.com.br.*9000" "$CF" && echo 0 || echo 1)" "servidor: blocos de outros sites não são copiados"
+check "$(grep -q "^HS_HOST=hs.$DOM\$" .env && grep -q "^VPN_HOST=vpn.$DOM\$" .env && echo 0 || echo 1)" "servidor: o .env passa para o domínio"
+check "$([[ ! -e caddy/sites/legado.caddy ]] && grep -q '^VPN_HOST_LEGADO=$' .env && echo 0 || echo 1)" "servidor: não cria legado do compose (os blocos antigos ficam no Caddyfile)"
+bkc="$(ls Caddyfile.antes-dominio-* 2>/dev/null | head -n1)"
+check "$([[ -n "$bkc" && "$(stat -c %a "$bkc")" == "600" ]] && cmp -s "$bkc" "$W/caddyfile.orig" && echo 0 || echo 1)" "servidor: cópia do Caddyfile anterior, idêntica, na pasta do RGConnect"
+check "$(grep -q '^caddy validate' "$W/caddy.log" && grep -q '^systemctl reload caddy' "$W/caddy.log" && echo 0 || echo 1)" "servidor: validou e recarregou o Caddy"
+check "$(grep -q '^compose up -d' "$W/docker.log" && echo 0 || echo 1)" "servidor: subiu os serviços depois"
+# a ordem importa: o .env só muda depois de o Caddy responder pelos nomes novos
+check "$(grep -q 'respondem pelo Caddy do servidor' <<<"$out" && echo 0 || echo 1)" "servidor: conferiu os nomes novos antes de trocar o .env"
+
+echo "-- servidor: repetir e variações"
+cp "$CF" "$W/caddyfile.depois"; cp .env "$W/env.depois"
+out="$(printf '\n\n' | run $DOM)"; rc=$?
+check "$([[ $rc -eq 0 ]] && cmp -s "$CF" "$W/caddyfile.depois" && grep -q 'já usa estes endereços' <<<"$out" && echo 0 || echo 1)" "servidor: repetir não duplica blocos"
+# .env ainda no endereço antigo, mas o Caddyfile já tem os blocos novos (rodada anterior interrompida): não duplica
+cp "$W/env.orig" .env; : > "$W/caddy.log"
+out="$(printf '\n\n' | run $DOM)"; rc=$?
+check "$([[ $rc -eq 0 ]] && cmp -s "$CF" "$W/caddyfile.depois" && grep -q 'já tem blocos para os nomes novos' <<<"$out" && grep -q "^VPN_HOST=vpn.$DOM\$" .env && echo 0 || echo 1)" "servidor: Caddyfile já com os blocos novos: não duplica e conclui a troca"
+
+host_ambiente
+mkdir -p "$W/caddy.d"
+sed -n '/^http:\/\/hs/,$p' "$W/caddyfile.orig" > "$W/caddy.d/rgconnect.caddy"
+printf '{\n\temail teste@exemplo.com\n}\nimport %s/caddy.d/*.caddy\n' "$W" > "$CF"
+printf '\n\n' | run $DOM >/dev/null; rc=$?
+check "$([[ $rc -eq 0 ]] && grep -q "^vpn.$DOM {" "$W/caddy.d/rgconnect.caddy" && ! grep -q "vpn.$DOM" "$CF" && echo 0 || echo 1)" "servidor: blocos dentro de um arquivo importado: o novo vai para o mesmo arquivo"
+rm -rf "$W/caddy.d"
+
+echo "-- servidor: falhas não deixam rastro"
+host_ambiente; cp .env "$W/env.orig"
+out="$(printf '\n\n' | FAKE_OK_HOSTS="vpn.$IP.sslip.io" run $DOM)"; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && cmp -s "$CF" "$W/caddyfile.orig" && echo 0 || echo 1)" "servidor: nomes novos não respondem: Caddyfile restaurado e .env nunca foi tocado"
+check "$(grep -q 'nada mudou para as máquinas' <<<"$out" && ! grep -q '^compose up -d' "$W/docker.log" && echo 0 || echo 1)" "servidor: nomes novos não respondem: nem o docker compose foi reiniciado"
+host_ambiente; cp .env "$W/env.orig"
+out="$(printf '\n\n' | FAKE_OK_HOSTS="vpn.$DOM vpn.$IP.sslip.io" run $DOM)"; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && cmp -s "$CF" "$W/caddyfile.orig" && echo 0 || echo 1)" "servidor: o servidor de controle novo não responde: tudo volta ao que era"
+host_ambiente; cp .env "$W/env.orig"
+printf '\n\n' | FAKE_CADDY_INVALID=1 run $DOM >/dev/null; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && cmp -s "$CF" "$W/caddyfile.orig" && ! grep -q '^systemctl reload' "$W/caddy.log" && echo 0 || echo 1)" "servidor: o Caddy recusa o Caddyfile: restaura, não recarrega e não toca o .env"
+host_ambiente; cp .env "$W/env.orig"
+printf '\n\n' | FAKE_RELOAD_FAIL=1 run $DOM >/dev/null; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && cmp -s "$CF" "$W/caddyfile.orig" && echo 0 || echo 1)" "servidor: o reload falha: Caddyfile restaurado e .env intacto"
+# o painel cai depois de reiniciar com o .env novo: volta .env e Caddyfile
+host_ambiente; cp .env "$W/env.orig"
+cat > "$W/bin/curl" <<EOS
+#!/usr/bin/env bash
+for a in "\$@"; do url="\$a"; done
+host="\${url#https://}"; host="\${host%%/*}"
+if [[ "\$host" == "vpn.$DOM" ]]; then
+  n=\$(cat "$W/n.curl" 2>/dev/null || echo 0); echo \$((n+1)) > "$W/n.curl"
+  [[ \$n -ge 1 ]] && exit 22      # responde na 1ª conferência e deixa de responder depois do reinício
+  printf 'ok'; exit 0
+fi
+for h in \$FAKE_OK_HOSTS; do [[ "\$h" == "\$host" ]] && { printf 'ok'; exit 0; }; done
+exit 22
+EOS
+rm -f "$W/n.curl"
+printf '\n\n' | run $DOM >/dev/null; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && cmp -s "$CF" "$W/caddyfile.orig" && [[ "$(grep -c '^compose up -d' "$W/docker.log")" == "2" ]] && echo 0 || echo 1)" "servidor: o painel não volta depois do reinício: .env e Caddyfile restaurados"
+cat > "$W/bin/curl" <<EOS
+#!/usr/bin/env bash
+for a in "\$@"; do url="\$a"; done
+echo "\$*" >> "$W/curl.log"
+host="\${url#https://}"; host="\${host%%/*}"
+for h in \$FAKE_OK_HOSTS; do [[ "\$h" == "\$host" ]] && { printf 'ok'; exit 0; }; done
+exit 22
+EOS
+rm -f "$W/n.curl"
+
+echo "-- servidor: não dá para copiar os blocos"
+host_ambiente; cp .env "$W/env.orig"
+printf '{\n\temail teste@exemplo.com\n}\nexemplo.net {\n\trespond "oi"\n}\n' > "$CF"; cp "$CF" "$W/caddyfile.orig"
+out="$(printf '\n\n' | run $DOM)"; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && cmp -s "$CF" "$W/caddyfile.orig" && grep -q 'Não achei, no Caddyfile' <<<"$out" && ! grep -q '^compose up' "$W/docker.log" && echo 0 || echo 1)" "servidor: Caddyfile sem os endereços atuais: explica e não altera nada"
+host_ambiente; cp .env "$W/env.orig"
+printf '{$HS_HOST} {\n\treverse_proxy 127.0.0.1:8080\n}\n# vpn.%s.sslip.io hs.%s.sslip.io (só comentário)\n' "$IP" "$IP" > "$CF"; cp "$CF" "$W/caddyfile.orig"
+out="$(printf '\n\n' | run $DOM)"; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && cmp -s "$CF" "$W/caddyfile.orig" && echo 0 || echo 1)" "servidor: endereços só em comentário ou placeholder: não copia, não altera"
+host_ambiente; cp .env "$W/env.orig"
+out="$(printf '\n\n' | CADDYFILE="$W/nao-existe" run $DOM)"; rc=$?
+check "$([[ $rc -eq 1 ]] && cmp -s .env "$W/env.orig" && grep -q 'CADDYFILE=' <<<"$out" && echo 0 || echo 1)" "servidor: Caddyfile não encontrado: explica como indicar o caminho"
+unset FAKE_NO_CADDY CADDYFILE
+
+if [[ -n "$REAL_CADDY" ]]; then
+  echo "-- servidor: o Caddyfile resultante é válido para o Caddy de verdade"
+  export FAKE_NO_CADDY=1 CADDYFILE="$CF"
+  host_ambiente
+  printf '\n\n' | run $DOM >/dev/null
+  json="$("$REAL_CADDY" adapt --config "$CF" --adapter caddyfile 2>"$W/adapt2.err")"; rc=$?
+  check "$rc" "servidor: caddy adapt aceita o Caddyfile com os blocos acrescentados ($(head -c 120 "$W/adapt2.err" | tr '\n' ' '))"
+  for h in "vpn.$DOM" "hs.$DOM" "vpn.$IP.sslip.io" "hs.$IP.sslip.io" "outro.exemplo.net"; do
+    check "$(grep -q "\"$h\"" <<<"$json" && echo 0 || echo 1)" "servidor: o Caddy atende $h"
+  done
+  unset FAKE_NO_CADDY CADDYFILE
+fi
+export FAKE_OK_HOSTS="vpn.$DOM vpn.$IP.sslip.io"
+
 # ---------------------------------------------------------------------------------------------------------------------------
 echo "-- detalhes"
 novo_ambiente
@@ -165,14 +329,14 @@ novo_ambiente
 check "$([[ $rc -eq 2 ]] && echo 0 || echo 1)" "opção desconhecida: código 2"
 
 # ---------------------------------------------------------------------------------------------------------------------------
-if command -v caddy >/dev/null 2>&1; then
+if [[ -n "$REAL_CADDY" ]]; then
   echo "-- configuração do Caddy (caddy adapt)"
   novo_ambiente
   printf '\n\n' | run $DOM >/dev/null
   cfg="$W/Caddyfile.teste"
   sed "s#/etc/caddy/sites/#$W/repo/caddy/sites/#" caddy/Caddyfile > "$cfg"
   set -a; . ./.env; set +a
-  json="$(caddy adapt --config "$cfg" --adapter caddyfile 2>"$W/adapt.err")"; rc=$?
+  json="$("$REAL_CADDY" adapt --config "$cfg" --adapter caddyfile 2>"$W/adapt.err")"; rc=$?
   check "$rc" "caddy adapt aceita o Caddyfile com o arquivo de legado ($(head -c 120 "$W/adapt.err" | tr '\n' ' '))"
   for h in "vpn.$DOM" "hs.$DOM" "vpn.$IP.sslip.io" "hs.$IP.sslip.io"; do
     check "$(grep -q "\"$h\"" <<<"$json" && echo 0 || echo 1)" "o Caddy atende $h"
