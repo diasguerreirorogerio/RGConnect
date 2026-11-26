@@ -88,11 +88,19 @@ namespace RGConnectTray
                 rows.Controls.Add(Row(c));
             rows.ResumeLayout();
             FitRows();
+            ScrollToTop();
+        }
+
+        /// <summary>Volta a lista para o início. Precisa ser depois do layout: antes, o Windows rola de volta para o fim.</summary>
+        void ScrollToTop()
+        {
+            rows.AutoScrollPosition = new Point(0, 0);
+            if (IsHandleCreated) BeginInvoke(new Action(() => { rows.AutoScrollPosition = new Point(0, 0); }));
         }
 
         static int Rank(DiagLevel l) { return l == DiagLevel.Fail ? 0 : l == DiagLevel.Warn ? 1 : l == DiagLevel.Info ? 2 : 3; }
 
-        static string Glyph(DiagLevel l) { return l == DiagLevel.Ok ? "✔" : l == DiagLevel.Info ? "ℹ" : l == DiagLevel.Warn ? "⚠" : "✖"; }
+        static string Glyph(DiagLevel l) { return l == DiagLevel.Ok ? "✔" : l == DiagLevel.Info ? "●" : l == DiagLevel.Warn ? "⚠" : "✖"; }
 
         static Color Tint(DiagLevel l)
         {
