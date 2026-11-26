@@ -49,6 +49,20 @@ if [[ ! -f .env ]]; then
   cp .env.example .env
   read -r -p "IP público do VPS [179.66.139.189]: " ip; ip="${ip:-179.66.139.189}"
   read -r -p "E-mail para o Let's Encrypt: " email
+  # Domínio próprio é o recomendado: com sslip.io o IP faz parte do endereço, e trocar de IP exige reconectar todas as máquinas.
+  # Dá para fazer depois: sudo ./scripts/dominio-configurar.sh
+  read -r -p "Domínio próprio (ex.: exemplo.com.br; Enter usa sslip.io): " dom
+  dom="$(printf '%s' "$dom" | tr '[:upper:]' '[:lower:]')"
+  hs_host="hs.${ip}.sslip.io"; vpn_host="vpn.${ip}.sslip.io"
+  if [[ -n "$dom" ]]; then
+    if [[ "$dom" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$ && "$dom" != *sslip.io ]]; then
+      hs_host="hs.${dom}"; vpn_host="vpn.${dom}"
+      c_warn "Crie agora, no DNS do domínio, dois registros A apontando para ${ip}:  ${vpn_host}  e  ${hs_host}"
+      c_warn "(na Cloudflare, com a nuvem cinza). Sem isso o Caddy não consegue emitir os certificados."
+    else
+      c_warn "Domínio inválido: usando sslip.io. Depois, rode: sudo ./scripts/dominio-configurar.sh"
+    fi
+  fi
   while :; do
     read -r -s -p "Senha do administrador do painel (mín. 12 caracteres, sem aspas simples): " pw; echo
     if [[ ${#pw} -lt 12 ]]; then c_warn "Senha muito curta."; continue; fi
@@ -56,8 +70,8 @@ if [[ ! -f .env ]]; then
     break
   done
   sed -i "s|^PUBLIC_IP=.*|PUBLIC_IP=${ip}|" .env
-  sed -i "s|^HS_HOST=.*|HS_HOST=hs.${ip}.sslip.io|" .env
-  sed -i "s|^VPN_HOST=.*|VPN_HOST=vpn.${ip}.sslip.io|" .env
+  sed -i "s|^HS_HOST=.*|HS_HOST=${hs_host}|" .env
+  sed -i "s|^VPN_HOST=.*|VPN_HOST=${vpn_host}|" .env
   sed -i "s|^ACME_EMAIL=.*|ACME_EMAIL=${email}|" .env
   # Entre aspas simples, o docker compose não interpreta $ nem outros caracteres especiais.
   grep -v '^ADMIN_PASSWORD=' .env > .env.tmp

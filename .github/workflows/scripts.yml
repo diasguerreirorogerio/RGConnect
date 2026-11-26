@@ -13,9 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Instalar age, rclone e shellcheck
-        run: sudo apt-get update && sudo apt-get install -y age rclone shellcheck
+        run: sudo apt-get update && sudo apt-get install -y age rclone shellcheck caddy
       - name: shellcheck (avisos e erros)
-        run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/backup-verificar.sh scripts/restaurar.sh scripts/heartbeat.sh scripts/lib-ping.sh scripts/monitor-configurar.sh scripts/testes/backup-externo.test.sh scripts/testes/monitoramento.test.sh
+        run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/backup-verificar.sh scripts/restaurar.sh scripts/heartbeat.sh scripts/lib-ping.sh scripts/monitor-configurar.sh scripts/dominio-configurar.sh scripts/testes/backup-externo.test.sh scripts/testes/monitoramento.test.sh scripts/testes/dominio.test.sh
       - name: Sintaxe dos demais scripts
         run: bash -n scripts/diagnostico.sh && bash -n scripts/atualizar.sh && bash -n install.sh
       # Como root, igual ao uso no VPS (sudo): o configurar exige root e o restaurar faz chown para o usuário 1000.
@@ -23,3 +23,5 @@ jobs:
         run: sudo -E env "PATH=$PATH" ./scripts/testes/backup-externo.test.sh
       - name: Testes do monitoramento e da verificação do backup
         run: sudo -E env "PATH=$PATH" ./scripts/testes/monitoramento.test.sh
+      - name: Testes da troca para domínio próprio (inclui a validação da configuração do Caddy)
+        run: sudo -E env "PATH=$PATH" ./scripts/testes/dominio.test.sh
