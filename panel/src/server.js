@@ -7,6 +7,7 @@ import { openDb, audit } from './db.js';
 import { createNotifier, createMonitor, escHtml } from './notifier.js';
 import { createApprover, parseApproverIds } from './telegram-approval.js';
 import { searchAudit, auditActions, auditCsv } from './audit-search.js';
+import { createNoticeLog } from './notice-log.js';
 import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError } from './service.js';
@@ -36,6 +37,9 @@ export function createApp(opts = {}) {
   const sessions = createSessionStore(db, env.SESSION_SECRET);
   const users = createUserStore(db, { ownerUser: adminUser, ownerPassword: env.ADMIN_PASSWORD, ownerTotp: totpSecret });
   const notifier = opts.notifier || createNotifier({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID });
+  // histórico dos avisos do Telegram (o notifier avisa cada envio, falho ou não)
+  const noticeLog = createNoticeLog(db);
+  if (notifier.setListener) notifier.setListener((r) => noticeLog.record(r));
   const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS) });
   const monitor = createMonitor({ hs, db, notifier, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
 
@@ -160,7 +164,7 @@ export function createApp(opts = {}) {
       if (result.pending) {
         const kb = approver.keyboard(result.networkId, result.requestId);
         notifier.send(`🔔 <b>${escHtml(result.hostname)}</b> pediu para entrar na rede <b>${escHtml(result.network)}</b>.\n` +
-          (kb ? 'Aprove aqui ou em ' : 'Aprove em ') + `${publicUrl}/admin`, kb ? { replyMarkup: kb } : {});
+          (kb ? 'Aprove aqui ou em ' : 'Aprove em ') + `${publicUrl}/admin`, { kind: 'join_request', ...(kb ? { replyMarkup: kb } : {}) });
       }
       res.status(result.pending ? 202 : 200).json(result);
     } catch (e) {
@@ -380,11 +384,14 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   }));
   admin.get('/notifications', (req, res) => res.json({
-    telegram: notifier.enabled, telegramApproval: approver.enabled, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
+    telegram: notifier.enabled, telegramApproval: approver.enabled, telegramHealth: notifier.enabled ? noticeLog.health() : null, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
+  }));
+  admin.get('/notifications/history', adminOnly, (req, res) => res.json({
+    telegram: notifier.enabled, health: noticeLog.health(), rows: noticeLog.list(req.query.limit),
   }));
   admin.post('/notifications/test', adminOnly, wrap(async (req, res) => {
     if (!notifier.enabled) throw new UserError('Avisos pelo Telegram não configurados no .env.');
-    const ok = await notifier.send(`🧪 Teste de aviso do RGConnect (${escHtml(publicUrl)})`);
+    const ok = await notifier.send(`🧪 Teste de aviso do RGConnect (${escHtml(publicUrl)})`, { kind: 'teste' });
     if (!ok) throw new UserError('O Telegram recusou a mensagem. Confira o token e o chat id nos logs do painel.', 502);
     res.json({ ok: true });
   }));
@@ -423,7 +430,7 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, approver };
+  return { app, svc, db, monitor, notifier, approver, noticeLog };
 }
 
 // Execução direta: node src/server.js
@@ -448,6 +455,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (notifier.enabled) {
       console.log('Avisos pelo Telegram ativados.');
       monitor.start(60000);
+      // confere o token e a rede do Telegram de tempos em tempos (sem mandar mensagem), para notar que parou mesmo sem eventos
+      setTimeout(() => notifier.check(), 30e3).unref();
+      setInterval(() => notifier.check(), 6 * 3600e3).unref();
       if (approver.enabled) { console.log('Aprovação de pedidos pelo Telegram ativada.'); approver.start(); }
     }
   });

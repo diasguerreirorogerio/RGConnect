@@ -4,12 +4,23 @@
 
 export const escHtml = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
+/** Texto puro de uma mensagem HTML do Telegram (para o histórico). */
+export const plainText = (html) => String(html ?? '').replace(/<[^>]*>/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
 export function createNotifier({ token, chatId, fetchImpl = fetch, log = console }) {
   const enabled = !!(token && chatId);
   const sent = [];
+  let listener = null;
+  /** O painel registra aqui quem guarda o histórico: { kind, ok, text, error }. Nunca derruba um envio. */
+  const setListener = (fn) => { listener = fn; };
+  const record = (r) => { try { if (listener) listener(r); } catch (e) { log.error(`Histórico de avisos: ${e.message}`); } };
+  // o token nunca pode aparecer em mensagem de erro guardada
+  const scrub = (t) => (token ? String(t).split(token).join('***') : String(t));
 
-  async function send(html, { replyMarkup } = {}) {
+  async function send(html, { replyMarkup, kind = 'aviso' } = {}) {
     if (!enabled) return false;
+    const text = plainText(html);
     try {
       const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
@@ -23,12 +34,30 @@ export function createNotifier({ token, chatId, fetchImpl = fetch, log = console
       if (!res.ok) {
         const body = await res.text();
         log.error(`Telegram respondeu ${res.status}: ${body.slice(0, 200)}`);
+        let desc = body;
+        try { desc = JSON.parse(body).description || body; } catch { /* corpo que não é JSON */ }
+        record({ kind, ok: false, text, error: scrub(`HTTP ${res.status}: ${String(desc).slice(0, 160)}`) });
         return false;
       }
       sent.push(html);
+      record({ kind, ok: true, text });
       return true;
     } catch (e) {
       log.error(`Falha ao enviar aviso pelo Telegram: ${e.message}`);
+      record({ kind, ok: false, text, error: scrub(e.message).slice(0, 200) });
+      return false;
+    }
+  }
+
+  /** Confere que o token e a rede funcionam (getMe), sem mandar mensagem nenhuma ao chat. Entra no histórico. */
+  async function check() {
+    if (!enabled) return false;
+    try {
+      await call('getMe');
+      record({ kind: 'verificacao', ok: true, text: 'Conexão com o Telegram verificada' });
+      return true;
+    } catch (e) {
+      record({ kind: 'verificacao', ok: false, text: 'Conexão com o Telegram verificada', error: scrub(e.message).slice(0, 200) });
       return false;
     }
   }
@@ -52,7 +81,7 @@ export function createNotifier({ token, chatId, fetchImpl = fetch, log = console
     return data.result;
   }
 
-  return { enabled, send, call, sent, chatId };
+  return { enabled, send, call, check, setListener, sent, chatId };
 }
 
 /**
@@ -114,14 +143,14 @@ export function createMonitor({ hs, db, notifier, offlineMinutes = 10, now = () 
         s = { online, offlineSince: online ? null : t, alerted: !online };
         state.set(id, s);
         if (initialized) {
-          await notifier.send(`🖥️ <b>${escHtml(name)}</b> entrou na rede <b>${escHtml(net.display_name)}</b> (${escHtml(ip)})`);
+          await notifier.send(`🖥️ <b>${escHtml(name)}</b> entrou na rede <b>${escHtml(net.display_name)}</b> (${escHtml(ip)})`, { kind: 'maquina_nova' });
         }
         continue;
       }
 
       if (online) {
         if (s.alerted && net.notify_offline) {
-          await notifier.send(`✅ <b>${escHtml(name)}</b> (${escHtml(net.display_name)}) voltou a ficar online`);
+          await notifier.send(`✅ <b>${escHtml(name)}</b> (${escHtml(net.display_name)}) voltou a ficar online`, { kind: 'online' });
         }
         s.online = true; s.offlineSince = null; s.alerted = false;
       } else {
@@ -129,7 +158,7 @@ export function createMonitor({ hs, db, notifier, offlineMinutes = 10, now = () 
         const mins = Math.floor((t - s.offlineSince) / 60000);
         if (!s.alerted && net.notify_offline && mins >= offlineMinutes) {
           s.alerted = true;
-          await notifier.send(`⚠️ <b>${escHtml(name)}</b> (${escHtml(net.display_name)}) está offline há ${mins} min`);
+          await notifier.send(`⚠️ <b>${escHtml(name)}</b> (${escHtml(net.display_name)}) está offline há ${mins} min`, { kind: 'offline' });
         }
       }
     }
