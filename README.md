@@ -77,6 +77,8 @@ precisam ser reconectadas uma a uma. Com um domínio seu, trocar de IP é só mu
 sslip.io, o `dominio-configurar.sh` faz a troca **sem derrubar ninguém**: confere o DNS, mantém os endereços antigos funcionando, espera o painel responder no endereço
 novo e **volta sozinho ao que estava** se algo falhar. Passo a passo (registros A, Cloudflare, reconectar as máquinas antigas e trocar o IP depois) no
 [guia de operação](docs/OPERACAO.md#domínio-próprio-e-troca-de-ip).
+Funciona também quando o Caddy está instalado no próprio servidor (e não no `docker compose`): o script detecta isso, copia para os nomes novos os blocos que já existem
+no `/etc/caddy/Caddyfile` e só troca o `.env` depois que o Caddy responde pelos nomes novos.
 
 ```bash
 sudo ./scripts/dominio-configurar.sh seudominio.com.br
