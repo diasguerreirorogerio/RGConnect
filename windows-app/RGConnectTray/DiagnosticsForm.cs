@@ -39,7 +39,7 @@ namespace RGConnectTray
             top.Controls.Add(lblSummary);
             lblSummary.Location = new Point(16, 8);
 
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(12, 8, 12, 6) };
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 64, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(16, 12, 16, 16) };
             buttons.Controls.Add(btnClose);
             buttons.Controls.Add(btnCopy);
             buttons.Controls.Add(btnAgain);
