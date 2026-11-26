@@ -88,9 +88,19 @@ namespace RGConnectTray
         /// </summary>
         public static void ReportVersion(string panelUrl, string ip, string version)
         {
+            ReportVersion(panelUrl, ip, version, null);
+        }
+
+        /// <summary>
+        /// Com `health` (códigos curtos da verificação, como "dns" ou "servidor_antigo"), o painel mostra selos na lista de máquinas.
+        /// Lista vazia = "tudo certo"; null = não informa (o painel mantém o que tinha).
+        /// </summary>
+        public static void ReportVersion(string panelUrl, string ip, string version, IList<string> health)
+        {
             var body = new Dictionary<string, object>();
             body["ip"] = ip;
             body["version"] = version;
+            if (health != null) body["health"] = new List<string>(health);
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/report", body);
         }
 

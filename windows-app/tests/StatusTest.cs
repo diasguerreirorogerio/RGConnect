@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using RGConnectTray;
 
 // Testes do núcleo do app (rodam no Linux com: ./tests/run.sh)
@@ -73,6 +74,82 @@ static class StatusTest
         Check(!TailscaleClient.IsTrustedPublisher("CN=Evil Corp, OU=Tailscale Inc."), "OU recusado");
         Check(!TailscaleClient.IsTrustedPublisher("CN=Tailscale Inc.x, O=Evil"), "CN com sufixo recusado");
         Check(!TailscaleClient.IsTrustedPublisher("CN=Evil, L=Tailscale Inc."), "campo de cidade recusado");
+
+        // ---------- verificar esta máquina ----------
+        var viva = TailscaleClient.ParseStatus("{\"Version\":\"1.82.0\",\"BackendState\":\"Running\",\"Health\":[\"aviso um\",\"aviso dois\"],\"Self\":{\"HostName\":\"pc\",\"DNSName\":\"pc.rgconnect.internal.\",\"TailscaleIPs\":[\"100.64.0.3\"],\"UserID\":5}," +
+            "\"Peer\":{\"k1\":{\"ID\":\"7\",\"HostName\":\"a\",\"DNSName\":\"a.rgconnect.internal.\",\"Online\":true,\"CurAddr\":\"203.0.113.5:41641\",\"Relay\":\"\"}," +
+            "\"k2\":{\"ID\":\"8\",\"HostName\":\"b\",\"DNSName\":\"b.rgconnect.internal.\",\"Online\":true,\"CurAddr\":\"\",\"Relay\":\"sao\"}},\"User\":{\"5\":{\"LoginName\":\"nca\",\"DisplayName\":\"NCA\"}}}");
+        Check(viva.ClientVersion == "1.82.0" && viva.Health.Count == 2, "versão do cliente e avisos do Tailscale lidos");
+        Check(viva.Peers.Count == 2 && viva.Peers.Exists(p => p.Name == "a" && p.Direct) && viva.Peers.Exists(p => p.Name == "b" && !p.Direct && p.Relay == "sao"), "caminho direto x retransmissor por máquina");
+        Check(TailscaleClient.ParseControlUrl("{\n \"ControlURL\": \"https://hs.exemplo.tech/\",\n \"WantRunning\": true\n}") == "https://hs.exemplo.tech", "ControlURL lido (sem a barra final)");
+        Check(TailscaleClient.ParseControlUrl("") == "" && TailscaleClient.ParseControlUrl("erro qualquer") == "" && TailscaleClient.ParseControlUrl("{lixo") == "", "ControlURL ilegível vira vazio");
+
+        Func<Status, DiagInput> entrada = s => new DiagInput { St = s, AppVersion = "1.3.0", PanelUrl = "https://vpn.exemplo.tech", PanelChecked = true,
+            PanelLoginServer = "https://hs.exemplo.tech", ControlUrl = "https://hs.exemplo.tech", DnsOk = true, RdpEnabled = true, RdpListening = true, RdpFirewall = true };
+        Func<System.Collections.Generic.List<DiagCheck>, string, DiagCheck> acha = (l, t) => l.Find(c => c.Title.Contains(t));
+        var bem = viva; bem.Health = new System.Collections.Generic.List<string>(); bem.Peers.ForEach(p => p.Direct = true);
+
+        var ok = Diagnostics.Evaluate(entrada(bem));
+        Check(Diagnostics.Problems(ok) == 0 && Diagnostics.Codes(ok).Count == 0, "máquina saudável: nenhum problema e nenhum código para o painel");
+        Check(ok.TrueForAll(c => c.Level == DiagLevel.Ok), "máquina saudável: tudo verde");
+
+        var semTs = Diagnostics.Evaluate(new DiagInput { St = new Status { Installed = false }, AppVersion = "1.3.0" });
+        Check(acha(semTs, "não está instalado") != null && acha(semTs, "não está instalado").Level == DiagLevel.Fail && Diagnostics.Codes(semTs).Contains("sem_tailscale"), "sem Tailscale: falha com código");
+        var parado = Diagnostics.Evaluate(new DiagInput { St = new Status { Installed = true, ServiceOk = false, Error = "tailscaled parado" }, AppVersion = "1.3.0" });
+        Check(acha(parado, "serviço do Tailscale") != null && Diagnostics.Codes(parado).Contains("servico_parado"), "serviço parado: falha com código");
+
+        var antigo = entrada(bem); antigo.ControlUrl = "https://hs.179.66.139.189.sslip.io";
+        var rAntigo = Diagnostics.Evaluate(antigo);
+        Check(acha(rAntigo, "servidor de controle antigo") != null && Diagnostics.Codes(rAntigo).Contains("servidor_antigo") && Diagnostics.Problems(rAntigo) == 1, "servidor antigo: aviso com código (o caso da troca de domínio)");
+        antigo.ControlUrl = "HTTPS://HS.EXEMPLO.TECH:443/";
+        Check(Diagnostics.Problems(Diagnostics.Evaluate(antigo)) == 0, "mesmo servidor com maiúsculas, porta e barra: não é antigo");
+        antigo.ControlUrl = ""; antigo.PanelLoginServer = "";
+        Check(Diagnostics.Problems(Diagnostics.Evaluate(antigo)) == 0, "sem como comparar: não acusa nada");
+
+        var p401 = entrada(bem); p401.PanelError = "O servidor respondeu com erro 401."; p401.PanelLoginServer = "";
+        var rp = Diagnostics.Evaluate(p401);
+        var cp = acha(rp, "não alcança o painel");
+        Check(cp != null && cp.Level == DiagLevel.Fail && cp.Detail.Contains("401") && cp.Fix.Contains("vpn"), "painel com 401: explica que o endereço é o do servidor de controle");
+        Check(!Diagnostics.Codes(rp).Contains("painel"), "falha de painel não vira código (a máquina não conseguiria informar)");
+        var semNet = entrada(bem); semNet.PanelError = "Não foi possível falar com o servidor: sem conexão";
+        Check(acha(Diagnostics.Evaluate(semNet), "não alcança o painel").Detail.Contains("sem conexão"), "painel fora do alcance: mostra o motivo");
+
+        var indiretas = entrada(bem); bem.Peers.ForEach(p => p.Direct = false);
+        var rInd = Diagnostics.Evaluate(indiretas);
+        var ci = acha(rInd, "Conexão direta com 0 de 2");
+        Check(ci != null && ci.Level == DiagLevel.Info && Diagnostics.Problems(rInd) == 0, "sem caminho direto: só informa (é normal, não conta como problema)");
+        bem.Peers.ForEach(p => p.Direct = true);
+
+        var sick = entrada(bem); sick.St = new Status { Installed = true, ServiceOk = true, BackendState = "Running", SelfName = "pc", SelfDns = "pc.rgconnect.internal", SelfIPv4 = "100.64.0.3", Health = new System.Collections.Generic.List<string> { "x", "y" } };
+        sick.DnsOk = false;
+        var rSick = Diagnostics.Evaluate(sick);
+        Check(Diagnostics.Codes(rSick).Contains("tailscale_aviso") && Diagnostics.Codes(rSick).Contains("dns"), "avisos do Tailscale e DNS: viram códigos");
+        Check(acha(rSick, "informa 2 avisos") != null, "plural dos avisos do Tailscale");
+
+        var rdpOff = entrada(bem); rdpOff.RdpEnabled = false; rdpOff.RdpListening = null; rdpOff.RdpFirewall = null;
+        var rOff = Diagnostics.Evaluate(rdpOff);
+        Check(acha(rOff, "desligada neste PC").Level == DiagLevel.Info && Diagnostics.Problems(rOff) == 0 && Diagnostics.Codes(rOff).Contains("rdp_desligado"), "RDP desligado: informação (não é problema), com código para o painel");
+        var rdpPorta = entrada(bem); rdpPorta.RdpListening = false;
+        Check(Diagnostics.Codes(Diagnostics.Evaluate(rdpPorta)).Contains("rdp_porta") && Diagnostics.Problems(Diagnostics.Evaluate(rdpPorta)) == 1, "RDP ligado sem a porta 3389: aviso");
+        var rdpFw = entrada(bem); rdpFw.RdpFirewall = false;
+        Check(Diagnostics.Codes(Diagnostics.Evaluate(rdpFw)).Contains("rdp_firewall"), "RDP bloqueado no firewall: aviso");
+        var rdpNull = entrada(bem); rdpNull.RdpEnabled = null;
+        Check(Diagnostics.Problems(Diagnostics.Evaluate(rdpNull)) == 0 && acha(Diagnostics.Evaluate(rdpNull), "Não foi possível verificar") != null, "RDP não verificável: não acusa nada");
+        var rdpSemFw = entrada(bem); rdpSemFw.RdpFirewall = null;
+        Check(acha(Diagnostics.Evaluate(rdpSemFw), "pronta para receber").Detail.Contains("firewall não pôde"), "firewall não conferido é dito, sem acusar");
+
+        var velho = entrada(bem); velho.LatestVersion = "1.4.0";
+        Check(Diagnostics.Problems(Diagnostics.Evaluate(velho)) == 1 && acha(Diagnostics.Evaluate(velho), "versão nova") != null && Diagnostics.Codes(Diagnostics.Evaluate(velho)).Count == 0, "versão nova disponível: aviso, sem código (o painel já mostra)");
+        velho.LatestVersion = "1.3.0";
+        Check(Diagnostics.Problems(Diagnostics.Evaluate(velho)) == 0, "versão igual não é aviso");
+
+        var fora = Diagnostics.Evaluate(new DiagInput { St = new Status { Installed = true, ServiceOk = true, BackendState = "NeedsLogin" }, AppVersion = "1.3.0" });
+        Check(acha(fora, "fora de uma rede") != null && Diagnostics.Problems(fora) == 0 && acha(fora, "servidor de controle") == null, "fora de uma rede: só informa, sem checar servidor/DNS/conexões");
+
+        var rel = Diagnostics.Report(rSick, sick, new DateTime(2026, 11, 26, 14, 5, 0));
+        Check(rel.Contains("RGConnect 1.3.0") && rel.Contains("2026-11-26 14:05") && rel.Contains("[aviso]") && rel.Contains("Como corrigir:") && rel.Contains("100.64.0.3"), "relatório tem versão, data, máquina, itens e como corrigir");
+        Check(!rel.Contains("authkey") && !rel.Contains("senha") && !rel.Contains("convite"), "relatório não leva chave, senha nem convite");
+        Check(Diagnostics.Codes(rSick).Distinct().Count() == Diagnostics.Codes(rSick).Count, "códigos sem repetição");
         Console.WriteLine(fails == 0 ? "TODOS OS TESTES PASSARAM" : fails + " FALHA(S)");
         return fails == 0 ? 0 : 1;
     }

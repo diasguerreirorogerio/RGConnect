@@ -18,6 +18,7 @@ namespace RGConnectTray
         public event EventHandler ExitRequested;
         public event EventHandler RefreshRequested;
         public event EventHandler ShareLanRequested;
+        public event EventHandler DiagnosticsRequested;
         public event EventHandler UpdateRequested;
 
         public bool AllowClose;
@@ -33,6 +34,12 @@ namespace RGConnectTray
             Dock = DockStyle.Fill, Font = UI.Base, BorderStyle = BorderStyle.None, ShowItemToolTips = true,
         };
         readonly ToolStripStatusLabel statusText = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+        // aparece quando a verificação da máquina encontra algo; clicar abre "Verificar esta máquina"
+        readonly ToolStripStatusLabel statusWarn = new ToolStripStatusLabel
+        {
+            IsLink = true, Visible = false, LinkBehavior = LinkBehavior.HoverUnderline,
+            LinkColor = Color.FromArgb(0xb4, 0x5f, 0x06), ActiveLinkColor = Color.FromArgb(0xb4, 0x5f, 0x06), VisitedLinkColor = Color.FromArgb(0xb4, 0x5f, 0x06),
+        };
         readonly ToolStripMenuItem miToggle = new ToolStripMenuItem("Ligar");
         readonly ToolStripMenuItem miLeave = new ToolStripMenuItem("Sair da rede...");
         readonly ToolStripMenuItem miShare = new ToolStripMenuItem("Compartilhar a rede local desta máquina...");
@@ -66,6 +73,7 @@ namespace RGConnectTray
             var mFerr = new ToolStripMenuItem("Ferramentas");
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Atualizar lista", null, (s, e) => Raise(RefreshRequested)) { ShortcutKeys = Keys.F5 });
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => Raise(PanelRequested)));
+            mFerr.DropDownItems.Add(new ToolStripMenuItem("Verificar esta máquina...", null, (s, e) => Raise(DiagnosticsRequested)));
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Configurações...", null, (s, e) => Raise(SettingsRequested)));
             mFerr.DropDownItems.Add(new ToolStripMenuItem("Procurar atualização", null, (s, e) => Raise(UpdateRequested)));
             mFerr.DropDownItems.Add(new ToolStripSeparator());
@@ -120,6 +128,8 @@ namespace RGConnectTray
 
             var status = new StatusStrip { Font = UI.Small, SizingGrip = false };
             status.Items.Add(statusText);
+            status.Items.Add(statusWarn);
+            statusWarn.Click += (s, e) => Raise(DiagnosticsRequested);
 
             var sep = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = SystemColors.ControlLight };
             Controls.Add(list);
@@ -129,6 +139,13 @@ namespace RGConnectTray
             Controls.Add(status);
 
             Render(new Status());
+        }
+
+        /// <summary>Mostra, na barra de baixo, quantos pontos a verificação da máquina encontrou (0 esconde).</summary>
+        public void SetProblems(int n)
+        {
+            statusWarn.Visible = n > 0;
+            statusWarn.Text = "\u26A0 " + n + (n == 1 ? " problema" : " problemas") + ": clique para ver";
         }
 
         void Raise(EventHandler h) { if (h != null) h(this, EventArgs.Empty); }

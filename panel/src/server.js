@@ -176,13 +176,13 @@ export function createApp(opts = {}) {
     }
   }));
 
-  // O app Windows informa a própria versão (aparece na lista de máquinas). Responde sempre igual, para não
+  // O app Windows informa a própria versão e a saúde da máquina (aparecem na lista de máquinas). Responde sempre igual, para não
   // revelar quais IPs da VPN existem. Autodeclarado: só exibição.
   app.post('/api/app/report', wrap(async (req, res) => {
     const lim = reportLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
-    const { ip, version } = req.body || {};
-    await svc.recordAppVersion(ip, version);
+    const { ip, version, health } = req.body || {};
+    await svc.recordAppVersion(ip, version, health);
     res.json({ ok: true });
   }));
 
