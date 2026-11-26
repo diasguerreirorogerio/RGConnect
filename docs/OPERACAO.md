@@ -27,7 +27,10 @@ cd /opt/rgconnect
 
 1. `sudo ./install.sh` (README, "Instalação no VPS"). **Prefira informar um domínio próprio** quando ele perguntar (crie antes os dois registros A: veja [Domínio próprio e troca de IP](#domínio-próprio-e-troca-de-ip)); dá para fazer depois com `sudo ./scripts/dominio-configurar.sh`.
 2. **2FA do dono:** `sudo ./scripts/gerar-totp.sh`, cadastre no aplicativo autenticador e `sudo docker compose up -d panel`.
-3. Crie as redes no painel e uma conta para cada técnico (**Usuários**). Use a conta do dono só em emergência.
+3. Crie as redes no painel e uma conta para cada pessoa que opera o sistema (**Usuários**), **inclusive uma conta de administrador para você**,
+   marcando **Exigir código do aplicativo autenticador (2FA)**: o painel mostra o **QR code na tela** (gerado no seu navegador, sem passar por nenhum serviço de fora);
+   aponte o aplicativo do celular para ele. Assim o 2FA do dia a dia é configurado **sem acesso ao VPS**. A conta do **dono** (a do `.env`) fica como conta de
+   emergência: use-a só para criar as outras e quando o resto não funcionar. O 2FA do dono só se configura pelo terminal (passo 2).
 4. **Backup externo:** `sudo ./scripts/backup-configurar.sh`. A chave privada aparece **uma única vez**: guarde-a (veja [O que guardar fora do VPS](#o-que-guardar-fora-do-vps)).
 5. **Monitoramento:** crie dois checks num serviço de heartbeat (healthchecks.io, Uptime Kuma...): *VPS e painel* (período 5 min, tolerância 10) e
    *Backup diário* (período 1 dia, tolerância 6 h). Depois `sudo ./scripts/monitor-configurar.sh`.

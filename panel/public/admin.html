@@ -296,6 +296,18 @@
     <h2>Usuários do painel</h2>
     <p class="small muted"><b>Administrador</b> pode tudo. <b>Técnico</b> vê redes e máquinas, usa RDP e a busca, aprova pedidos
       de entrada e cria convites, mas não cria, altera ou exclui redes, não remove máquinas e não mexe em sub-redes.</p>
+    <div id="totpBox" class="notice hidden">
+      <b>Configure o autenticador de <span id="totpUser"></span></b> (Google Authenticator, Microsoft Authenticator, Authy...).
+      No celular, abra o aplicativo, escolha <b>ler QR code</b> e aponte para a imagem abaixo. Ela e o segredo <b>não serão mostrados de novo</b>.
+      <div id="totpQrWrap" class="hidden" style="margin:10px 0">
+        <div id="totpQr" role="img" aria-label="QR code do autenticador" style="display:inline-block;background:#fff;padding:8px;border-radius:8px;line-height:0"></div>
+        <div class="small muted">O QR code é gerado aqui no seu navegador: o segredo não passa por nenhum serviço externo.</div>
+      </div>
+      <label>Sem câmera? Escolha "inserir chave" no aplicativo e digite o segredo</label>
+      <div class="copy-wrap"><pre id="totpSecret"></pre><button type="button" class="small secondary" data-copy="totpSecret">Copiar</button></div>
+      <label>Link otpauth (só para quem prefere outro gerador de QR; não cole em sites)</label>
+      <div class="copy-wrap"><pre id="totpUri"></pre><button type="button" class="small secondary" data-copy="totpUri">Copiar</button></div>
+    </div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Usuário</th><th>Papel</th><th>2FA</th><th>Último acesso</th><th></th></tr></thead>
@@ -317,14 +329,6 @@
       <div id="userError" class="error hidden"></div>
       <div class="actions"><button type="submit">Criar usuário</button></div>
     </form>
-    <div id="totpBox" class="notice hidden">
-      <b>Configure o autenticador de <span id="totpUser"></span></b> (Google Authenticator, Microsoft Authenticator, Authy...).
-      No aplicativo, escolha "inserir chave" e digite o segredo abaixo. Ele não será mostrado de novo.
-      <label>Segredo</label>
-      <div class="copy-wrap"><pre id="totpSecret"></pre><button type="button" class="small secondary" data-copy="totpSecret">Copiar</button></div>
-      <label>Link (para gerar QR code, se preferir)</label>
-      <div class="copy-wrap"><pre id="totpUri"></pre><button type="button" class="small secondary" data-copy="totpUri">Copiar</button></div>
-    </div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
@@ -390,6 +394,7 @@
   </dialog>
 
   <script src="/static/common.js"></script>
+  <script src="/static/vendor/qrcode.js"></script>
   <script src="/static/admin.js"></script>
 </body>
 </html>

@@ -15,5 +15,8 @@
   },
   "dependencies": {
     "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0"
   }
 }
