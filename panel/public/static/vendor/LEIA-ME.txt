@@ -1,0 +1,8 @@
+qrcode.js: "QR Code Generator for JavaScript" (qrcode-generator 2.0.4, arquivo dist/qrcode.js sem alterações),
+Copyright (c) 2009 Kazuhiko Arase, licença MIT (http://www.opensource.org/licenses/mit-license.php; texto no cabeçalho do arquivo).
+Origem: https://www.npmjs.com/package/qrcode-generator
+sha256: 79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c
+
+Por que está dentro do painel e não em um CDN: o QR code leva o segredo do 2FA. Gerar no navegador, com um arquivo que vem do próprio painel,
+garante que o segredo nunca sai da máquina nem vai para um serviço de terceiros (e a política de segurança do painel só aceita scripts do próprio painel).
+Para atualizar: baixe outra versão do npm, troque o arquivo e o sha256 acima (o teste test/qr.test.js confere o hash e decodifica o QR gerado).

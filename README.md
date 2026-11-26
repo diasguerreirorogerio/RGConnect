@@ -84,6 +84,10 @@ sudo docker compose up -d panel
 
 Cadastre o segredo no Google Authenticator, Microsoft Authenticator ou similar. A partir daí o login pede o código.
 
+Esse comando é para a conta do **dono** (a do `.env`), que só se configura pelo terminal (com `qrencode` instalado ele também desenha o QR code ali).
+Para as **contas do painel** (em **Usuários**), o 2FA é configurado no próprio navegador: ao criar o usuário com a opção de 2FA, ou em **Redefinir 2FA**, o painel mostra o
+**QR code na tela**, gerado no seu navegador, sem enviar o segredo a nenhum serviço externo. O QR code e o segredo somem ao fechar o diálogo e não são mostrados de novo.
+
 ## Uso no dia a dia
 
 ### 1. Criar uma rede

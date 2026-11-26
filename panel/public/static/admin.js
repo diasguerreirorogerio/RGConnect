@@ -653,13 +653,38 @@
       </tr>`; }).join('');
   }
 
+  // QR code do autenticador, desenhado aqui no navegador (o segredo nunca vai para um serviço externo)
+  function drawQr(uri) {
+    try {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(uri);
+      qr.make();
+      $('#totpQr').innerHTML = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+      const svg = $('#totpQr svg');
+      if (svg) { svg.style.width = '220px'; svg.style.height = '220px'; svg.style.display = 'block'; }
+      show($('#totpQrWrap'), true);
+    } catch { show($('#totpQrWrap'), false); }   // sem QR, o segredo em texto continua valendo
+  }
+
+  function clearTotp() {
+    show($('#totpBox'), false);
+    $('#totpQr').innerHTML = '';
+    $('#totpSecret').textContent = '';
+    $('#totpUri').textContent = '';
+    show($('#totpQrWrap'), false);
+  }
+
   function showTotp(u) {
-    if (!u.totpSecret) { show($('#totpBox'), false); return; }
+    if (!u.totpSecret) { clearTotp(); return; }
     $('#totpUser').textContent = u.username;
     $('#totpSecret').textContent = u.totpSecret;
     $('#totpUri').textContent = u.totpUri;
+    drawQr(u.totpUri);
     show($('#totpBox'), true);
+    $('#totpBox').scrollIntoView({ block: 'nearest' });
   }
+  // fechar o diálogo apaga o QR e o segredo da tela
+  $('#dlgUsers').addEventListener('close', clearTotp);
 
   $('#btnUsers').addEventListener('click', async () => {
     try {

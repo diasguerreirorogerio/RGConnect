@@ -68,6 +68,7 @@ pre {
 }
 .copy-wrap { position: relative; }
 .copy-wrap button { position: absolute; top: 6px; right: 6px; }
+.copy-wrap pre { padding-right: 84px; }
 .error { color: var(--danger); font-weight: 600; margin-top: 10px; }
 .notice { background: var(--warn-bg); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
 .hidden { display: none !important; }
