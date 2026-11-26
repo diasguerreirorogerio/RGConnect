@@ -68,6 +68,18 @@ export function openDb(dataDir) {
       error TEXT NOT NULL DEFAULT ''
     );
 
+    -- Ligações entre redes: as máquinas da rede "de" podem iniciar conexões para a rede "para" (um sentido).
+    -- Nos dois sentidos são duas linhas.
+    CREATE TABLE IF NOT EXISTS network_links (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_id     INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+      to_id       INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+      created_by  TEXT NOT NULL DEFAULT '',
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (from_id, to_id),
+      CHECK (from_id <> to_id)
+    );
+
     CREATE TABLE IF NOT EXISTS audit_log (
       id      INTEGER PRIMARY KEY AUTOINCREMENT,
       ts      TEXT NOT NULL DEFAULT (datetime('now')),

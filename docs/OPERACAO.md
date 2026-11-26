@@ -156,6 +156,18 @@ Ninguém desativa, rebaixa nem remove a **própria** conta por ali (evita se tra
 
 ---
 
+## Ligar redes (técnico com poucos clientes, ou uma rede que precisa ver outra)
+
+Abra a rede, cartão **Ligações com outras redes**, **Ligar a outra rede**. Escolha quem inicia conexões:
+só uma das redes ou as duas. A política do Headscale é atualizada na hora.
+
+- Para o técnico que atende só alguns clientes: crie uma rede para ele e ligue-a, num sentido, a cada cliente.
+  Não marque essa rede como suporte (suporte alcança todas).
+- As máquinas das redes ligadas aparecem uma para a outra, com nome e IP. A conexão só pode ser iniciada no
+  sentido liberado, mas a lista de máquinas é vista dos dois lados. Isso é do Tailscale e não dá para esconder.
+- Para desfazer: **Remover** na linha da ligação. A rede volta ao isolamento.
+- Tudo fica no registro de atividades (`link_create`, `link_delete`) e vai para o Telegram.
+
 ## Atualizar com segurança
 
 ```bash

@@ -96,6 +96,24 @@
             </div>
           </div>
 
+          <div id="linksCard" class="card admin-only">
+            <div class="row" style="align-items:center">
+              <h2 style="margin:0">Ligações com outras redes</h2>
+              <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnLink" class="secondary small">Ligar a outra rede</button>
+              </div>
+            </div>
+            <p class="small muted">Sem ligação, esta rede fica isolada das outras. Uma ligação libera só o que você escolher, e não faz as redes virarem uma só.</p>
+            <div id="linkSupportNote" class="notice small hidden">Esta rede é de <b>suporte</b> e já inicia conexões para todas as redes. As ligações abaixo só valem para as redes que <b>não</b> são de suporte.</div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Quem inicia a conexão</th><th>Rede alcançada</th><th>Criada</th><th></th></tr></thead>
+                <tbody id="linkRows"></tbody>
+              </table>
+            </div>
+            <p id="noLinks" class="muted small hidden">Nenhuma ligação: esta rede está isolada.</p>
+          </div>
+
           <div class="card">
             <div class="row" style="align-items:center">
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
@@ -189,6 +207,26 @@
       <div id="inviteError" class="error hidden"></div>
       <div class="actions">
         <button type="submit" value="ok">Criar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgLink">
+    <form id="linkForm" method="dialog">
+      <h2>Ligar <span id="lkName"></span> a outra rede</h2>
+      <label for="lkOther">Outra rede</label>
+      <select id="lkOther"></select>
+      <label for="lkDir">Quem pode iniciar conexões</label>
+      <select id="lkDir"></select>
+      <div class="notice small">
+        <b>Atenção:</b> as máquinas das duas redes passam a aparecer uma para a outra, com nome e IP, mesmo quando a conexão só pode ser iniciada num sentido.
+        A rede que não inicia conexões só consegue responder às que recebe.
+      </div>
+      <label class="check"><input id="lkConfirm" type="checkbox"> Entendi e quero ligar estas redes</label>
+      <div id="linkError" class="error hidden"></div>
+      <div class="actions">
+        <button id="lkSave" type="submit" value="ok" disabled>Ligar</button>
         <button type="button" class="secondary" data-close>Cancelar</button>
       </div>
     </form>

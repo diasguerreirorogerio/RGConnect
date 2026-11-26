@@ -138,7 +138,7 @@
     $$('#netList li').forEach((li) => li.classList.toggle('active', current && Number(li.dataset.id) === current.id));
     if (searching()) { $('#search').value = ''; }
     updateDetailVisibility();
-    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); }
+    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); loadLinks(); }
   }
 
   function renderDetailHeader() {
@@ -192,6 +192,69 @@
   }
 
   $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); });
+
+  // ---------- ligações entre redes ----------
+  async function loadLinks() {
+    if (!current || !$('#linksCard')) return;
+    const id = current.id;
+    let all;
+    try { all = await api('GET', '/api/admin/links'); } catch (e) {
+      if (e.status === 403) return;   // técnico: o cartão nem aparece
+      if (await handleAuthError(e)) return;
+      $('#linkRows').innerHTML = `<tr><td colspan="4" class="error">${esc(e.message)}</td></tr>`;
+      return;
+    }
+    if (!current || current.id !== id) return;
+    const mine = all.filter((l) => l.from.id === id || l.to.id === id);
+    $('#linkRows').innerHTML = mine.map((l) => `
+      <tr>
+        <td>${esc(l.from.displayName)}${l.from.id === id ? ' <span class="badge">esta rede</span>' : ''}</td>
+        <td>${esc(l.to.displayName)}${l.to.id === id ? ' <span class="badge">esta rede</span>' : ''}</td>
+        <td class="small">${esc(fmtAgo(String(l.createdAt).replace(" ", "T") + "Z"))}${l.createdBy ? ` · ${esc(l.createdBy)}` : ''}</td>
+        <td><div class="row-actions"><button class="small danger" data-unlink="${l.id}" data-desc="${esc(l.from.displayName)} → ${esc(l.to.displayName)}">Remover</button></div></td>
+      </tr>`).join('');
+    show($('#noLinks'), mine.length === 0);
+    show($('#linkSupportNote'), !!current.isSupport);
+  }
+  $('#linkRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-unlink]');
+    if (!b) return;
+    if (!confirm(`Remover a ligação ${b.dataset.desc}?\nAs duas redes voltam a ficar isoladas nesse sentido.`)) return;
+    try { await api('DELETE', `/api/admin/links/${encodeURIComponent(b.dataset.unlink)}`); loadLinks(); } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+  function updateLinkDirs() {
+    const other = networks.find((n) => String(n.id) === $('#lkOther').value);
+    if (!other) { $('#lkDir').innerHTML = ''; return; }
+    $('#lkDir').innerHTML = [
+      ['out', `Só ${current.displayName} inicia conexões para ${other.displayName}`],
+      ['in', `Só ${other.displayName} inicia conexões para ${current.displayName}`],
+      ['both', 'As duas redes iniciam conexões uma para a outra'],
+    ].map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
+  }
+  $('#btnLink').addEventListener('click', () => {
+    const others = networks.filter((n) => n.id !== current.id);
+    $('#lkName').textContent = current.displayName;
+    showErr($('#linkError'), null);
+    $('#lkConfirm').checked = false;
+    $('#lkSave').disabled = true;
+    $('#lkOther').innerHTML = others.map((n) => `<option value="${n.id}">${esc(n.displayName)}${n.isSupport ? ' (suporte)' : ''}</option>`).join('');
+    updateLinkDirs();
+    if (!others.length) { showErr($('#linkError'), new Error('Crie outra rede para poder ligá-las.')); }
+    $('#dlgLink').showModal();
+  });
+  $('#lkOther').addEventListener('change', updateLinkDirs);
+  $('#lkConfirm').addEventListener('change', () => { $('#lkSave').disabled = !$('#lkConfirm').checked || !$('#lkOther').value; });
+  $('#linkForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const other = Number($('#lkOther').value);
+    const dir = $('#lkDir').value;
+    const body = dir === 'in' ? { fromId: other, toId: current.id } : { fromId: current.id, toId: other, both: dir === 'both' };
+    try {
+      await api('POST', '/api/admin/links', body);
+      $('#dlgLink').close();
+      loadLinks();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#linkError'), e); }
+  });
 
   // ---------- limpeza de máquinas antigas ----------
   let staleList = [];
@@ -769,7 +832,7 @@
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',
-    route_add: 'Sub-rede adicionada', route_approve: 'Sub-rede aprovada', route_remove: 'Sub-rede removida',
+    link_create: 'Redes ligadas', link_delete: 'Ligação removida', route_add: 'Sub-rede adicionada', route_approve: 'Sub-rede aprovada', route_remove: 'Sub-rede removida',
   };
 
   // ---------- registro de atividades: filtros, "carregar mais" e exportação ----------
