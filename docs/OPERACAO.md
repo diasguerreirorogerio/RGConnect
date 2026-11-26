@@ -171,6 +171,18 @@ só uma das redes ou as duas. A política do Headscale é atualizada na hora.
 - Para desfazer: **Remover** na linha da ligação. A rede volta ao isolamento.
 - Tudo fica no registro de atividades (`link_create`, `link_delete`) e vai para o Telegram.
 
+## Saúde das máquinas (selos na lista de membros)
+
+O app Windows (1.3.0 ou mais novo) confere a própria máquina a cada hora (**Ferramentas > Verificar esta máquina**) e informa ao painel um resumo.
+Na lista de membros de cada rede aparecem selos como **⚠ usa o servidor antigo**, **⚠ nomes não resolvem** ou **⚠ RDP bloqueado no firewall**
+(passe o mouse para ver o que fazer), e um aviso acima da lista com as máquinas afetadas.
+
+- **Serve de pista, não de prova:** quem informa é a própria máquina. Não decide acesso a nada.
+- Só aparece para máquinas com o app aberto e atualizado, e some se a máquina ficar mais de 48 h sem informar.
+- Depois de trocar de domínio, **"usa o servidor antigo"** lista quem ainda não saiu e entrou na rede de novo. Quando nenhuma máquina tiver esse selo,
+  dá para apagar os endereços antigos com segurança.
+- "RDP desligado" é só informação (aparece em cinza): só importa para máquinas que precisam receber acesso remoto.
+
 ## Atualizar com segurança
 
 ```bash

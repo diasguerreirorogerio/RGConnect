@@ -80,6 +80,30 @@ export function toMemberDto(node, magicDomain) {
 
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 
+/**
+ * Saúde que o app Windows informa junto com a versão. É autodeclarada e só serve para exibir selos na lista de máquinas:
+ * nunca vira decisão de acesso. Código que o painel não conhece é ignorado (apps mais novos que o painel).
+ */
+export const HEALTH_CODES = {
+  sem_tailscale: { level: 'fail', label: 'Tailscale não instalado', hint: 'O app instala sozinho ao entrar em uma rede.' },
+  servico_parado: { level: 'fail', label: 'serviço do Tailscale parado', hint: 'Reiniciar o computador ou iniciar o serviço "Tailscale" no Windows.' },
+  servidor_antigo: { level: 'warn', label: 'usa o servidor antigo', hint: 'Está conectada pelo endereço antigo do servidor de controle. No app: Rede > Sair da rede e entrar de novo.' },
+  tailscale_aviso: { level: 'warn', label: 'aviso do Tailscale', hint: 'O cliente Tailscale da máquina informa um problema. Abra o app e use Ferramentas > Verificar esta máquina.' },
+  dns: { level: 'warn', label: 'nomes não resolvem', hint: 'Os nomes das máquinas (.rgconnect.internal) não resolvem nela. Use o IP, ou saia da rede e entre de novo.' },
+  rdp_porta: { level: 'warn', label: 'RDP sem porta', hint: 'A Área de Trabalho Remota está ligada, mas a porta 3389 não está escutando.' },
+  rdp_firewall: { level: 'warn', label: 'RDP bloqueado no firewall', hint: 'O firewall do Windows não libera a Área de Trabalho Remota.' },
+  rdp_desligado: { level: 'info', label: 'RDP desligado', hint: 'A Área de Trabalho Remota está desligada nesta máquina. Só importa se for preciso acessá-la por RDP.' },
+};
+const HEALTH_ORDER = { fail: 0, warn: 1, info: 2 };
+const HEALTH_MAX_AGE_MS = 48 * 3600e3;
+const HEALTH_MAX_ITEMS = 16;
+
+/** Só códigos conhecidos, sem repetir. `undefined`/não-lista = "não informou" (mantém o que havia). */
+export function cleanHealth(raw) {
+  if (!Array.isArray(raw)) return null;
+  return [...new Set(raw.slice(0, HEALTH_MAX_ITEMS).map(String).filter((c) => Object.hasOwn(HEALTH_CODES, c)))];
+}
+
 /** Compara versões 1.2.3: negativo se a < b, 0 se iguais, positivo se a > b. */
 export function compareVersions(a, b) {
   const pa = String(a).split('.').map(Number);
@@ -288,24 +312,34 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
    * O app informa a própria versão (e o IP dele na VPN). É autodeclarado e só serve para exibir "desatualizado":
    * sem prova de que quem escreve é a máquina, nunca vira decisão de acesso. Só grava se o IP é de uma máquina conhecida.
    */
-  async function recordAppVersion(ip, version) {
+  async function recordAppVersion(ip, version, health) {
     if (!VERSION_RE.test(String(version || ''))) throw new UserError('Versão inválida.');
     const nodes = await hs.listNodes();
     const known = nodes.some((x) => (x.ipAddresses || []).includes(String(ip)));
     if (!known) return false;
+    // sem `health` no pedido (app antigo), o que já estava gravado é mantido; lista vazia limpa
+    const clean = cleanHealth(health);
+    const healthJson = clean ? JSON.stringify(clean) : null;
     db.prepare(`
-      INSERT INTO app_versions (ip, version, reported_at) VALUES (?, ?, datetime('now'))
-      ON CONFLICT(ip) DO UPDATE SET version = excluded.version, reported_at = excluded.reported_at
-    `).run(String(ip), String(version));
+      INSERT INTO app_versions (ip, version, reported_at, health) VALUES (?, ?, datetime('now'), COALESCE(?, '[]'))
+      ON CONFLICT(ip) DO UPDATE SET version = excluded.version, reported_at = excluded.reported_at, health = COALESCE(?, app_versions.health)
+    `).run(String(ip), String(version), healthJson, healthJson);
     db.prepare("DELETE FROM app_versions WHERE reported_at < datetime('now', '-120 days')").run();
     return true;
   }
 
   function withAppVersion(dto) {
-    const row = dto.ipv4 ? db.prepare('SELECT version, reported_at FROM app_versions WHERE ip = ?').get(dto.ipv4) : null;
+    const row = dto.ipv4 ? db.prepare('SELECT version, reported_at, health FROM app_versions WHERE ip = ?').get(dto.ipv4) : null;
     const current = currentAppVersion();
+    // informação velha (máquina sem abrir o app há mais de 48 h) não vira selo: não dá para saber se ainda vale
+    const fresh = row && Date.now() - Date.parse(row.reported_at.replace(' ', 'T') + 'Z') < HEALTH_MAX_AGE_MS;
+    let codes = [];
+    if (fresh) { try { codes = cleanHealth(JSON.parse(row.health)) || []; } catch { codes = []; } }
+    const health = codes.map((code) => ({ code, ...HEALTH_CODES[code] }))
+      .sort((a, b) => HEALTH_ORDER[a.level] - HEALTH_ORDER[b.level]);
     return {
       ...dto,
+      health,
       appVersion: row ? row.version : null,
       appReportedAt: row ? row.reported_at.replace(' ', 'T') + 'Z' : null,
       appOutdated: !!(row && current && compareVersions(row.version, current) < 0),

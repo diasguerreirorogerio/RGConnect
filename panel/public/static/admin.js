@@ -172,7 +172,8 @@
           <br><code class="muted small" title="nome na rede">${esc(m.fqdn)}</code>
           ${m.routes.filter((r) => r.approved).map((r) => `<br><span class="badge" title="sub-rede">${esc(r.cidr)}${r.mode === 'via' ? ' · 4via6' : ''}</span>`).join('')}
           ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}
-          ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}</td>
+          ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}
+          ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
@@ -189,6 +190,11 @@
       ? `${old.length} máquina(s) com o app RGConnect desatualizado (versão atual: ${old[0].appLatest}): ${old.map((m) => m.name).join(', ')}. O app confere sozinho a cada 6 horas e se atualiza quando está ligado.`
       : '';
     show($('#outdatedNotice'), old.length > 0);
+    const sick = list.filter((m) => (m.health || []).some((h) => h.level !== 'info'));
+    $('#healthNotice').textContent = sick.length
+      ? `${sick.length} máquina(s) com problema informado pelo app: ${sick.map((m) => m.name).join(', ')}. Passe o mouse sobre o selo para ver o que fazer. Quem informa é a própria máquina: serve de pista, não de prova.`
+      : '';
+    show($('#healthNotice'), sick.length > 0);
   }
 
   $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); });

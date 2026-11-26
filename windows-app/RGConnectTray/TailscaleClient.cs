@@ -19,6 +19,8 @@ namespace RGConnectTray
         public bool Online;
         public DateTime? LastSeen;
         public string UserId;
+        public bool Direct;        // há caminho direto (sem passar pelo servidor retransmissor)
+        public string Relay = "";  // região do retransmissor em uso, se houver
         public List<string> Routes = new List<string>();   // sub-redes servidas por esta máquina
     }
 
@@ -34,6 +36,8 @@ namespace RGConnectTray
         public string NetworkName = "";
         public string NetworkDisplay = "";
         public string Error = "";
+        public string ClientVersion = "";                  // versão do cliente Tailscale
+        public List<string> Health = new List<string>();   // avisos do próprio Tailscale
         public List<Peer> Peers = new List<Peer>();
 
         public bool Connected { get { return BackendState == "Running"; } }
@@ -80,6 +84,24 @@ namespace RGConnectTray
             return ParseStatus(r.Output);
         }
 
+        /// <summary>Servidor de controle em que o Tailscale desta máquina está conectado ("" se não deu para ler).</summary>
+        public static string GetControlUrl()
+        {
+            var exe = ExePath;
+            if (exe == null) return "";
+            return ParseControlUrl(Run(exe, "debug prefs", 8000).Output);
+        }
+
+        /// <summary>Lê o campo ControlURL da saída de "tailscale debug prefs".</summary>
+        public static string ParseControlUrl(string text)
+        {
+            text = text ?? "";
+            int brace = text.IndexOf('{');
+            if (brace < 0) return "";
+            try { return Json.Str(Json.Parse(text.Substring(brace)), "ControlURL").TrimEnd('/'); }
+            catch (Exception) { return ""; }
+        }
+
         /// <summary>Interpreta a saída de "tailscale status --json".</summary>
         public static Status ParseStatus(string text)
         {
@@ -98,6 +120,8 @@ namespace RGConnectTray
             catch (Exception e) { st.Error = e.Message; return st; }
 
             st.BackendState = Json.Str(d, "BackendState");
+            st.ClientVersion = Json.Str(d, "Version");
+            st.Health = Json.StrList(d, "Health");
             var self = Json.Obj(d, "Self");
             string selfUserId = "";
             if (self != null)
@@ -138,6 +162,8 @@ namespace RGConnectTray
                         OS = Json.Str(p, "OS"),
                         Online = Json.Bool(p, "Online"),
                         UserId = Json.Str(p, "UserID"),
+                        Direct = Json.Str(p, "CurAddr").Length > 0,
+                        Relay = Json.Str(p, "Relay"),
                     };
                     foreach (var r in Json.StrList(p, "PrimaryRoutes"))
                         if (r != "0.0.0.0/0" && r != "::/0") peer.Routes.Add(r);

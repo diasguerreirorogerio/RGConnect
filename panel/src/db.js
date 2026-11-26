@@ -98,6 +98,11 @@ export function openDb(dataDir) {
   if (!cols.includes('notify_offline')) {
     db.exec('ALTER TABLE networks ADD COLUMN notify_offline INTEGER NOT NULL DEFAULT 0');
   }
+  const verCols = db.prepare('PRAGMA table_info(app_versions)').all().map((c) => c.name);
+  if (!verCols.includes('health')) {
+    // lista JSON de códigos de saúde que o app informou (só exibição)
+    db.exec("ALTER TABLE app_versions ADD COLUMN health TEXT NOT NULL DEFAULT '[]'");
+  }
   const linkCols = db.prepare('PRAGMA table_info(network_links)').all().map((c) => c.name);
   if (!linkCols.includes('machines')) {
     // '' = todas as máquinas da rede de origem; senão, lista JSON com os ids das máquinas que podem iniciar conexões

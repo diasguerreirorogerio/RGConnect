@@ -25,6 +25,12 @@ namespace RGConnectTray
         readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer { Interval = 6 * 3600 * 1000 };
         UpdateInfo availableUpdate;
         bool balloonIsUpdate;
+        bool balloonIsDiag;
+        DiagnosticsForm diagForm;
+        int diagRunning;
+        string diagNotifiedSig = "";          // problemas que já foram avisados na bandeja (para não repetir o aviso)
+        readonly System.Windows.Forms.Timer diagTimer = new System.Windows.Forms.Timer { Interval = 60 * 60 * 1000 };
+        bool wasConnected;
         readonly Dictionary<IconState, System.Drawing.Icon> icons = new Dictionary<IconState, System.Drawing.Icon>();
         readonly SynchronizationContext ui;
 
@@ -50,6 +56,7 @@ namespace RGConnectTray
             main.ExitRequested += (s, e) => ExitApp();
             main.RefreshRequested += (s, e) => Refresh();
             main.ShareLanRequested += (s, e) => ShareLan();
+            main.DiagnosticsRequested += (s, e) => ShowDiagnostics();
             // cria o handle da janela para podermos usar BeginInvoke mesmo com ela escondida
             var h = main.Handle;
             ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -61,6 +68,7 @@ namespace RGConnectTray
             menu.Items.Add(miToggle);
             menu.Items.Add(new ToolStripMenuItem("Entrar em uma rede...", null, (s, e) => Join(null)));
             menu.Items.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => OpenPanel()));
+            menu.Items.Add(new ToolStripMenuItem("Verificar esta máquina...", null, (s, e) => ShowDiagnostics()));
             menu.Items.Add(miUpdate);
             miUpdate.Click += (s, e) => ApplyUpdate();
             menu.Items.Add(new ToolStripSeparator());
@@ -75,7 +83,7 @@ namespace RGConnectTray
                 ContextMenuStrip = menu,
             };
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
-            tray.BalloonTipClicked += (s, e) => { if (balloonIsUpdate) ApplyUpdate(); else ShowMain(); };
+            tray.BalloonTipClicked += (s, e) => { if (balloonIsUpdate) ApplyUpdate(); else if (balloonIsDiag) ShowDiagnostics(); else ShowMain(); };
             main.UpdateRequested += (s, e) => CheckUpdate(true);
 
             // Procura atualização 1 minuto depois de abrir e a cada 6 horas.
@@ -85,6 +93,13 @@ namespace RGConnectTray
             updateTimer.Tick += (s, e) => CheckUpdate(false);
             updateTimer.Start();
 
+            // Verifica a máquina 30 segundos depois de abrir e a cada hora (e logo depois de entrar na rede ou mudar as configurações).
+            var firstDiag = new System.Windows.Forms.Timer { Interval = 30 * 1000 };
+            firstDiag.Tick += (s, e) => { firstDiag.Stop(); firstDiag.Dispose(); RunDiagnostics(false); };
+            firstDiag.Start();
+            diagTimer.Tick += (s, e) => RunDiagnostics(false);
+            diagTimer.Start();
+
             timer = new System.Windows.Forms.Timer { Interval = 5000 };
             timer.Tick += (s, e) => Refresh();
             timer.Start();
@@ -92,7 +107,10 @@ namespace RGConnectTray
 
             if (!startMinimized) ShowMain();
             if (justUpdated)
+            {
+                balloonIsUpdate = false; balloonIsDiag = false;
                 tray.ShowBalloonTip(5000, "RGConnect", "Atualizado para a versão " + AppInfo.Version + ".", ToolTipIcon.Info);
+            }
             if (!string.IsNullOrEmpty(invite)) main.BeginInvoke(new Action(() => Join(invite)));
             else if (cfg.EmbeddedInvite.Length > 0) pendingInvite = cfg.EmbeddedInvite;
         }
@@ -139,6 +157,8 @@ namespace RGConnectTray
 
             NotifyChanges(st);
             MaybeReportVersion(st);
+            if (st.Connected && !wasConnected) DiagnoseSoon();
+            wasConnected = st.Connected;
 
             // App baixado por um link de convite: se a máquina ainda não está em nenhuma rede, já abre a entrada.
             if (pendingInvite != null)
@@ -170,6 +190,86 @@ namespace RGConnectTray
             });
         }
 
+        // ---------- verificar esta máquina ----------
+
+        /// <summary>Verifica a máquina em poucos segundos (dá tempo de a conexão se firmar).</summary>
+        void DiagnoseSoon()
+        {
+            var t = new System.Windows.Forms.Timer { Interval = 15 * 1000 };
+            t.Tick += (s, e) => { t.Stop(); t.Dispose(); RunDiagnostics(false); };
+            t.Start();
+        }
+
+        void ShowDiagnostics()
+        {
+            if (diagForm == null || diagForm.IsDisposed)
+            {
+                diagForm = new DiagnosticsForm();
+                diagForm.RerunRequested += (s, e) => RunDiagnostics(true);
+            }
+            if (!diagForm.Visible) { if (main.Visible) diagForm.Show(main); else diagForm.Show(); }
+            diagForm.WindowState = FormWindowState.Normal;
+            diagForm.Activate();
+            diagForm.SetBusy();
+            RunDiagnostics(true);
+        }
+
+        /// <summary>
+        /// Lê a configuração da máquina em segundo plano. Manual: mostra o resultado na janela. Automática (a cada hora):
+        /// atualiza o aviso na barra, avisa na bandeja quando surge um problema novo e informa o painel (selos na lista de máquinas).
+        /// </summary>
+        void RunDiagnostics(bool manual)
+        {
+            if (Interlocked.Exchange(ref diagRunning, 1) == 1) return;
+            Task.Run(() =>
+            {
+                DiagInput input = null;
+                List<DiagCheck> checks = null;
+                try
+                {
+                    Status st;
+                    try { st = TailscaleClient.GetStatus(); }
+                    catch (Exception e) { st = new Status { Installed = TailscaleClient.IsInstalled, Error = e.Message }; }
+                    input = Diagnostics.Collect(cfg, st);
+                    checks = Diagnostics.Evaluate(input);
+
+                    // informa o painel: só é pista para quem administra (autodeclarado)
+                    if (st.Connected && !string.IsNullOrEmpty(st.SelfIPv4) && !string.IsNullOrEmpty(cfg.PanelUrl))
+                    {
+                        try
+                        {
+                            PanelApi.ReportVersion(cfg.PanelUrl, st.SelfIPv4, AppInfo.Version, Diagnostics.Codes(checks));
+                            Interlocked.Exchange(ref nextReportTicks, DateTime.UtcNow.AddMinutes(360).Ticks);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                catch (Exception) { }
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref diagRunning, 0);
+                    if (checks == null)
+                    {
+                        if (diagForm != null && !diagForm.IsDisposed && diagForm.Visible) diagForm.ShowResult(new List<DiagCheck>(), "");
+                        return;
+                    }
+                    int problems = Diagnostics.Problems(checks);
+                    main.SetProblems(problems);
+                    if (diagForm != null && !diagForm.IsDisposed && diagForm.Visible)
+                        diagForm.ShowResult(checks, Diagnostics.Report(checks, input, DateTime.Now));
+                    // aviso na bandeja só quando o conjunto de problemas muda (não repete a cada hora)
+                    var sig = string.Join(",", checks.Where(c => c.Level == DiagLevel.Warn || c.Level == DiagLevel.Fail).Select(c => c.Title).OrderBy(x => x));
+                    if (!manual && problems > 0 && sig != diagNotifiedSig)
+                    {
+                        balloonIsUpdate = false; balloonIsDiag = true;
+                        tray.ShowBalloonTip(8000, "RGConnect",
+                            problems + (problems == 1 ? " problema" : " problemas") + " nesta máquina. Clique aqui para ver.", ToolTipIcon.Warning);
+                    }
+                    diagNotifiedSig = sig;
+                }, null);
+            });
+        }
+
         void NotifyChanges(Status st)
         {
             var now = st.Connected ? st.Peers.ToDictionary(p => p.Id, p => p.Online) : null;
@@ -182,7 +282,7 @@ namespace RGConnectTray
                 if (wentOffline.Count > 0) parts.Add("Offline: " + string.Join(", ", wentOffline.Select(p => p.Name).Take(5)));
                 if (parts.Count > 0)
                 {
-                    balloonIsUpdate = false;
+                    balloonIsUpdate = false; balloonIsDiag = false;
                     tray.ShowBalloonTip(4000, "RGConnect", string.Join("\n", parts), ToolTipIcon.None);
                 }
             }
@@ -314,10 +414,12 @@ namespace RGConnectTray
                             Error("O cliente retornou erro ao conectar:\n" + result.Item2.Output);
                             return;
                         }
+                        balloonIsUpdate = false; balloonIsDiag = false;
                         tray.ShowBalloonTip(5000, "RGConnect",
                             "Conectado à rede \"" + result.Item1.Network + "\" como " + result.Item1.Hostname + ".", ToolTipIcon.Info);
                         lastOnline = null;
                         Refresh();
+                        DiagnoseSoon();
                         return;
                     }
                     catch (PanelException e)
@@ -387,7 +489,7 @@ namespace RGConnectTray
                     if (info != null)
                     {
                         miUpdate.Text = "Atualizar para a versão " + info.Version;
-                        balloonIsUpdate = true;
+                        balloonIsUpdate = true; balloonIsDiag = false;
                         tray.ShowBalloonTip(8000, "RGConnect", "Versão " + info.Version + " disponível. Clique aqui para atualizar.", ToolTipIcon.Info);
                         if (manual) ApplyUpdate();
                     }
@@ -498,6 +600,7 @@ namespace RGConnectTray
                 cfg.NotifyPeers = f.Notify.Checked;
                 cfg.Save();
                 SetStartup(f.Startup.Checked);
+                DiagnoseSoon();
             }
         }
 
@@ -528,6 +631,7 @@ namespace RGConnectTray
         {
             timer.Stop();
             updateTimer.Stop();
+            diagTimer.Stop();
             tray.Visible = false;
             main.AllowClose = true;
             main.Close();

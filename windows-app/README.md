@@ -18,6 +18,13 @@ Aplicativo no estilo do Hamachi que fica perto do relógio do Windows.
 - **Atualização automática**: o app consulta o painel 1 minuto depois de abrir e a cada 6 horas. Quando há versão nova,
   mostra um aviso na bandeja; um clique baixa, confere o hash e reabre na versão nova, sem derrubar a conexão.
   Também dá para procurar em **Ferramentas > Procurar atualização**.
+- **Ferramentas > Verificar esta máquina**: confere o Tailscale (instalado e rodando), a rede, **qual servidor de controle a máquina usa**
+  (avisa quem ficou no endereço antigo depois da troca de domínio), se o painel responde (explica o erro 401 de quem pôs o endereço do servidor
+  de controle em Configurações), se há caminho direto até as outras máquinas, o DNS dos nomes e a **Área de Trabalho Remota** (ligada, porta 3389
+  e firewall). Cada item diz como corrigir; **Copiar relatório** gera um texto para o suporte (sem chaves nem senhas). Só lê, nunca altera a máquina.
+  Roda sozinha 30 s depois de abrir, a cada hora e depois de entrar na rede ou mudar as configurações: se achar algo, aparece
+  "⚠ N problemas: clique para ver" na barra de baixo e um aviso na bandeja (uma vez por conjunto de problemas).
+  O resultado resumido (códigos como `servidor_antigo` ou `dns`) vai para o painel, que mostra selos na lista de máquinas.
 - Na primeira vez, instala o cliente Tailscale sozinho (pede confirmação do Windows).
 - Instala a si mesmo em `%LOCALAPPDATA%\Programs\RGConnect`, cria atalho no menu Iniciar e inicia com o Windows.
   Não precisa de administrador para isso. As ações de rede (ligar, desligar, entrar, sair) pedem a confirmação do Windows.
@@ -76,6 +83,8 @@ Os apps instalados percebem a versão nova sozinhos em até 6 horas.
 | `SelfInstall.cs` | Cópia para `%LOCALAPPDATA%\Programs\RGConnect` e atalho no menu Iniciar |
 | `Icons.cs` | Ícones desenhados em tempo de execução |
 | `Routes.cs` | Leitura das sub-redes, inclusive o formato 4via6 |
+| `Diagnostics.cs` | "Verificar esta máquina": leituras (registro, portas, firewall, Tailscale, painel), avaliação e relatório |
+| `DiagnosticsForm.cs` | Janela da verificação |
 | `Updater.cs` | Atualização automática (consulta, download, conferência do hash e troca do exe) |
 | `AppInfo.cs` | Número da versão |
 | `LocalLan.cs` | Detecção das redes locais e montagem das rotas para compartilhar |

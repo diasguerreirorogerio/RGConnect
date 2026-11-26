@@ -42,6 +42,26 @@ static class UiSnapshot
         Application.DoEvents();
         Save(busy, args[0] + "-busy.png");
 
+        // verificar esta máquina: um cenário com problemas (troca de domínio, DNS e RDP)
+        var viva = TailscaleClient.ParseStatus(json);
+        viva.Health = new System.Collections.Generic.List<string> { "Tailscale não consegue alcançar o servidor de controle" };
+        var din = new DiagInput { St = viva, AppVersion = AppInfo.Version, PanelUrl = "https://vpn.rgconnect.tech", PanelChecked = true,
+            PanelLoginServer = "https://hs.rgconnect.tech", ControlUrl = "https://hs.179.66.139.189.sslip.io", DnsOk = false,
+            RdpEnabled = true, RdpListening = true, RdpFirewall = false, LatestVersion = "99.0.0" };
+        var checks = Diagnostics.Evaluate(din);
+        var dg = new DiagnosticsForm();
+        dg.Show();
+        dg.ShowResult(checks, Diagnostics.Report(checks, din, DateTime.Now));
+        Application.DoEvents();
+        Save(dg, args[0] + "-diag.png");
+
+        var warn = new MainForm();
+        warn.Show();
+        warn.Render(st);
+        warn.SetProblems(Diagnostics.Problems(checks));
+        Application.DoEvents();
+        warn.StartPosition = FormStartPosition.Manual; Save(warn, args[0] + "-main-warn.png");
+
         var off = new MainForm();
         off.Show();
         off.Render(new Status());
