@@ -32,6 +32,11 @@ Endereços (o [sslip.io](https://sslip.io) faz o nome apontar para o IP, sem pre
 - Máquinas de uma rede **só enxergam máquinas da mesma rede**. O painel gera e aplica essa política sozinho.
 - Uma rede marcada como **rede de suporte** (seus técnicos) consegue acessar máquinas de **todas** as redes.
   As redes de clientes não conseguem iniciar conexão para a rede de suporte.
+- **Ligações entre redes**: para liberar só algumas redes (em vez de todas), crie uma ligação na tela da rede
+  ("Ligações com outras redes"). Ela vale num sentido ou nos dois. Sem ligação, as redes ficam isoladas.
+  Atenção: as máquinas das redes ligadas passam a **aparecer** uma para a outra (nome e IP), mesmo quando a conexão
+  só pode ser iniciada num sentido. Isso vale também para a rede de suporte. Cada ligação criada ou removida entra
+  no registro de atividades e gera aviso no Telegram.
 - O tráfego de internet das máquinas **não** passa pelo VPN, só o tráfego entre as máquinas da rede.
 - O VPS em si não faz parte das redes, então os serviços dele (PostgreSQL, MCP) não ficam expostos pela VPN.
 

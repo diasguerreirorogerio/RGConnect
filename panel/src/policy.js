@@ -7,6 +7,8 @@
 //    qualquer máquina e qualquer sub-rede de qualquer rede. As outras redes não
 //    iniciam conexões para a rede de suporte (a resposta das conexões abertas pelo
 //    técnico passa normalmente, porque o filtro é com estado).
+//  - Ligações entre redes: a rede "de" inicia conexões para a rede "para" (e para as sub-redes
+//    dela), só nesse sentido. Nos dois sentidos são duas ligações.
 //  - Sem redes cadastradas, nada se comunica.
 
 import { isExitRoute, fromVia } from './routes.js';
@@ -14,17 +16,30 @@ import { isExitRoute, fromVia } from './routes.js';
 /**
  * @param networks lista de redes (name, is_support)
  * @param routesByNetwork { [nomeDaRede]: string[] } rotas aprovadas das máquinas de cada rede
+ * @param links ligações entre redes: [{ from: nomeDaRede, to: nomeDaRede }] (a rede "from" inicia conexões para "to")
  */
-export function buildPolicy(networks, routesByNetwork = {}) {
+export function buildPolicy(networks, routesByNetwork = {}, links = []) {
   const grants = [];
-  for (const n of networks) {
+  const byName = new Map(networks.map((n) => [n.name, n]));
+  const routesOf = (n) => {
     // Rota 4via6 só vale na rede dona do site ID (o ID do site é o ID da rede).
     const ownRoute = (r) => { const v = fromVia(r); return !v || v.siteId === n.id; };
-    const routes = [...new Set((routesByNetwork[n.name] || []).filter((r) => !isExitRoute(r) && ownRoute(r)))].sort();
-    grants.push({ src: [`${n.name}@`], dst: [`${n.name}@`, ...routes], ip: ['*'] });
+    return [...new Set((routesByNetwork[n.name] || []).filter((r) => !isExitRoute(r) && ownRoute(r)))].sort();
+  };
+  for (const n of networks) {
+    grants.push({ src: [`${n.name}@`], dst: [`${n.name}@`, ...routesOf(n)], ip: ['*'] });
   }
   for (const n of networks.filter((x) => x.is_support)) {
     grants.push({ src: [`${n.name}@`], dst: ['*'], ip: ['*'] });
+  }
+  const seen = new Set();
+  for (const l of links) {
+    const from = byName.get(l.from);
+    const to = byName.get(l.to);
+    // ligação com rede que não existe, consigo mesma, repetida ou de rede de suporte (já alcança tudo): ignorada
+    if (!from || !to || from === to || from.is_support || seen.has(`${l.from}>${l.to}`)) continue;
+    seen.add(`${l.from}>${l.to}`);
+    grants.push({ src: [`${from.name}@`], dst: [`${to.name}@`, ...routesOf(to)], ip: ['*'] });
   }
   return { grants };
 }

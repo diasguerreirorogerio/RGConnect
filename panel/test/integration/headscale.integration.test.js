@@ -96,6 +96,20 @@ describe('Headscale real', { skip }, () => {
     assert.deepEqual(JSON.parse(await hs.getPolicy()).grants.map((g) => g.dst.length), [2, 2]);
   });
 
+  test('política com ligações entre redes (um e dois sentidos) é aceita e devolvida igual', async () => {
+    const a = await hs.createUser(name('it-lnk-a'), 'A'); const b = await hs.createUser(name('it-lnk-b'), 'B');
+    criados.push(a.id, b.id);
+    const policy = policyToString(buildPolicy(
+      [{ id: 20, name: a.name, is_support: 0 }, { id: 21, name: b.name, is_support: 0 }],
+      { [b.name]: [toVia(21, '10.1.0.0/24')] },
+      [{ from: a.name, to: b.name }],
+    ));
+    await hs.setPolicy(policy);
+    const grants = JSON.parse(await hs.getPolicy()).grants;
+    assert.deepEqual(grants.at(-1), { src: [`${a.name}@`], dst: [`${b.name}@`, toVia(21, '10.1.0.0/24')], ip: ['*'] });
+    assert.equal(grants.length, 3);
+  });
+
   test('nós: listagem vazia tem o formato esperado', async () => {
     assert.ok(Array.isArray(await hs.listNodes()));
   });

@@ -303,6 +303,23 @@ export function createApp(opts = {}) {
     res.json(r);
   }));
 
+  // ligações entre redes (quem inicia conexões para quem)
+  admin.get('/links', adminOnly, (req, res) => res.json(svc.listLinks()));
+  admin.post('/links', adminOnly, wrap(async (req, res) => {
+    const r = await svc.createLinks(req.body || {}, req.admin.username);
+    for (const l of r.links) {
+      log(req, 'link_create', { from: l.from.name, to: l.to.name });
+      notifier.send(`🔗 ${escHtml(req.admin.username)} liberou a rede <b>${escHtml(l.from.displayName)}</b> para iniciar conexões na rede <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_create' });
+    }
+    res.status(201).json(r);
+  }));
+  admin.delete('/links/:id', adminOnly, wrap(async (req, res) => {
+    const l = await svc.deleteLink(Number(req.params.id));
+    log(req, 'link_delete', { from: l.from.name, to: l.to.name });
+    notifier.send(`🔗 ${escHtml(req.admin.username)} removeu a ligação de <b>${escHtml(l.from.displayName)}</b> para <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_delete' });
+    res.json(l);
+  }));
+
   admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100)))));
   admin.get('/networks/:id/members', wrap(async (req, res) => res.json(await svc.members(Number(req.params.id)))));
   admin.patch('/members/:nodeId', adminOnly, wrap(async (req, res) => {
