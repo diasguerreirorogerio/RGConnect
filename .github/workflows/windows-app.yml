@@ -12,13 +12,13 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "8.0.x"
       - name: Compilar com o compilador da Microsoft
         run: dotnet build windows-app/RGConnectTray/RGConnectTray.csproj -c Release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: RGConnect-exe
           path: windows-app/RGConnectTray/bin/Release/net48/RGConnect.exe
@@ -28,7 +28,7 @@ jobs:
   exe-confere:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Instalar o Mono
         run: sudo apt-get update && sudo apt-get install -y mono-devel
       - name: Testes do núcleo do app
@@ -42,7 +42,7 @@ jobs:
             exit 1
           fi
           echo "sha256: $(sha256sum windows-app/bin/RGConnect.exe)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: RGConnect-exe-mono
           path: |
