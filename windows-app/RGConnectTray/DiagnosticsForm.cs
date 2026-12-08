@@ -10,6 +10,8 @@ namespace RGConnectTray
     public class DiagnosticsForm : Form
     {
         public event EventHandler RerunRequested;
+        /// <summary>O usuário clicou no botão de uma verificação (ex.: "migrar").</summary>
+        public event Action<string> ActionRequested;
 
         readonly FlowLayoutPanel rows = new FlowLayoutPanel
         {
@@ -85,7 +87,7 @@ namespace RGConnectTray
             foreach (Control c in rows.Controls.Cast<Control>().ToList()) { rows.Controls.Remove(c); c.Dispose(); }
             // o que precisa de atenção primeiro; dentro de cada grupo, a ordem natural das verificações
             foreach (var c in checks.OrderBy(x => Rank(x.Level)))
-                rows.Controls.Add(Row(c));
+                rows.Controls.Add(Row(c, a => { if (ActionRequested != null) ActionRequested(a); }));
             rows.ResumeLayout();
             FitRows();
             ScrollToTop();
@@ -110,7 +112,9 @@ namespace RGConnectTray
                 : Color.FromArgb(0xcf, 0x22, 0x2e);
         }
 
-        static Control Row(DiagCheck c)
+        static string ActionText(string a) { return a == "migrar" ? "Mover para o servidor novo..." : a; }
+
+        static Control Row(DiagCheck c, Action<string> onAction)
         {
             var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 8), Tag = c };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
@@ -120,6 +124,14 @@ namespace RGConnectTray
             text.Controls.Add(new Label { Text = c.Title, Font = UI.Bold, AutoSize = true, Margin = new Padding(0, 2, 0, 0) });
             if (c.Detail.Length > 0) text.Controls.Add(new Label { Text = c.Detail, Font = UI.Small, ForeColor = SystemColors.GrayText, AutoSize = true, Margin = new Padding(0, 1, 0, 0) });
             if (c.Fix.Length > 0) text.Controls.Add(new Label { Text = "Como corrigir: " + c.Fix, Font = UI.Small, AutoSize = true, Margin = new Padding(0, 1, 0, 0) });
+            if (c.Action.Length > 0)
+            {
+                var b = UI.Button(ActionText(c.Action));
+                b.Margin = new Padding(0, 6, 0, 0);
+                var action = c.Action;
+                b.Click += (s, e) => onAction(action);
+                text.Controls.Add(b);
+            }
             t.Controls.Add(text, 1, 0);
             return t;
         }

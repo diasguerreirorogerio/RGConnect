@@ -19,6 +19,7 @@ namespace RGConnectTray
         public event EventHandler RefreshRequested;
         public event EventHandler ShareLanRequested;
         public event EventHandler DiagnosticsRequested;
+        public event EventHandler MigrateRequested;
         public event EventHandler UpdateRequested;
 
         public bool AllowClose;
@@ -43,6 +44,7 @@ namespace RGConnectTray
         readonly ToolStripMenuItem miToggle = new ToolStripMenuItem("Ligar");
         readonly ToolStripMenuItem miLeave = new ToolStripMenuItem("Sair da rede...");
         readonly ToolStripMenuItem miShare = new ToolStripMenuItem("Compartilhar a rede local desta máquina...");
+        readonly ToolStripMenuItem miMigrate = new ToolStripMenuItem("Mover para o servidor novo...") { Visible = false };
         readonly ListViewGroup gOnline = new ListViewGroup("online", "Online");
         readonly ListViewGroup gOffline = new ListViewGroup("offline", "Offline");
         readonly ToolTip tip = new ToolTip();
@@ -65,6 +67,8 @@ namespace RGConnectTray
             mRede.DropDownItems.Add(miToggle);
             mRede.DropDownItems.Add(new ToolStripSeparator());
             mRede.DropDownItems.Add(miShare);
+            mRede.DropDownItems.Add(miMigrate);
+            miMigrate.Click += (s, e) => Raise(MigrateRequested);
             miShare.Click += (s, e) => Raise(ShareLanRequested);
             mRede.DropDownItems.Add(new ToolStripSeparator());
             mRede.DropDownItems.Add(miLeave);
@@ -140,6 +144,9 @@ namespace RGConnectTray
 
             Render(new Status());
         }
+
+        /// <summary>Mostra "Rede > Mover para o servidor novo" só quando a verificação achou que esta máquina usa o servidor antigo.</summary>
+        public void SetMigrationAvailable(bool yes) { miMigrate.Visible = yes; }
 
         /// <summary>Mostra, na barra de baixo, quantos pontos a verificação da máquina encontrou (0 esconde).</summary>
         public void SetProblems(int n)

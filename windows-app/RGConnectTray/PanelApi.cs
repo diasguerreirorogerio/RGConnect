@@ -20,6 +20,12 @@ namespace RGConnectTray
         public string Token;
     }
 
+    public class PanelInfo
+    {
+        public string LoginServer = "";
+        public string PublicUrl = "";
+    }
+
     public class PanelException : Exception
     {
         public PanelException(string message) : base(message) { }
@@ -106,8 +112,14 @@ namespace RGConnectTray
 
         public static string GetLoginServer(string panelUrl)
         {
-            var d = Call("GET", panelUrl + "/api/public/info", null);
-            return Json.Str(d, "loginServer").TrimEnd('/');
+            return GetInfo(panelUrl).LoginServer;
+        }
+
+        /// <summary>O que o painel anuncia: o servidor de controle e o próprio endereço público.</summary>
+        public static PanelInfo GetInfo(string panelUrl)
+        {
+            var d = Call("GET", panelUrl.TrimEnd('/') + "/api/public/info", null);
+            return new PanelInfo { LoginServer = Json.Str(d, "loginServer").TrimEnd('/'), PublicUrl = Json.Str(d, "publicUrl").TrimEnd('/') };
         }
 
         public static string InviteNetwork(string panelUrl, string code)

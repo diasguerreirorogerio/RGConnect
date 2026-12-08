@@ -18,6 +18,8 @@ namespace RGConnectTray
         public string Fix = "";
         /// <summary>Código curto informado ao painel (selo na lista de máquinas). Vazio = não informa.</summary>
         public string Code = "";
+        /// <summary>Ação que a janela oferece como botão ("migrar" = mover para o servidor novo). Vazio = nenhuma.</summary>
+        public string Action = "";
     }
 
     /// <summary>Tudo o que a verificação leu da máquina. Separado da avaliação para poder ser testado sem Windows.</summary>
@@ -93,9 +95,13 @@ namespace RGConnectTray
                 if (cur.Length == 0)
                     r.Add(C(DiagLevel.Info, "Não foi possível ler o servidor de controle em uso", "", "", ""));
                 else if (anunciado.Length > 0 && cur != anunciado)
-                    r.Add(C(DiagLevel.Warn, "Esta máquina usa o servidor de controle antigo",
+                {
+                    var antigo = C(DiagLevel.Warn, "Esta máquina usa o servidor de controle antigo",
                         "Ela está conectada em " + cur + ", mas o painel agora anuncia " + anunciado + ". Enquanto o endereço antigo responder, ela continua funcionando.",
-                        "Para mudar: Rede > Sair da rede e entrar de novo (confira antes se o endereço do painel em Configurações é o novo).", "servidor_antigo"));
+                        "Use o botão \"Mover para o servidor novo\": o app confere o endereço do painel, e entra de novo na mesma rede (você vai precisar da senha da rede).", "servidor_antigo");
+                    antigo.Action = "migrar";
+                    r.Add(antigo);
+                }
                 else
                     r.Add(C(DiagLevel.Ok, "Servidor de controle: " + cur, "", "", ""));
             }

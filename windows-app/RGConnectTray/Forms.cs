@@ -62,13 +62,16 @@ namespace RGConnectTray
         public readonly TextBox Invite = UI.Text();
         public readonly TextBox Hostname = UI.Text();
         readonly Label lNet, lPass, lInvite;
+        readonly Label title = UI.Label("Entrar em uma rede RGConnect", UI.Title);
+        readonly Label note = new Label { AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = Color.DarkGoldenrod, Font = UI.Small, Visible = false };
 
         public JoinForm(string defaultHost, string currentNetwork)
         {
             UI.Dialog(this, "Entrar em uma rede");
             var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
 
-            flow.Controls.Add(UI.Label("Entrar em uma rede RGConnect", UI.Title));
+            flow.Controls.Add(title);
+            flow.Controls.Add(note);
             if (!string.IsNullOrEmpty(currentNetwork))
                 flow.Controls.Add(new Label
                 {
@@ -122,6 +125,27 @@ namespace RGConnectTray
                 }
             };
         }
+
+        /// <summary>
+        /// Modo "mover para o servidor novo": a máquina continua na MESMA rede (nome fixo), só a senha precisa ser informada.
+        /// </summary>
+        public void UseMigration(string network, string fromHost, string toHost)
+        {
+            Text = "Mover para o servidor novo";
+            title.Text = "Mover para o servidor novo";
+            note.Text = "Esta máquina usa o servidor " + fromHost + ". Vai passar para " + toHost + ", na mesma rede. Informe a senha da rede para entrar de novo.";
+            note.Visible = true;
+            ByPassword.Checked = true;
+            ByInvite.Visible = false;
+            ByPassword.Visible = false;   // só há um jeito de entrar na migração: a senha da rede
+            Network.Text = network;
+            Network.ReadOnly = true;
+            lNet.Text = "Rede (não muda)";
+            AcceptButtonText("Mover");
+            Password.Focus();
+        }
+
+        void AcceptButtonText(string text) { var b = AcceptButton as Button; if (b != null) b.Text = text; }
 
         public void UseInvite(string code)
         {

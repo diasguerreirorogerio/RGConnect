@@ -75,4 +75,5 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 - Sem testes com Telegram, cliente Tailscale ou celular reais.
 - O exe não é assinado digitalmente (o Windows pode avisar na primeira execução).
 - Funcionalidades que só funcionam no Windows (registro, firewall, porta 3389 em "Verificar esta máquina") têm a lógica testada, mas a leitura em si não.
-- Backlog em aberto: códigos de recuperação do 2FA, migração com um clique no app para o domínio novo, assinatura digital do exe, cliente macOS, versão Android (adiada pelo usuário).
+- "Mover para o servidor novo" pede a senha da rede (de propósito: o painel não tem como provar que quem pede é a máquina, e dado autodeclarado não decide acesso). A entrada em si é o mesmo fluxo de "Entrar em uma rede", que não foi exercitado com o cliente Tailscale real.
+- Backlog em aberto: assinatura digital do exe, cliente macOS, versão Android (adiada pelo usuário).
