@@ -38,7 +38,7 @@ Endereços (o [sslip.io](https://sslip.io) faz o nome apontar para o IP, sem pre
   só elas iniciam conexões e só elas aparecem na outra rede.
   Atenção: as máquinas ligadas passam a **aparecer** umas para as outras (nome e IP), mesmo quando a conexão
   só pode ser iniciada num sentido. Isso vale também para a rede de suporte. Cada ligação criada ou removida entra
-  no registro de atividades e gera aviso no Telegram.
+  no registro de atividades e gera aviso no Telegram. O botão **Mapa de acesso** mostra, em frases e numa tabela, quem inicia conexões para quem.
 - O tráfego de internet das máquinas **não** passa pelo VPN, só o tráfego entre as máquinas da rede.
 - O VPS em si não faz parte das redes, então os serviços dele (PostgreSQL, MCP) não ficam expostos pela VPN.
 

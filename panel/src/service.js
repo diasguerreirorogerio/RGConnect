@@ -280,6 +280,40 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return { links: (await listLinks()).filter((l) => keys.has(`${l.from.id}>${l.to.id}`)), supportNote: !!(from.is_support || to.is_support) };
   }
 
+  /**
+   * Mapa de acesso entre redes: quem inicia conexões para quem. Sai das mesmas fontes que a política do Headscale
+   * (redes de suporte e ligações), então o que aparece aqui é o que está valendo. `visibleTo` diz quais máquinas da origem
+   * aparecem na rede de destino: o Tailscale mostra a máquina a quem pode falar com ela e a quem ela pode falar.
+   */
+  async function accessMap() {
+    const nets = allNetworks();
+    const links = await listLinks();
+    const nodes = await hs.listNodes();
+    const dto = (n) => ({ id: n.id, name: n.name, displayName: n.display_name });
+    const count = (n) => nodes.filter((x) => x.user?.name === n.name).length;
+    const edges = [];
+    for (const s of nets.filter((n) => n.is_support)) {
+      for (const t of nets) {
+        if (t.id !== s.id) edges.push({ kind: 'suporte', from: dto(s), to: dto(t), machines: null, active: true });
+      }
+    }
+    for (const l of links) {
+      const from = nets.find((n) => n.id === l.from.id);
+      if (!from || from.is_support) continue;   // rede de suporte já alcança tudo: a política ignora a ligação
+      // ligação só de algumas máquinas, e todas saíram da rede: não libera nada (a política não cria a regra)
+      const alive = l.machines ? l.machines.filter((m) => m.name !== '(removida)') : null;
+      edges.push({
+        kind: 'ligacao', linkId: l.id, from: l.from, to: l.to,
+        machines: l.machines ? l.machines.map((m) => m.name) : null,
+        active: !l.machines || alive.length > 0,
+      });
+    }
+    return {
+      networks: nets.map((n) => ({ ...dto(n), isSupport: !!n.is_support, machineCount: count(n) })),
+      edges,
+    };
+  }
+
   async function deleteLink(id) {
     const row = allLinks().find((l) => l.id === Number(id));
     if (!row) throw new UserError('Ligação não encontrada.', 404);
@@ -757,7 +791,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   }
 
   return {
-    startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink,
+    startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
     members, recordAppVersion, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, listDirectKeys, revokeDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); return policyToString(buildPolicy(allNetworks(), routesFromNodes(nodesNow), linkPairs(nodesNow))); },
