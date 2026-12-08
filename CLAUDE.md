@@ -43,6 +43,7 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 
 **Segurança que não pode piorar:**
 - senhas com scrypt; sessões assinadas (`SESSION_SECRET`); 2FA TOTP de uso único; sessões encerradas ao trocar senha ou 2FA;
+- códigos de recuperação do 2FA: só o hash no banco, uso único, gerar exige a senha, cada uso vai para o registro e para o Telegram; redefinir o 2FA os apaga;
 - ninguém desativa, rebaixa ou remove a própria conta;
 - `X-RGConnect` contra CSRF nas rotas que alteram algo; CSP `script-src 'self'` (sem JavaScript inline);
 - senha de rede com no mínimo 10 caracteres e travamento por tentativas;

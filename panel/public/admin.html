@@ -15,6 +15,7 @@
       <button id="btnNotices" class="secondary small hidden admin-only" title="Últimos avisos enviados pelo Telegram, e as falhas">Avisos do Telegram</button>
       <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
+      <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
       <button id="btnLogout" class="secondary small hidden">Sair</button>
     </div>
@@ -31,7 +32,8 @@
         <input id="lPass" type="password" autocomplete="current-password" required>
         <div id="totpField" class="hidden">
           <label for="lTotp">Código do autenticador</label>
-          <input id="lTotp" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+          <input id="lTotp" autocomplete="one-time-code" maxlength="14" spellcheck="false" autocapitalize="off">
+          <p class="small muted" style="margin:4px 0 0">Os 6 números do aplicativo. Sem o celular, use um <b>código de recuperação</b> (ex.: ABCDE-FGHIJ).</p>
         </div>
         <div class="actions"><button type="submit">Entrar</button></div>
         <div id="loginError" class="error hidden"></div>
@@ -41,6 +43,10 @@
 
   <!-- painel -->
   <main id="appView" class="hidden">
+    <div id="recoveryBanner" class="notice hidden" style="margin-bottom:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between">
+      <span id="recoveryBannerText"></span>
+      <button id="recoveryBannerBtn" class="small">Gerar códigos de recuperação</button>
+    </div>
     <div class="layout">
       <aside class="card">
         <div class="row" style="align-items:center">
@@ -394,6 +400,29 @@
         <button type="button" class="secondary" data-close>Cancelar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlgRecovery">
+    <h2>Códigos de recuperação do 2FA</h2>
+    <p class="small muted">Se você perder o celular, cada código vale <b>uma vez</b> no lugar do número do aplicativo (ainda é preciso a senha).
+      Guarde-os <b>fora do computador e do VPS</b>: impressos ou num gerenciador de senhas. Ao gerar novos, os anteriores deixam de valer.</p>
+    <p id="rcStatus" class="small"></p>
+    <form id="recoveryForm" method="dialog">
+      <label for="rcPass">Sua senha atual</label>
+      <input id="rcPass" type="password" autocomplete="current-password">
+      <div id="recoveryError" class="error hidden"></div>
+      <div class="actions"><button id="rcGenerate" type="submit">Gerar novos códigos</button></div>
+    </form>
+    <div id="rcResult" class="hidden">
+      <div class="notice small"><b>Anote agora.</b> Estes códigos <b>não aparecem de novo</b>. Cada um vale uma vez.</div>
+      <pre id="rcCodes" style="columns:2;font-size:15px;line-height:1.7"></pre>
+      <div class="actions">
+        <button id="rcCopy" type="button" class="secondary">Copiar</button>
+        <button id="rcSave" type="button" class="secondary">Baixar .txt</button>
+        <button id="rcPrint" type="button" class="secondary">Imprimir</button>
+      </div>
+    </div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
   <dialog id="dlgNotices" style="max-width:900px">

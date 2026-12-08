@@ -93,6 +93,9 @@ sudo docker compose up -d panel
 
 Cadastre o segredo no Google Authenticator, Microsoft Authenticator ou similar. A partir daí o login pede o código.
 
+**Depois de ativar o 2FA, gere os códigos de recuperação** (botão **Códigos de recuperação** no topo do painel): são 10 códigos de uso único para entrar se você perder
+o celular. Guarde-os impressos ou num gerenciador de senhas, fora do VPS. Cada uso vai para o registro de atividades e para o Telegram.
+
 Esse comando é para a conta do **dono** (a do `.env`), que só se configura pelo terminal (com `qrencode` instalado ele também desenha o QR code ali).
 Para as **contas do painel** (em **Usuários**), o 2FA é configurado no próprio navegador: ao criar o usuário com a opção de 2FA, ou em **Redefinir 2FA**, o painel mostra o
 **QR code na tela**, gerado no seu navegador, sem enviar o segredo a nenhum serviço externo. O QR code e o segredo somem ao fechar o diálogo e não são mostrados de novo.

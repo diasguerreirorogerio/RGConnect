@@ -141,3 +141,11 @@ body[data-role="tecnico"] .admin-only { display: none !important; }
   .netlist li { padding: 12px; }
   .tabs button { min-height: 44px; }
 }
+
+/* imprimir os códigos de recuperação do 2FA: só a janela, sem a página por trás nem os botões */
+@media print {
+  header.top, main { display: none !important; }
+  dialog[open] { position: static; border: none; max-width: none; width: auto; }
+  dialog[open] button, dialog[open] form, dialog[open] .actions, dialog[open] .notice { display: none !important; }
+  dialog[open]::backdrop { display: none; }
+}
