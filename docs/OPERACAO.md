@@ -34,7 +34,7 @@ cd /opt/rgconnect
 4. **Backup externo:** `sudo ./scripts/backup-configurar.sh`. A chave privada aparece **uma única vez**: guarde-a (veja [O que guardar fora do VPS](#o-que-guardar-fora-do-vps)).
 5. **Monitoramento:** crie dois checks num serviço de heartbeat (healthchecks.io, Uptime Kuma...): *VPS e painel* (período 5 min, tolerância 10) e
    *Backup diário* (período 1 dia, tolerância 6 h). Depois `sudo ./scripts/monitor-configurar.sh`.
-6. **Prove que o backup abre:** `sudo ./scripts/backup-verificar.sh` (cole a chave privada quando pedir).
+6. **Prove que o backup abre:** `sudo ./scripts/backup-verificar.sh` (cole a chave privada quando pedir) e, em seguida, o [ensaio de restauração](ENSAIO-RESTAURACAO.md): `sudo ./scripts/backup-ensaio.sh`.
 7. Telegram (opcional): README, seção 6. Para aprovar pedidos pelos botões, `TELEGRAM_APPROVER_IDS`.
 8. No GitHub (Settings > Branches): proteger a `main`, exigindo os checks `test`, `build`, `exe-confere`, `scripts` e `headscale-real`.
 9. `sudo ./scripts/diagnostico.sh` e confira que não há `FALHA`.
@@ -46,6 +46,7 @@ cd /opt/rgconnect
 | Toda semana | Abrir os PRs do Dependabot (segundas-feiras). Se os checks estão verdes, mergear; depois [atualizar](#atualizar-com-segurança). |
 | Todo mês | `sudo ./scripts/backup-verificar.sh` (modo completo). O `diagnostico.sh` avisa se faz mais de 45 dias. |
 | Todo mês | `sudo ./scripts/diagnostico.sh` e ler tudo que não for `OK`. |
+| A cada 3 meses | **Ensaio de restauração:** `sudo ./scripts/backup-ensaio.sh` sobe uma cópia isolada a partir do backup e confere que funciona (seguro no VPS de produção). Guia completo, com o ensaio num servidor descartável: [ENSAIO-RESTAURACAO.md](ENSAIO-RESTAURACAO.md). |
 | De vez em quando | Em **Membros > Limpar antigas**, remover máquinas que não voltam. Conferir o **Registro de atividades** (filtrar por `login_failed` e `telegram_denied`). |
 | Se o serviço de heartbeat alertar | Seção [A](#a-algo-parou). |
 
@@ -69,6 +70,8 @@ cd /opt/rgconnect
 ---
 
 ## B. Restaurar num VPS novo
+
+> **Ensaie antes de precisar.** [ENSAIO-RESTAURACAO.md](ENSAIO-RESTAURACAO.md) tem o roteiro para fazer este mesmo procedimento num servidor descartável e medir quanto leva, e um script (`backup-ensaio.sh`) que prova, em minutos, que o backup restaura um sistema que funciona.
 
 O backup tem `.env`, o banco e as chaves do Headscale e o banco do painel. **Não** tem os certificados do Caddy (são emitidos de novo, sozinhos),
 **nem a configuração do rclone** (`~/.config/rclone/rclone.conf`, tem credenciais da nuvem) e **nem os agendamentos** (`/etc/cron.d`).

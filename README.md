@@ -70,6 +70,10 @@ O instalador:
 | 443/tcp e 443/udp | Painel, Headscale e DERP |
 | 3478/udp | STUN (ajuda as máquinas a se conectarem direto) |
 
+### Ensaio de restauração
+
+`sudo ./scripts/backup-ensaio.sh` pega o backup mais recente do destino externo, sobe uma **cópia isolada** (só em 127.0.0.1, sem Telegram) e confere que o Headscale abre o banco, a chave de API funciona, as redes e máquinas estão lá, a política foi aplicada e a senha do administrador entra. Apaga tudo no fim e é seguro rodar no VPS de produção. Roteiro completo, inclusive num servidor descartável: [docs/ENSAIO-RESTAURACAO.md](docs/ENSAIO-RESTAURACAO.md).
+
 ### Domínio próprio (recomendado)
 
 Os endereços de exemplo usam o [sslip.io](https://sslip.io), em que o **IP faz parte do endereço**. Se o IP do VPS mudar, todas as máquinas perdem o servidor e

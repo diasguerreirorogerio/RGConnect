@@ -112,6 +112,11 @@ if [[ -n "${BACKUP_REMOTE:-}" ]]; then
     else note "backup externo não é verificado há ${ver_d} dias"; hint "sudo ./scripts/backup-verificar.sh"; fi
   else note "o backup externo nunca foi verificado: um backup que não se sabe abrir é só esperança"; hint "sudo ./scripts/backup-verificar.sh"; fi
 fi
+if [[ -f backups/.ultimo-ensaio ]]; then
+  ens_d=$(( ($(date +%s) - $(cat backups/.ultimo-ensaio)) / 86400 ))
+  if [[ $ens_d -le 120 ]]; then pass "ensaio de restauração (sobe uma cópia a partir do backup) há ${ens_d} dia(s)"
+  else note "o último ensaio de restauração foi há ${ens_d} dias"; hint "sudo ./scripts/backup-ensaio.sh (docs/ENSAIO-RESTAURACAO.md)"; fi
+elif [[ -n "${BACKUP_REMOTE:-}" ]]; then note "a restauração nunca foi ensaiada: só um backup restaurado de verdade prova que funciona"; hint "sudo ./scripts/backup-ensaio.sh (docs/ENSAIO-RESTAURACAO.md)"; fi
 if [[ -n "${HEARTBEAT_URL:-}" ]]; then pass "monitoramento externo configurado (avisa um serviço a cada 5 minutos)"
 else note "sem monitoramento externo: se o VPS inteiro cair, ninguém avisa"; hint "sudo ./scripts/monitor-configurar.sh"; fi
 

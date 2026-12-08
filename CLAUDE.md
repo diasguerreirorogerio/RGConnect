@@ -21,7 +21,7 @@ Visão geral e uso: `README.md`. Rotina do administrador, emergências e restaur
 cd panel && npm test                              # testes do painel (precisa de Node >= 22.13)
 ./windows-app/tests/run.sh                        # testes do núcleo do app (precisa de mono-devel)
 ./windows-app/build-linux.sh                      # compila o exe e copia para panel/clients/windows/
-sudo ./scripts/testes/dominio.test.sh             # testes dos scripts (também backup-externo e monitoramento); exigem root
+sudo ./scripts/testes/dominio.test.sh             # testes dos scripts (também backup-externo, monitoramento e ensaio); exigem root
 shellcheck -S warning scripts/*.sh scripts/testes/*.sh
 ```
 
