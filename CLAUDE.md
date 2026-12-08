@@ -1,0 +1,77 @@
+# RGConnect: guia para quem trabalha neste repositório
+
+VPN no estilo Hamachi para suporte e acesso remoto. Headscale (servidor de controle) + painel Node.js + Caddy (HTTPS) em Docker Compose, e um app de bandeja para Windows.
+O usuário e a documentação falam **português do Brasil**: mensagens de tela, README, `docs/` e textos de erro ficam em português.
+Visão geral e uso: `README.md`. Rotina do administrador, emergências e restauração: `docs/OPERACAO.md`. Leia os dois antes de mudar comportamento.
+
+## Estrutura
+
+| Pasta | O que é |
+|---|---|
+| `panel/` | Painel (Node 22, Express, SQLite com `node:sqlite`). `src/policy.js` gera a política do Headscale; `src/service.js` tem as regras; `src/server.js` as rotas; `src/db.js` o banco e as migrações. `public/` é a interface (sem build, JavaScript puro). |
+| `panel/test/` | Testes (`node:test`). `helpers.js` (`startServer`), `mock-headscale.js` (Headscale simulado). `integration/` roda contra um Headscale real. |
+| `panel/clients/windows/` | `RGConnect.exe` e `RGConnect.version` **versionados**: é o que o painel serve para baixar e para o app se atualizar. |
+| `windows-app/` | App de bandeja em C# (WinForms, .NET Framework 4.8). Compila no Linux com Mono. |
+| `scripts/` | Bash: instalação, atualização, backup, restauração, monitoramento, domínio. `scripts/testes/` tem os testes deles. |
+| `caddy/`, `headscale/`, `docker-compose.yml` | Implantação. |
+
+## Comandos
+
+```bash
+cd panel && npm test                              # testes do painel (precisa de Node >= 22.13)
+./windows-app/tests/run.sh                        # testes do núcleo do app (precisa de mono-devel)
+./windows-app/build-linux.sh                      # compila o exe e copia para panel/clients/windows/
+sudo ./scripts/testes/dominio.test.sh             # testes dos scripts (também backup-externo e monitoramento); exigem root
+shellcheck -S warning scripts/*.sh scripts/testes/*.sh
+```
+
+O teste contra o Headscale real (`panel/test/integration/`) só roda com `HEADSCALE_URL` e `HEADSCALE_API_KEY`; o CI sobe um Headscale na versão do `.env.example`.
+
+## CI (todos precisam passar)
+
+`test`, `build`, `exe-confere`, `scripts`, `headscale-real`. Não há filtro de caminhos de propósito: qualquer PR roda tudo, então os cinco podem ser exigidos como obrigatórios.
+
+## Regras deste projeto
+
+**O exe versionado precisa bater com o código.** O `exe-confere` recompila com o Mono e compara byte a byte (a compilação é determinística).
+Mudou algo em `windows-app/`: suba a versão em `AppInfo.cs`, rode `windows-app/build-linux.sh` e faça commit de `RGConnect.exe` e `RGConnect.version`.
+Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Dois PRs que mexem no app conflitam no exe: junte o código-fonte, recompile e faça commit do exe resultante.
+
+**Banco de dados: só mudanças aditivas.** Tabela nova com `CREATE TABLE IF NOT EXISTS`, coluna nova com `ALTER TABLE ... ADD COLUMN` na seção de migrações de `src/db.js` (o banco do VPS já existe). Cubra a migração com um teste que parte de um banco antigo.
+
+**Política de acesso.** Toda a regra de quem alcança quem sai de `src/policy.js`. Redes são isoladas por padrão; "suporte" alcança todas e ninguém alcança de volta; ligações entre redes valem num sentido e podem ser só de algumas máquinas (a lista de máquinas do Tailscale é simétrica: quem pode falar com uma máquina a enxerga).
+
+**Segurança que não pode piorar:**
+- senhas com scrypt; sessões assinadas (`SESSION_SECRET`); 2FA TOTP de uso único; sessões encerradas ao trocar senha ou 2FA;
+- ninguém desativa, rebaixa ou remove a própria conta;
+- `X-RGConnect` contra CSRF nas rotas que alteram algo; CSP `script-src 'self'` (sem JavaScript inline);
+- senha de rede com no mínimo 10 caracteres e travamento por tentativas;
+- dado que vem do app Windows (versão, saúde da máquina) é **autodeclarado**: serve só para exibir, nunca para decidir acesso;
+- nada de segredo (chaves, tokens, `.env`) em código, logs, relatórios, PRs ou capturas.
+
+**Como testar.** Toda mudança de comportamento leva teste. O padrão do painel é o Headscale simulado + `startServer`. Antes de confiar num teste novo, quebre a mudança de propósito (mutação) e veja o teste falhar. Para telas: rode no Chromium (Playwright) em desktop e celular, claro e escuro. Para o app: `windows-app/tests/UiSnapshot.cs` com Xvfb.
+
+**Scripts de Bash.** Passam no `shellcheck -S warning`, são idempotentes, fazem cópia do que alteram e voltam atrás sozinhos se algo falhar. Testes com `docker`, `curl`, `caddy` e `systemctl` falsos no `PATH`.
+
+## O servidor de produção
+
+- Instalado em `/opt/rgconnect`. O Caddy é **instalado no próprio servidor**: o serviço `caddy` do compose é desativado por um override local (que não está no repositório). `dominio-configurar.sh` detecta isso. Não assuma o Caddy do compose.
+- Domínio: `vpn.rgconnect.tech` (painel) e `hs.rgconnect.tech` (servidor de controle). Os endereços antigos `*.sslip.io` continuam ativos até todas as máquinas migrarem.
+- Há uma sessão do Claude rodando no próprio VPS. Não rode nada nele a partir daqui; entregue o comando e peça o resultado ao usuário. Antes de entregar um script que mexe em Caddy, `.env` ou contêineres, confira como o VPS está montado.
+- Nada que mexe em produção sem o usuário pedir: backup, troca de IP ou domínio, apagar máquinas ou redes.
+
+## Fluxo de trabalho
+
+- Uma branch por assunto; nunca duas sessões ou pessoas na mesma branch. Antes de começar, traga a `main` mais recente.
+- Abra o PR como **rascunho**, com descrição que diga o que mudou, como foi testado e **o que não foi testado** (o app Windows e o VPS real não rodam no ambiente de desenvolvimento).
+- Marcar como pronto e fazer o merge (squash) só quando o usuário pedir, e só com o CI verde.
+- Não reescreva histórico de branch já publicada; não faça `push --force`.
+- Os PRs do Dependabot (npm, docker, github-actions) entram como qualquer outro: leia o que muda e rode os testes antes.
+
+## Limites conhecidos (diga ao usuário, não esconda)
+
+- Nada foi exercitado no VPS real de ponta a ponta: backup externo, monitoramento, restauração.
+- Sem testes com Telegram, cliente Tailscale ou celular reais.
+- O exe não é assinado digitalmente (o Windows pode avisar na primeira execução).
+- Funcionalidades que só funcionam no Windows (registro, firewall, porta 3389 em "Verificar esta máquina") têm a lógica testada, mas a leitura em si não.
+- Backlog em aberto: códigos de recuperação do 2FA, migração com um clique no app para o domínio novo, assinatura digital do exe, cliente macOS, versão Android (adiada pelo usuário).
