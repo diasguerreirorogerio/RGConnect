@@ -12,6 +12,18 @@ export class AuthError extends Error {
   constructor(message, status = 400, extra = {}) { super(message); this.status = status; Object.assign(this, extra); }
 }
 
+// Códigos de recuperação do 2FA: 10 códigos de uso único (50 bits cada), guardados só como hash. Valem no lugar do código do
+// aplicativo autenticador para quem perdeu o celular. 10 letras/números base32 nunca se confundem com os 6 dígitos do TOTP.
+export const RECOVERY_COUNT = 10;
+const RECOVERY_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const newRecoveryCode = () => Array.from({ length: 10 }, () => RECOVERY_ALPHABET[crypto.randomInt(32)]).join('');
+export const formatRecovery = (c) => `${c.slice(0, 5)}-${c.slice(5)}`;
+/** Aceita minúsculas, espaços e hífen; devolve as 10 letras/números ou null se não tem cara de código de recuperação. */
+export function normalizeRecovery(input) {
+  const c = String(input || '').toUpperCase().replace(/[\s-]/g, '');
+  return /^[A-Z2-7]{10}$/.test(c) ? c : null;
+}
+
 const needCode = () => new AuthError('Informe o código do aplicativo autenticador.', 401, { needTotp: true });
 
 function newTotpSecret() {
@@ -44,7 +56,45 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
       username TEXT PRIMARY KEY,
       step     INTEGER NOT NULL
     );
+    -- Códigos de recuperação do 2FA (só o hash). used_at preenchido = já usado.
+    CREATE TABLE IF NOT EXISTS recovery_codes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      username   TEXT NOT NULL,
+      code_hash  TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      used_at    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS recovery_codes_user ON recovery_codes (username);
   `);
+
+  const recKey = (name) => String(name).toLowerCase();
+
+  /**
+   * Gasta um código de recuperação da conta. Confere todos os códigos ainda válidos (sem parar no primeiro que bate)
+   * para o tempo de resposta não dizer quantos existem. Devolve quantos restam.
+   */
+  function consumeRecovery(username, code) {
+    const key = recKey(username);
+    const rows = db.prepare('SELECT id, code_hash FROM recovery_codes WHERE username = ? AND used_at IS NULL').all(key);
+    let hit = null;
+    for (const r of rows) if (verifyPassword(code, r.code_hash) && !hit) hit = r;
+    if (!hit) throw new AuthError('Código de recuperação incorreto ou já usado.', 401, { needTotp: true });
+    // atômico: dois logins ao mesmo tempo com o mesmo código não passam os dois
+    const r = db.prepare("UPDATE recovery_codes SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL").run(hit.id);
+    if (r.changes !== 1) throw new AuthError('Código de recuperação incorreto ou já usado.', 401, { needTotp: true });
+    return db.prepare('SELECT COUNT(*) AS c FROM recovery_codes WHERE username = ? AND used_at IS NULL').get(key).c;
+  }
+
+  /** Segundo fator: código de recuperação (10 letras/números) ou o do aplicativo (6 dígitos). Devolve `{ recoveryLeft }` se foi recuperação. */
+  function checkSecondFactor(username, secret, code) {
+    const rec = normalizeRecovery(code);
+    if (rec) return { recoveryLeft: consumeRecovery(username, rec) };
+    checkTotp(username, secret, code);
+    return {};
+  }
+
+  const recoveryLeft = (username) =>
+    db.prepare('SELECT COUNT(*) AS c FROM recovery_codes WHERE username = ? AND used_at IS NULL').get(recKey(username)).c;
 
   /** Confere o código e o consome. Lança AuthError se estiver errado ou já tiver sido usado. */
   function checkTotp(username, secret, code) {
@@ -60,6 +110,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
   const dto = (u) => ({
     id: u.id, username: u.username, displayName: u.display_name, role: u.role, roleName: ROLES[u.role] || u.role,
     totp: !!u.totp_secret, disabled: !!u.disabled, createdAt: u.created_at, lastLogin: u.last_login,
+    recoveryLeft: u.totp_secret ? recoveryLeft(u.username) : null,
   });
 
   /** Confere usuário, senha e código. Retorna { username, role } ou lança AuthError. */
@@ -69,17 +120,17 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
       const okPass = safeEqualStrings(password || '', ownerPassword);
       if (!okPass) throw new AuthError('Usuário, senha ou código incorretos.', 401);
       if (ownerTotp && !totp) throw needCode();
-      if (ownerTotp) checkTotp(String(ownerUser).toLowerCase(), ownerTotp, totp);
-      return { username: ownerUser, role: 'admin', owner: true };
+      const second = ownerTotp ? checkSecondFactor(ownerUser, ownerTotp, totp) : {};
+      return { username: ownerUser, role: 'admin', owner: true, ...second };
     }
     const u = db.prepare('SELECT * FROM users WHERE username = ?').get(name);
     // Mesmo sem usuário, calcula um hash para o tempo de resposta não revelar quem existe.
     const okPass = verifyPassword(String(password || ''), u ? u.password_hash : hashPassword('x'));
     if (!u || !okPass || u.disabled) throw new AuthError('Usuário, senha ou código incorretos.', 401);
     if (u.totp_secret && !totp) throw needCode();
-    if (u.totp_secret) checkTotp(u.username, u.totp_secret, totp);
+    const second = u.totp_secret ? checkSecondFactor(u.username, u.totp_secret, totp) : {};
     db.prepare("UPDATE users SET last_login = datetime('now') WHERE id = ?").run(u.id);
-    return { username: u.username, role: u.role, owner: false };
+    return { username: u.username, role: u.role, owner: false, ...second };
   }
 
   /** Encerra as sessões abertas de uma conta (menos, se informada, a sessão atual de quem está fazendo a troca). */
@@ -98,7 +149,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
 
   function list() {
     const owner = { id: 0, username: ownerUser, displayName: 'Dono (definido no .env)', role: 'admin', roleName: ROLES.admin,
-      totp: !!ownerTotp, disabled: false, owner: true };
+      totp: !!ownerTotp, disabled: false, owner: true, recoveryLeft: ownerTotp ? recoveryLeft(ownerUser) : null };
     return [owner, ...db.prepare('SELECT * FROM users ORDER BY username').all().map(dto)];
   }
 
@@ -148,6 +199,8 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     if (resetTotp) { secret = newTotpSecret(); sets.push('totp_secret = ?'); vals.push(secret); }
     else if (removeTotp) { sets.push('totp_secret = NULL'); }
     if (sets.length) db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, u.id);
+    // Códigos de recuperação pertencem ao segredo de 2FA que existia: com outro segredo (ou sem 2FA) eles não valem mais.
+    if (resetTotp || removeTotp) db.prepare('DELETE FROM recovery_codes WHERE username = ?').run(recKey(u.username));
     // Quem troca a própria senha/2FA mantém a sessão atual; as outras (outros navegadores) caem.
     if (password || resetTotp || removeTotp || disabled) endSessions(u.username, self && !disabled ? ctx.sessionId : null);
     const out = dto(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id));
@@ -162,6 +215,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
     db.prepare('DELETE FROM sessions WHERE username = ?').run(u.username);
     db.prepare('DELETE FROM totp_used WHERE username = ?').run(u.username);
+    db.prepare('DELETE FROM recovery_codes WHERE username = ?').run(recKey(u.username));
     return dto(u);
   }
 
@@ -175,5 +229,38 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     endSessions(u.username, keepSessionId);
   }
 
-  return { authenticate, roleOf, list, create, update, remove, changeOwnPassword };
+  /** Situação dos códigos de recuperação de quem está logado. */
+  function recoveryStatus(username) {
+    const isOwner = recKey(username) === recKey(ownerUser);
+    const u = isOwner ? null : db.prepare('SELECT totp_secret FROM users WHERE username = ?').get(username);
+    const twoFactor = isOwner ? !!ownerTotp : !!(u && u.totp_secret);
+    const row = db.prepare('SELECT MAX(created_at) AS at FROM recovery_codes WHERE username = ?').get(recKey(username));
+    return { twoFactor, remaining: twoFactor ? recoveryLeft(username) : 0, total: RECOVERY_COUNT, generatedAt: row && row.at ? row.at.replace(' ', 'T') + 'Z' : null };
+  }
+
+  /**
+   * Gera 10 códigos novos (os antigos deixam de valer) e devolve o texto UMA vez; no banco fica só o hash.
+   * Exige a senha atual: uma sessão esquecida aberta não basta para gerar os códigos que contornam o 2FA.
+   */
+  function createRecoveryCodes(username, password) {
+    const st = recoveryStatus(username);
+    if (!st.twoFactor) throw new AuthError('Ative o 2FA da conta antes de gerar códigos de recuperação.', 409);
+    const isOwner = recKey(username) === recKey(ownerUser);
+    const u = isOwner ? null : db.prepare('SELECT password_hash FROM users WHERE username = ?').get(username);
+    const ok = isOwner ? safeEqualStrings(String(password || ''), ownerPassword) : !!u && verifyPassword(String(password || ''), u.password_hash);
+    if (!ok) throw new AuthError('Senha atual incorreta.', 403);
+    const codes = Array.from({ length: RECOVERY_COUNT }, newRecoveryCode);
+    const key = recKey(username);
+    const hashes = codes.map((c) => hashPassword(c));
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM recovery_codes WHERE username = ?').run(key);
+      const ins = db.prepare('INSERT INTO recovery_codes (username, code_hash) VALUES (?, ?)');
+      for (const h of hashes) ins.run(key, h);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return codes.map(formatRecovery);
+  }
+
+  return { authenticate, roleOf, list, create, update, remove, changeOwnPassword, recoveryStatus, createRecoveryCodes };
 }

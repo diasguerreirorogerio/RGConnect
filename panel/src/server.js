@@ -44,6 +44,7 @@ export function createApp(opts = {}) {
   const monitor = createMonitor({ hs, db, notifier, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
 
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
+  const recoveryLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // geração de códigos de recuperação, por conta
   const joinLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 20 });
   // Erros de senha por rede (soma de todos os IPs): trava palpites distribuídos na senha da rede.
   const networkGuessLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
@@ -217,7 +218,15 @@ export function createApp(opts = {}) {
     const { token, maxAge } = sessions.create(who.username);
     res.cookie(COOKIE_NAME, token, { httpOnly: true, secure: secureCookie, sameSite: 'strict', maxAge, path: '/' });
     audit(db, { actor: who.username, action: 'login', ip: req.ip });
-    res.json({ ok: true, role: who.role });
+    const body = { ok: true, role: who.role };
+    if (who.recoveryLeft !== undefined) {
+      // entrou sem o celular: fica no registro e vai para o Telegram (se não foi a própria pessoa, é o aviso que importa)
+      audit(db, { actor: who.username, action: 'login_recovery', ip: req.ip, detail: { remaining: who.recoveryLeft } });
+      notifier.send(`🔑 <b>${escHtml(who.username)}</b> entrou no painel com um <b>código de recuperação</b> do 2FA (restam ${who.recoveryLeft}). ` +
+        'Se não foi essa pessoa, troque as senhas e o 2FA agora.', { kind: 'login_recovery' });
+      Object.assign(body, { recoveryUsed: true, recoveryLeft: who.recoveryLeft });
+    }
+    res.json(body);
   });
 
   app.get('/api/auth/config', (req, res) => res.json({ totpRequired: false }));
@@ -256,9 +265,22 @@ export function createApp(opts = {}) {
     res.clearCookie(COOKIE_NAME, { path: '/' });
     res.json({ ok: true });
   });
-  admin.get('/me', (req, res) => res.json({
-    username: req.admin.username, role: req.admin.role, owner: req.admin.username === adminUser, loginServer, publicUrl, magicDomain,
-  }));
+  admin.get('/me', (req, res) => {
+    const rec = users.recoveryStatus(req.admin.username);
+    res.json({
+      username: req.admin.username, role: req.admin.role, owner: req.admin.username === adminUser, loginServer, publicUrl, magicDomain,
+      twoFactor: rec.twoFactor, recoveryLeft: rec.twoFactor ? rec.remaining : null,
+    });
+  });
+  // códigos de recuperação do 2FA (da própria conta)
+  admin.get('/me/recovery-codes', (req, res) => res.json(users.recoveryStatus(req.admin.username)));
+  admin.post('/me/recovery-codes', (req, res) => {
+    const lim = recoveryLimiter(req.admin.username);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
+    const codes = users.createRecoveryCodes(req.admin.username, (req.body || {}).password);
+    log(req, 'recovery_codes_generate');
+    res.set('Cache-Control', 'no-store').json({ codes });
+  });
   admin.post('/me/password', (req, res) => {
     const { current, password } = req.body || {};
     users.changeOwnPassword(req.admin.username, current, password, req.admin.id);

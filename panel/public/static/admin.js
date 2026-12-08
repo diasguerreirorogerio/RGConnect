@@ -31,6 +31,8 @@
     $('#lTotp').value = '';
     show($('#whoami'), false);
     show($('#btnMyPass'), false);
+    show($('#btnRecovery'), false);
+    show($('#recoveryBanner'), false);
     show($('#btnUsers'), false);
     $('#lUser').focus();
   }
@@ -38,9 +40,10 @@
   $('#loginForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     try {
-      await api('POST', '/api/auth/login', {
+      const r = await api('POST', '/api/auth/login', {
         username: $('#lUser').value, password: $('#lPass').value, totp: $('#lTotp').value,
       });
+      recoveryLogin = r && r.recoveryUsed ? r.recoveryLeft : null;
       $('#lPass').value = ''; $('#lTotp').value = '';
       showErr($('#loginError'), null);
       await startApp();
@@ -61,6 +64,22 @@
 
   // ---------- app ----------
   let me = null;
+  let recoveryLogin = null;   // se entrou com código de recuperação: quantos restam
+
+  /** Aviso no topo: entrou sem o celular, ou a conta tem 2FA mas não tem (ou quase não tem mais) códigos de recuperação. */
+  function renderRecoveryBanner() {
+    let text = '';
+    if (recoveryLogin !== null) {
+      text = `Você entrou com um código de recuperação (restam ${recoveryLogin}). Gere códigos novos agora e, se o celular foi perdido, peça a outro administrador para redefinir o seu 2FA.`;
+    } else if (me.twoFactor && me.recoveryLeft === 0) {
+      text = 'Sua conta usa 2FA, mas não tem códigos de recuperação. Se você perder o celular, só um administrador (ou o acesso ao servidor) devolve o seu acesso.';
+    } else if (me.twoFactor && me.recoveryLeft <= 2) {
+      text = `Restam só ${me.recoveryLeft} código(s) de recuperação do 2FA. Gere códigos novos.`;
+    }
+    $('#recoveryBannerText').textContent = text;
+    show($('#recoveryBanner'), !!text);
+    $('#recoveryBanner').style.display = text ? 'flex' : 'none';
+  }
 
   async function startApp() {
     me = await api('GET', '/api/admin/me');
@@ -68,6 +87,8 @@
     $('#whoami').textContent = `${me.username} · ${me.role === 'admin' ? 'administrador' : 'técnico'}`;
     show($('#whoami'), true);
     show($('#btnMyPass'), !me.owner);
+    show($('#btnRecovery'), !!me.twoFactor);
+    renderRecoveryBanner();
     show($('#btnUsers'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
@@ -739,7 +760,7 @@
           ${u.disabled ? '<br><span class="badge">desativado</span>' : ''}</td>
         <td>${u.owner ? 'Administrador (dono)' : `<select data-user-role="${u.id}"${mine ? ' disabled title="Você não pode rebaixar a própria conta. Peça a outro administrador."' : ''}>
           ${Object.entries(roleNames).map(([k, v]) => `<option value="${k}"${u.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
-        <td class="small">${u.totp ? 'sim' : 'não'}</td>
+        <td class="small">${u.totp ? `sim<br><span class="muted" title="Códigos de recuperação do 2FA que ainda valem">${u.recoveryLeft} código(s) de recuperação</span>` : 'não'}</td>
         <td class="small">${u.owner ? '-' : esc(u.lastLogin ? fmtDate(u.lastLogin.replace(' ', 'T') + 'Z') : 'nunca')}</td>
         <td style="white-space:nowrap">${u.owner ? '<span class="small muted">gerenciado no .env</span>' : `
           <button class="small secondary" data-user-pass="${u.id}" data-name="${esc(u.username)}">Nova senha</button>
@@ -858,11 +879,59 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#myPassError'), e); }
   });
 
+  // ---------- códigos de recuperação do 2FA ----------
+  let rcText = '';
+  async function openRecovery() {
+    $('#rcPass').value = '';
+    showErr($('#recoveryError'), null);
+    show($('#rcResult'), false);
+    $('#rcCodes').textContent = ''; rcText = '';
+    $('#rcStatus').textContent = 'Carregando...';
+    $('#dlgRecovery').showModal();
+    try {
+      const st = await api('GET', '/api/admin/me/recovery-codes');
+      $('#rcStatus').textContent = st.remaining > 0
+        ? `Você tem ${st.remaining} de ${st.total} códigos válidos${st.generatedAt ? ` (gerados ${fmtAgo(st.generatedAt)})` : ''}.`
+        : 'Você ainda não tem códigos de recuperação válidos.';
+    } catch (e) { if (!(await handleAuthError(e))) $('#rcStatus').textContent = e.message; }
+  }
+  $('#btnRecovery').addEventListener('click', openRecovery);
+  $('#recoveryBannerBtn').addEventListener('click', openRecovery);
+  $('#dlgRecovery').addEventListener('close', () => { $('#rcCodes').textContent = ''; rcText = ''; $('#rcPass').value = ''; });
+  $('#recoveryForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showErr($('#recoveryError'), null);
+    try {
+      const r = await api('POST', '/api/admin/me/recovery-codes', { password: $('#rcPass').value });
+      $('#rcPass').value = '';
+      rcText = r.codes.join('\n');
+      $('#rcCodes').textContent = rcText;
+      show($('#rcResult'), true);
+      $('#rcStatus').textContent = `Códigos novos gerados. Os anteriores não valem mais.`;
+      recoveryLogin = null;
+      me = await api('GET', '/api/admin/me');
+      renderRecoveryBanner();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#recoveryError'), e); }
+  });
+  $('#rcCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(rcText); $('#rcCopy').textContent = 'Copiado!'; setTimeout(() => { $('#rcCopy').textContent = 'Copiar'; }, 1500); }
+    catch { window.prompt('Copie os códigos:', rcText.replace(/\n/g, '  ')); }
+  });
+  $('#rcSave').addEventListener('click', () => {
+    const blob = new Blob([`Códigos de recuperação do 2FA do RGConnect (${me.username})\nCada código vale uma vez.\n\n${rcText}\n`], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `rgconnect-recuperacao-${me.username}.txt`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('#rcPrint').addEventListener('click', () => window.print());
+
   // ---------- auditoria ----------
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado',
+    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',

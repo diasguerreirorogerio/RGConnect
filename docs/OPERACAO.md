@@ -121,7 +121,11 @@ Até o passo 2 terminar, **o VPS é o único lugar com seus dados**. Faça isso 
 O **dono** é definido no `.env` (`ADMIN_USER`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SECRET`).
 
 - **Esqueci a senha:** edite `ADMIN_PASSWORD` no `.env` (entre aspas simples, sem aspas simples dentro) e `sudo docker compose up -d panel`.
-- **Perdi o celular do 2FA do dono:** deixe `ADMIN_TOTP_SECRET=` vazio, `sudo docker compose up -d panel`, entre só com a senha e gere outro com
+- **Perdi o celular do 2FA (qualquer conta com 2FA, inclusive o dono) e tenho um código de recuperação:** na tela de entrada, informe usuário e senha e,
+  no campo do código, um dos códigos de recuperação (ex.: `ABCDE-FGHIJ`) no lugar dos 6 números. Cada código vale **uma vez**. Depois de entrar, abra
+  **Códigos de recuperação**, gere novos e (se o celular foi perdido) redefina o 2FA. Ver "Códigos de recuperação" abaixo.
+- **Perdi o celular do 2FA e não tenho código:** para uma conta de técnico ou de outro administrador, quem é administrador usa **Usuários > Redefinir 2FA**.
+  Para o **dono** (o do `.env`), é pelo servidor: deixe `ADMIN_TOTP_SECRET=` vazio, `sudo docker compose up -d panel`, entre só com a senha e gere outro com
   `sudo ./scripts/gerar-totp.sh` (depois `sudo docker compose up -d panel`).
 - **Suspeito que a senha do dono vazou:** troque `ADMIN_PASSWORD` **e** derrube todas as sessões abertas (a sessão do dono vale 12 horas e a troca de senha sozinha não a encerra):
   ```bash
@@ -129,6 +133,18 @@ O **dono** é definido no `.env` (`ADMIN_USER`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SE
   sudo docker compose up -d panel
   ```
   Mudar o `SESSION_SECRET` invalida todas as sessões de todas as contas (todos precisam entrar de novo).
+
+### Códigos de recuperação do 2FA
+
+Cada conta com 2FA pode gerar **10 códigos de uso único** em **Códigos de recuperação** (botão no topo do painel; pede a senha atual). Eles aparecem **uma só vez**:
+imprima ou guarde num gerenciador de senhas, **fora do computador e do VPS** (quem tem o VPS não precisa de código nenhum, mas quem perde o celular precisa).
+
+- Gerar de novo **invalida os anteriores**. Redefinir ou tirar o 2FA da conta também apaga os códigos.
+- O painel avisa no topo quando a conta tem 2FA mas **nenhum código**, e quando restam 2 ou menos. A lista de **Usuários** mostra quantos cada conta ainda tem.
+- **Cada uso aparece no Registro de atividades** ("Login com código de recuperação") e **vai para o Telegram**, com quantos restam. Se não foi a própria pessoa,
+  troque a senha e o 2FA da conta e a `SESSION_SECRET` (seção acima).
+- Só o hash fica no banco, então o painel não consegue mostrar os códigos de novo (nem o backup os revela). Perdeu o papel: gere novos.
+- Um código sozinho **não entra**: continua sendo preciso a senha da conta.
 
 ## E. Conta de técnico
 
