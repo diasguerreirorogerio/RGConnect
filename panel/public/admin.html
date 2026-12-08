@@ -14,6 +14,7 @@
       <button id="btnTestNotify" class="secondary small hidden admin-only" title="Enviar mensagem de teste no Telegram">Testar aviso</button>
       <button id="btnNotices" class="secondary small hidden admin-only" title="Últimos avisos enviados pelo Telegram, e as falhas">Avisos do Telegram</button>
       <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
+      <button id="btnMap" class="secondary small hidden admin-only" title="Quem alcança quem entre as redes">Mapa de acesso</button>
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
@@ -400,6 +401,19 @@
         <button type="button" class="secondary" data-close>Cancelar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlgMap" style="max-width:900px">
+    <h2>Mapa de acesso entre as redes</h2>
+    <p class="small muted">Quem pode <b>iniciar</b> conexões para quem. Sem uma linha aqui, as duas redes ficam isoladas. Isto é o que está valendo na política do servidor.</p>
+    <div id="mapEmpty" class="muted small hidden">Nenhuma rede cadastrada.</div>
+    <h3>Em frases</h3>
+    <ul id="mapSentences" class="small" style="padding-left:20px;margin:6px 0"></ul>
+    <h3>Em tabela</h3>
+    <div class="table-wrap"><table id="mapTable"><thead><tr id="mapHead"><th>Inicia conexões ↓ / para →</th></tr></thead><tbody id="mapBody"></tbody></table></div>
+    <p class="small muted">As máquinas ligadas passam a <b>aparecer</b> umas para as outras (nome e IP), mesmo quando só um lado pode iniciar a conexão: é como o Tailscale funciona.
+      Para esconder uma máquina (a VPS, por exemplo), faça a ligação só com as máquinas que precisam falar com a outra rede.</p>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
   <dialog id="dlgRecovery">

@@ -24,6 +24,7 @@
     show($('#appView'), false);
     show($('#btnLogout'), false);
     show($('#btnAudit'), false);
+    show($('#btnMap'), false);
     show($('#btnTestNotify'), false);
     show($('#btnNotices'), false);
     show($('#loginView'), true);
@@ -94,6 +95,7 @@
     show($('#appView'), true);
     show($('#btnLogout'), true);
     show($('#btnAudit'), me.role === 'admin');
+    show($('#btnMap'), me.role === 'admin');
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
@@ -877,6 +879,45 @@
       $('#dlgMyPass').close();
       alert('Senha alterada. Seus outros navegadores e aparelhos foram desconectados.');
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#myPassError'), e); }
+  });
+
+  // ---------- mapa de acesso entre redes ----------
+  const mapWho = (e) => e.machines ? `só ${e.machines.join(', ')}` : 'todas as máquinas';
+  function renderMap(m) {
+    const nets = m.networks;
+    show($('#mapEmpty'), nets.length === 0);
+    const sentences = m.edges.map((e) => {
+      const from = esc(e.from.displayName), to = esc(e.to.displayName);
+      if (e.kind === 'suporte') return `<li><b>${from}</b> (suporte) inicia conexões para <b>${to}</b>: todas as máquinas.</li>`;
+      if (!e.active) return `<li class="muted"><b>${from}</b> → <b>${to}</b>: <b>sem efeito</b>, as máquinas escolhidas saíram da rede (${esc(mapWho(e))}).</li>`;
+      const back = m.edges.some((x) => x.active && x.from.id === e.to.id && x.to.id === e.from.id);
+      const seen = `${to} enxerga ${e.machines ? 'essas máquinas' : 'as máquinas de ' + from}`;
+      return `<li><b>${from}</b> inicia conexões para <b>${to}</b>: ${esc(mapWho(e))}. ${back ? '' : `${seen}, mas não consegue iniciar conexões para ${from}.`}</li>`;
+    });
+    // redes sem nenhum acesso (nem de saída nem de entrada)
+    const touched = new Set(m.edges.filter((e) => e.active).flatMap((e) => [e.from.id, e.to.id]));
+    const isolated = nets.filter((n) => !touched.has(n.id));
+    if (isolated.length) sentences.push(`<li class="muted">Isoladas (ninguém de fora as alcança, e elas não alcançam ninguém): ${isolated.map((n) => `<b>${esc(n.displayName)}</b>`).join(', ')}.</li>`);
+    $('#mapSentences').innerHTML = sentences.join('') || '<li class="muted">Nenhuma ligação: todas as redes estão isoladas.</li>';
+
+    // tabela: linhas = quem inicia, colunas = rede alcançada
+    const cell = (a, b) => {
+      const lab = `data-label="para ${esc(b.displayName)}"`;
+      if (a.id === b.id) return `<td class="muted" ${lab}>mesma rede</td>`;
+      const e = m.edges.find((x) => x.from.id === a.id && x.to.id === b.id && x.active) || m.edges.find((x) => x.from.id === a.id && x.to.id === b.id);
+      if (!e) return `<td class="muted" ${lab}>isolado</td>`;
+      if (!e.active) return `<td class="muted" ${lab}>sem efeito</td>`;
+      return `<td ${lab}>${e.kind === 'suporte' ? '<span class="badge support">suporte</span> ' : ''}${esc(mapWho(e))}</td>`;
+    };
+    $('#mapHead').innerHTML = `<th>Inicia conexões ↓ / para →</th>${nets.map((n) => `<th>${esc(n.displayName)}</th>`).join('')}`;
+    $('#mapBody').innerHTML = nets.map((a) => `<tr><td><b>${esc(a.displayName)}</b>${a.isSupport ? ' <span class="badge support">suporte</span>' : ''}<br><span class="muted small">${a.machineCount} máquina(s)</span></td>${nets.map((b) => cell(a, b)).join('')}</tr>`).join('');
+  }
+  $('#btnMap').addEventListener('click', async () => {
+    $('#mapSentences').innerHTML = '<li class="muted">Carregando...</li>';
+    $('#mapBody').innerHTML = '';
+    $('#dlgMap').showModal();
+    try { renderMap(await api('GET', '/api/admin/access-map')); }
+    catch (e) { if (!(await handleAuthError(e))) $('#mapSentences').innerHTML = `<li class="error">${esc(e.message)}</li>`; }
   });
 
   // ---------- códigos de recuperação do 2FA ----------

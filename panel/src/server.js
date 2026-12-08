@@ -326,6 +326,7 @@ export function createApp(opts = {}) {
   }));
 
   // ligações entre redes (quem inicia conexões para quem)
+  admin.get('/access-map', adminOnly, wrap(async (req, res) => res.json(await svc.accessMap())));
   admin.get('/links', adminOnly, wrap(async (req, res) => res.json(await svc.listLinks())));
   admin.post('/links', adminOnly, wrap(async (req, res) => {
     const r = await svc.createLinks(req.body || {}, req.admin.username);
