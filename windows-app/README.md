@@ -25,6 +25,10 @@ Aplicativo no estilo do Hamachi que fica perto do relógio do Windows.
   Roda sozinha 30 s depois de abrir, a cada hora e depois de entrar na rede ou mudar as configurações: se achar algo, aparece
   "⚠ N problemas: clique para ver" na barra de baixo e um aviso na bandeja (uma vez por conjunto de problemas).
   O resultado resumido (códigos como `servidor_antigo` ou `dns`) vai para o painel, que mostra selos na lista de máquinas.
+- **Rede > Mover para o servidor novo** (também na janela "Verificar esta máquina" e no menu da bandeja, só quando a máquina usa o servidor antigo):
+  depois de uma troca de domínio, o app lê do painel atual qual é o servidor de controle e o painel novos, confere que o painel novo responde e anuncia o mesmo
+  servidor, e entra de novo **na mesma rede**, pedindo só a senha da rede. O endereço do painel em Configurações é atualizado sozinho **depois** que a entrada dá certo;
+  cancelar ou errar a senha deixa tudo como estava. Só aceita endereços `https` simples (sem usuário, caminho ou consulta).
 - Na primeira vez, instala o cliente Tailscale sozinho (pede confirmação do Windows).
 - Instala a si mesmo em `%LOCALAPPDATA%\Programs\RGConnect`, cria atalho no menu Iniciar e inicia com o Windows.
   Não precisa de administrador para isso. As ações de rede (ligar, desligar, entrar, sair) pedem a confirmação do Windows.
@@ -83,6 +87,7 @@ Os apps instalados percebem a versão nova sozinhos em até 6 horas.
 | `SelfInstall.cs` | Cópia para `%LOCALAPPDATA%\Programs\RGConnect` e atalho no menu Iniciar |
 | `Icons.cs` | Ícones desenhados em tempo de execução |
 | `Routes.cs` | Leitura das sub-redes, inclusive o formato 4via6 |
+| `Migration.cs` | "Mover para o servidor novo": decide se há o que mover e valida os endereços (sem tocar na máquina) |
 | `Diagnostics.cs` | "Verificar esta máquina": leituras (registro, portas, firewall, Tailscale, painel), avaliação e relatório |
 | `DiagnosticsForm.cs` | Janela da verificação |
 | `Updater.cs` | Atualização automática (consulta, download, conferência do hash e troca do exe) |

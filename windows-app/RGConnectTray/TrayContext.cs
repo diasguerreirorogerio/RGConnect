@@ -22,6 +22,7 @@ namespace RGConnectTray
         readonly ToolStripMenuItem miToggle = new ToolStripMenuItem("Ligar");
         readonly ToolStripMenuItem miState = new ToolStripMenuItem("RGConnect") { Enabled = false };
         readonly ToolStripMenuItem miUpdate = new ToolStripMenuItem("Atualizar o RGConnect") { Visible = false };
+        readonly ToolStripMenuItem miMigrate = new ToolStripMenuItem("Mover para o servidor novo...") { Visible = false };
         readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer { Interval = 6 * 3600 * 1000 };
         UpdateInfo availableUpdate;
         bool balloonIsUpdate;
@@ -57,6 +58,7 @@ namespace RGConnectTray
             main.RefreshRequested += (s, e) => Refresh();
             main.ShareLanRequested += (s, e) => ShareLan();
             main.DiagnosticsRequested += (s, e) => ShowDiagnostics();
+            main.MigrateRequested += (s, e) => Migrate();
             // cria o handle da janela para podermos usar BeginInvoke mesmo com ela escondida
             var h = main.Handle;
             ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -71,6 +73,8 @@ namespace RGConnectTray
             menu.Items.Add(new ToolStripMenuItem("Verificar esta máquina...", null, (s, e) => ShowDiagnostics()));
             menu.Items.Add(miUpdate);
             miUpdate.Click += (s, e) => ApplyUpdate();
+            menu.Items.Add(miMigrate);
+            miMigrate.Click += (s, e) => Migrate();
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Fechar o RGConnect", null, (s, e) => ExitApp()));
             miToggle.Click += (s, e) => Toggle();
@@ -206,6 +210,7 @@ namespace RGConnectTray
             {
                 diagForm = new DiagnosticsForm();
                 diagForm.RerunRequested += (s, e) => RunDiagnostics(true);
+                diagForm.ActionRequested += a => { if (a == "migrar") Migrate(); };
             }
             if (!diagForm.Visible) { if (main.Visible) diagForm.Show(main); else diagForm.Show(); }
             diagForm.WindowState = FormWindowState.Normal;
@@ -255,6 +260,9 @@ namespace RGConnectTray
                     }
                     int problems = Diagnostics.Problems(checks);
                     main.SetProblems(problems);
+                    var canMigrate = checks.Any(c => c.Action == "migrar");
+                    main.SetMigrationAvailable(canMigrate);
+                    miMigrate.Visible = canMigrate;
                     if (diagForm != null && !diagForm.IsDisposed && diagForm.Visible)
                         diagForm.ShowResult(checks, Diagnostics.Report(checks, input, DateTime.Now));
                     // aviso na bandeja só quando o conjunto de problemas muda (não repete a cada hora)
@@ -356,16 +364,20 @@ namespace RGConnectTray
             return cfg.LoginServer;
         }
 
-        void Join(string invite)
+        /// <summary>Com `plan`, é a migração para o servidor novo: mesma rede, só a senha é pedida, e o endereço do painel só muda se der certo.</summary>
+        void Join(string invite, MigrationPlan plan = null)
         {
             if (busy) return;
             ShowMain();
             if (!EnsureInstalled()) return;
 
-            var defaultHost = (current.SelfHost.Length > 0 ? current.SelfHost : Environment.MachineName).ToLowerInvariant();
-            using (var f = new JoinForm(defaultHost, current.LoggedIn ? current.NetworkDisplay : null))
+            var panelUrl = plan != null ? plan.NewPanelUrl : cfg.PanelUrl;
+            var defaultHost = (plan != null && plan.Hostname.Length > 0 ? plan.Hostname
+                : current.SelfHost.Length > 0 ? current.SelfHost : Environment.MachineName).ToLowerInvariant();
+            using (var f = new JoinForm(defaultHost, plan == null && current.LoggedIn ? current.NetworkDisplay : null))
             {
-                if (!string.IsNullOrEmpty(invite)) f.UseInvite(invite);
+                if (plan != null) f.UseMigration(plan.Network, Migration.Host(plan.OldLoginServer), Migration.Host(plan.NewLoginServer));
+                else if (!string.IsNullOrEmpty(invite)) f.UseInvite(invite);
                 while (true)
                 {
                     if (f.ShowDialog(main) != DialogResult.OK) return;
@@ -373,7 +385,7 @@ namespace RGConnectTray
                     {
                         var result = RunBusy("Entrando na rede...", bf =>
                         {
-                            var j = PanelApi.Join(cfg.PanelUrl,
+                            var j = PanelApi.Join(panelUrl,
                                 f.ByPassword.Checked ? f.Network.Text.Trim() : null,
                                 f.ByPassword.Checked ? f.Password.Text : null,
                                 f.ByInvite.Checked ? f.Invite.Text.Trim() : null,
@@ -388,7 +400,7 @@ namespace RGConnectTray
                                 {
                                     for (int i = 0; i < 50 && !bf.CancelRequested; i++) Thread.Sleep(100);
                                     if (bf.CancelRequested) return null;
-                                    j = PanelApi.JoinStatus(cfg.PanelUrl, j.RequestId, j.Token);
+                                    j = PanelApi.JoinStatus(panelUrl, j.RequestId, j.Token);
                                     var min = (int)(DateTime.Now - started).TotalMinutes;
                                     if (j.Pending && min > 0) bf.SetText("Aguardando a aprovação do administrador (" + min + " min)...");
                                 }
@@ -411,12 +423,24 @@ namespace RGConnectTray
                         if (result == null || result.Item2.Cancelled) return;
                         if (!result.Item2.Ok)
                         {
-                            Error("O cliente retornou erro ao conectar:\n" + result.Item2.Output);
+                            Error("O cliente retornou erro ao conectar:\n" + result.Item2.Output + (plan == null ? "" :
+                                "\n\nA migração não terminou e a máquina pode ter ficado fora da rede. Use Rede > Entrar em uma rede" +
+                                " (o endereço do painel em Configurações deve ser " + plan.NewPanelUrl + ")."));
                             return;
+                        }
+                        if (plan != null)
+                        {
+                            // só agora, com a máquina já no servidor novo, o app passa a usar o painel e o servidor novos
+                            cfg.PanelUrl = plan.NewPanelUrl;
+                            if (cfg.LoginServer.Length == 0) cfg.LoginServer = plan.NewLoginServer;
+                            cfg.Save();
+                            main.SetMigrationAvailable(false);
+                            miMigrate.Visible = false;
                         }
                         balloonIsUpdate = false; balloonIsDiag = false;
                         tray.ShowBalloonTip(5000, "RGConnect",
-                            "Conectado à rede \"" + result.Item1.Network + "\" como " + result.Item1.Hostname + ".", ToolTipIcon.Info);
+                            plan != null ? "Esta máquina agora usa o servidor novo (" + Migration.Host(plan.NewLoginServer) + ")."
+                                : "Conectado à rede \"" + result.Item1.Network + "\" como " + result.Item1.Hostname + ".", ToolTipIcon.Info);
                         lastOnline = null;
                         Refresh();
                         DiagnoseSoon();
@@ -435,6 +459,51 @@ namespace RGConnectTray
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// "Mover para o servidor novo": confere o que o painel anuncia, valida o painel novo e entra de novo na MESMA rede pelo servidor novo.
+        /// Nada muda na máquina (nem no app) até a entrada dar certo; cancelar ou errar a senha deixa tudo como estava.
+        /// </summary>
+        void Migrate()
+        {
+            if (busy) return;
+            if (!current.Connected) { Error("Ligue a VPN antes de mover esta máquina para o servidor novo."); return; }
+            MigrationPlan plan;
+            try
+            {
+                plan = RunBusy("Conferindo o servidor novo...", f =>
+                {
+                    var info = PanelApi.GetInfo(cfg.PanelUrl);
+                    var p = Migration.Plan(current, TailscaleClient.GetControlUrl(), cfg.PanelUrl, info.PublicUrl, info.LoginServer);
+                    if (p.Needed && p.PanelChanges)
+                    {
+                        // o painel novo precisa responder e anunciar o mesmo servidor de controle; senão não muda nada
+                        var check = PanelApi.GetInfo(p.NewPanelUrl);
+                        if (Migration.Origin(check.LoginServer) != p.NewLoginServer)
+                            throw new PanelException("O painel novo (" + Migration.Host(p.NewPanelUrl) + ") respondeu, mas anuncia outro servidor de controle.");
+                    }
+                    return p;
+                });
+            }
+            catch (Exception e) { Error("Não consegui conferir o servidor novo:\n" + e.Message + "\n\nNada foi alterado."); return; }
+            if (plan.Error.Length > 0) { Error(plan.Error + "\n\nNada foi alterado."); return; }
+            if (!plan.Needed)
+            {
+                MessageBox.Show(main.Visible ? main : null, plan.Reason, "RGConnect", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var ans = MessageBox.Show(main.Visible ? main : null,
+                "Mover esta máquina para o servidor novo?\n\n" +
+                "Servidor atual:  " + Migration.Host(plan.OldLoginServer) + "\n" +
+                "Servidor novo:   " + Migration.Host(plan.NewLoginServer) + "\n" +
+                (plan.PanelChanges ? "Painel:  " + Migration.Host(plan.NewPanelUrl) + "\n" : "") +
+                "Rede:  " + plan.Network + " (não muda)\n\n" +
+                "Vai pedir a senha da rede. A VPN fica fora por alguns segundos: se você acessa esta máquina por Área de Trabalho Remota " +
+                "pela própria VPN, a conexão cai.",
+                "RGConnect", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (ans != DialogResult.Yes) return;
+            Join(null, plan);
         }
 
         void Toggle()

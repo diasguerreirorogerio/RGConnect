@@ -55,6 +55,13 @@ static class UiSnapshot
         Application.DoEvents();
         Save(dg, args[0] + "-diag.png");
 
+        // mover para o servidor novo: a janela de entrada em modo migração
+        var mig = new JoinForm("not-rogerio", null);
+        mig.UseMigration("rederogerio", "hs.179.66.139.189.sslip.io", "hs.rgconnect.tech");
+        mig.Show();
+        Application.DoEvents();
+        Save(mig, args[0] + "-migrar.png");
+
         var warn = new MainForm();
         warn.Show();
         warn.Render(st);

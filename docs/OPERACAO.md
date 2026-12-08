@@ -237,7 +237,7 @@ Com **sslip.io** o IP faz parte do endereço (`hs.203.0.113.7.sslip.io`): se o I
    **espera os nomes novos responderem antes de mexer no `.env`**; e só então troca `HS_HOST`/`VPN_HOST` e reinicia o Headscale e o painel. Se algo falhar em qualquer
    ponto, restaura o Caddyfile e o `.env` (cópias `Caddyfile.antes-dominio-<hora>` e `.env.antes-dominio-<hora>`). Os blocos antigos ficam no Caddyfile.
    Se o Caddyfile estiver em outro caminho: `sudo CADDYFILE=/caminho/Caddyfile ./scripts/dominio-configurar.sh seudominio.com.br`.
-4. Passe as máquinas antigas para o domínio com calma: no app, **Rede > Sair da rede** e entrar de novo (o painel entrega o endereço novo). Nos scripts de
+4. Passe as máquinas antigas para o domínio com calma: no app (1.4.0 ou mais novo), **Rede > Mover para o servidor novo** (aparece quando a verificação da máquina acha que ela usa o servidor antigo; também na janela **Ferramentas > Verificar esta máquina**). O app descobre sozinho o painel e o servidor novos, confere, e pede **só a senha da rede**. Sem o app novo, é **Rede > Sair da rede** e entrar de novo (o painel entrega o endereço novo). Nos scripts de
    entrada (PowerShell, Linux), rode de novo o comando de entrada do endereço novo. **Só é obrigatório antes de trocar o IP do servidor.**
 5. Quando nenhuma máquina usar mais os endereços antigos, apague `caddy/sites/legado.caddy`, esvazie `HS_HOST_LEGADO` e `VPN_HOST_LEGADO` no `.env` e rode `sudo docker compose up -d`.
    (Com o Caddy do servidor: apague os blocos antigos do Caddyfile e recarregue com `sudo systemctl reload caddy`.)
