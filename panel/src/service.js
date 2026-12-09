@@ -78,6 +78,11 @@ export function toMemberDto(node, magicDomain) {
   };
 }
 
+/** O código de registro do Headscale (hskey-authreq-...). Aceita o código, o endereço da página ou o comando inteiro colado. */
+// o Headscale 0.29 gera o código com tamanho fixo: o prefixo e mais 24 caracteres (38 no total)
+const AUTH_ID_RE = /hskey-authreq-[A-Za-z0-9_-]{24}(?![A-Za-z0-9_-])/;
+export const extractAuthId = (text) => { const m = String(text || '').match(AUTH_ID_RE); return m ? m[0] : null; };
+
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 
 /**
@@ -705,8 +710,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
 
   const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
-  async function join({ network, password, invite, hostname, ip = '' }) {
-    const host = normalizeHostname(hostname);
+  /** Convite ou nome e senha da rede: devolve a rede e o convite (se foi por convite). Lança 403 se não confere. */
+  function resolveAccess({ network, password, invite }) {
     let n;
     let inv;
     if (invite) {
@@ -722,6 +727,12 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       }
     }
     if (!n || !n.join_enabled) throw new UserError('Esta rede não está aceitando novos membros.', 403);
+    return { n, inv };
+  }
+
+  async function join({ network, password, invite, hostname, ip = '' }) {
+    const host = normalizeHostname(hostname);
+    const { n, inv } = resolveAccess({ network, password, invite });
 
     // Convites já são uma autorização do administrador; a senha da rede, com aprovação ativa, não é.
     if (n.require_approval && !inv) {
@@ -747,6 +758,55 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return result;
   }
 
+  // ---------- entrar pelo celular (app oficial do Tailscale + este servidor) ----------
+
+  /** Registra no Headscale o celular que mostrou o código `authId`. Traduz os erros do Headscale. */
+  async function registerPhone(n, authId) {
+    let node;
+    try {
+      node = await hs.authRegister(n.name, authId);
+    } catch (e) {
+      const msg = String(e && e.message || '');
+      if (/registration cache/i.test(msg)) {
+        throw new UserError('Esse código do celular não existe mais ou expirou. No celular, volte ao app do Tailscale e tente entrar de novo para gerar outro código.', 410);
+      }
+      if (/invalid (prefix|length)/i.test(msg)) throw new UserError('Código do celular inválido. Copie o código inteiro, que começa com "hskey-authreq-".', 400);
+      throw e;
+    }
+    const name = (node && (node.givenName || node.name)) || '';
+    const ip = ((node && node.ipAddresses) || []).find((x) => x.includes('.')) || '';
+    return { phone: true, network: n.display_name, networkName: n.name, hostname: name, ip };
+  }
+
+  /**
+   * Entrada de um celular: o app oficial do Tailscale, apontado para este servidor, mostra um código (hskey-authreq-...) numa página do
+   * Headscale. Quem tem a senha da rede (ou um convite) informa o código aqui e o painel registra o celular na rede, no lugar do
+   * administrador rodar `headscale auth register`. Redes com aprovação ficam pendentes até o administrador aprovar (o código vale poucos minutos).
+   */
+  async function joinPhone({ network, password, invite, authId, ip = '' }) {
+    const id = extractAuthId(authId);
+    if (!id) throw new UserError('Código do celular inválido. Ele começa com "hskey-authreq-".', 400);
+    const { n, inv } = resolveAccess({ network, password, invite });
+    const nodes = await hs.listNodes(n.name);
+    if (nodes.length >= n.max_members) throw new UserError(`A rede atingiu o limite de ${n.max_members} membros.`, 403);
+
+    if (n.require_approval && !inv) {
+      const token = crypto.randomBytes(24).toString('base64url');
+      const label = `celular-${sha256(id).slice(0, 4)}`;
+      const info = db.prepare(`
+        INSERT INTO join_requests (network_id, token_hash, hostname, ip, auth_id) VALUES (?, ?, ?, ?, ?)
+      `).run(n.id, sha256(token), label, String(ip).slice(0, 64), id);
+      return {
+        pending: true, phone: true, requestId: Number(info.lastInsertRowid), networkId: n.id, token,
+        network: n.display_name, networkName: n.name, hostname: label,
+        message: 'Pedido enviado. Aguarde o administrador aprovar a entrada deste celular (o código vale poucos minutos).',
+      };
+    }
+    const result = await registerPhone(n, id);
+    if (inv) db.prepare('UPDATE invites SET uses = uses + 1 WHERE id = ?').run(inv.id);
+    return result;
+  }
+
   /** Consulta de um pedido de entrada pelo cliente. Quando aprovado, entrega a chave uma única vez. */
   async function joinRequestStatus(id, token) {
     const r = db.prepare(`SELECT *, created_at < datetime('now', '-1 day') AS expired FROM join_requests WHERE id = ?`).get(Number(id));
@@ -762,8 +822,12 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     const upd = db.prepare(`UPDATE join_requests SET status = 'used' WHERE id = ? AND status = 'approved'`).run(r.id);
     if (upd.changes !== 1) throw new UserError('Este pedido já foi usado. Peça para entrar de novo.', 410);
     try {
+      // pedido de celular: registra o código no Headscale (não há chave para entregar)
+      if (r.auth_id) return await registerPhone(n, r.auth_id);
       return await issueJoin(n, r.hostname);
     } catch (e) {
+      // código expirado ou inválido não adianta tentar de novo: o pedido fica gasto. Falha do Headscale (fora do ar): pode tentar de novo.
+      if (e instanceof UserError) throw e;
       db.prepare(`UPDATE join_requests SET status = 'approved' WHERE id = ?`).run(r.id);
       throw e;
     }
@@ -793,7 +857,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
     members, recordAppVersion, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
-    createDirectKey, listDirectKeys, revokeDirectKey, join, joinRequestStatus, listJoinRequests, decideJoinRequest,
+    createDirectKey, listDirectKeys, revokeDirectKey, join, joinPhone, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); return policyToString(buildPolicy(allNetworks(), routesFromNodes(nodesNow), linkPairs(nodesNow))); },
   };
 }

@@ -4,7 +4,7 @@ export function createMockHeadscale() {
   const users = [];
   const nodes = [];
   const keys = [];
-  const state = { policy: '', users, nodes, keys };
+  const state = { policy: '', users, nodes, keys, authRequests: new Map() };
 
   return {
     state,
@@ -72,6 +72,26 @@ export function createMockHeadscale() {
       n.availableRoutes = routes;
       n.subnetRoutes = (n.approvedRoutes || []).filter((r) => routes.includes(r));
     },
+    // Registro pelo navegador (celular): imita as respostas do Headscale 0.29.7 real (conferidas contra ele).
+    authRegister: async (user, authId) => {
+      const fail = (m) => { const e = new Error(`Headscale: ${m}`); e.status = 500; throw e; };
+      if (!/^hskey-authreq-/.test(String(authId))) fail('auth ID has invalid prefix: expected prefix "hskey-authreq-"');
+      const u = users.find((x) => x.name === user);
+      if (!u) fail('looking up user: user not found');
+      const pend = state.authRequests.get(authId);
+      if (!pend) fail('node not found in registration cache');
+      state.authRequests.delete(authId);
+      const id = String(nextId++);
+      const n = {
+        id, name: pend.hostname, givenName: pend.hostname, user: { ...u }, online: true,
+        ipAddresses: [`100.64.0.${id}`, `fd7a:115c:a1e0::${id}`], lastSeen: new Date().toISOString(),
+        availableRoutes: [], approvedRoutes: [], subnetRoutes: [],
+      };
+      nodes.push(n);
+      return { ...n };
+    },
+    // auxiliar dos testes: o celular abriu a página do Headscale e ficou com este código
+    _addAuthRequest(authId, hostname = 'celular') { state.authRequests.set(authId, { hostname }); },
     // auxiliar dos testes: simula uma máquina usando a chave
     _registerWithKey(key, hostname, online = true) {
       const k = keys.find((x) => x.key === key);

@@ -75,6 +75,11 @@ export function createApp(opts = {}) {
   app.get('/', (req, res) => res.redirect('/entrar'));
   app.get('/entrar', page('entrar.html'));
   app.get('/admin', page('admin.html'));
+  app.get('/celular', page('celular.html'));
+  // Painel instalável (PWA): manifesto, service worker (só página "sem conexão") e a própria página offline.
+  app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').sendFile(path.join(ROOT, 'public', 'manifest.webmanifest')));
+  app.get('/sw.js', (req, res) => res.set({ 'Service-Worker-Allowed': '/' }).type('text/javascript').sendFile(path.join(ROOT, 'public', 'sw.js')));
+  app.get('/offline.html', page('offline.html'));
   app.use('/static', express.static(path.join(ROOT, 'public', 'static'), { maxAge: '1h' }));
 
   // Scripts de entrada (estilo Hamachi) com o endereço do painel já embutido.
@@ -141,13 +146,13 @@ export function createApp(opts = {}) {
     res.json(info);
   });
 
-  app.post('/api/join', wrap(async (req, res) => {
+  const joinHandler = (phone) => wrap(async (req, res) => {
     const lim = joinLimiter(req.ip);
     if (!lim.allowed) {
       return res.status(429).set('Retry-After', String(lim.retryAfterSec))
         .json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
     }
-    const { network, password, invite, hostname } = req.body || {};
+    const { network, password, invite, hostname, code } = req.body || {};
     const guessKey = `net:${String(network || '').trim().toLowerCase()}`;
     if (!invite) {
       const g = networkGuessLimiter.blocked(guessKey);
@@ -157,25 +162,29 @@ export function createApp(opts = {}) {
       }
     }
     try {
-      const result = await svc.join({ network, password, invite, hostname, ip: req.ip });
+      const result = phone
+        ? await svc.joinPhone({ network, password, invite, authId: code, ip: req.ip })
+        : await svc.join({ network, password, invite, hostname, ip: req.ip });
       audit(db, {
         actor: `entrada:${result.hostname}`, action: result.pending ? 'join_request' : 'join', ip: req.ip,
-        detail: { network: result.networkName, via: invite ? 'convite' : 'senha' },
+        detail: { network: result.networkName, via: invite ? 'convite' : 'senha', ...(phone ? { origem: 'celular' } : {}) },
       });
       if (result.pending) {
         const kb = approver.keyboard(result.networkId, result.requestId);
-        notifier.send(`🔔 <b>${escHtml(result.hostname)}</b> pediu para entrar na rede <b>${escHtml(result.network)}</b>.\n` +
+        notifier.send(`🔔 ${phone ? '📱 Um celular (<b>' : '<b>'}${escHtml(result.hostname)}</b>${phone ? ')' : ''} pediu para entrar na rede <b>${escHtml(result.network)}</b>.\n` +
           (kb ? 'Aprove aqui ou em ' : 'Aprove em ') + `${publicUrl}/admin`, { kind: 'join_request', ...(kb ? { replyMarkup: kb } : {}) });
       }
       res.status(result.pending ? 202 : 200).json(result);
     } catch (e) {
       if (e instanceof UserError && e.code === 'wrong_password') networkGuessLimiter(guessKey);
       if (e instanceof UserError) {
-        audit(db, { actor: 'entrada', action: 'join_failed', ip: req.ip, detail: { network, invite: !!invite, error: e.message } });
+        audit(db, { actor: 'entrada', action: 'join_failed', ip: req.ip, detail: { network, invite: !!invite, error: e.message, ...(phone ? { origem: 'celular' } : {}) } });
       }
       throw e;
     }
-  }));
+  });
+  app.post('/api/join', joinHandler(false));
+  app.post('/api/join/phone', joinHandler(true));
 
   // O app Windows informa a própria versão e a saúde da máquina (aparecem na lista de máquinas). Responde sempre igual, para não
   // revelar quais IPs da VPN existem. Autodeclarado: só exibição.

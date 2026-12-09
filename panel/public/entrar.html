@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Entrar em uma rede · RGConnect</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#1f6feb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="RGConnect">
 </head>
 <body>
   <header class="top">
@@ -28,6 +35,10 @@
       <p class="small muted">Abra o <b>PowerShell</b> (menu Iniciar, digite "PowerShell") e cole o comando abaixo.
         Ele instala o que for preciso e pede o nome e a senha da rede.</p>
       <div class="copy-wrap"><pre id="psCmd"></pre><button class="small secondary" data-copy="psCmd">Copiar</button></div>
+
+      <h3>Celular (Android e iPhone)</h3>
+      <p class="small muted">Use o app oficial do Tailscale, apontado para o servidor do RGConnect.</p>
+      <div class="actions" style="margin-top:4px"><a id="phoneLink" class="btn secondary" href="/celular" style="background:transparent;color:var(--brand)">Entrar pelo celular</a></div>
 
       <h3>Linux</h3>
       <div class="copy-wrap"><pre id="shCmd"></pre><button class="small secondary" data-copy="shCmd">Copiar</button></div>
@@ -100,5 +111,6 @@
   </main>
   <script src="/static/common.js"></script>
   <script src="/static/entrar.js"></script>
+  <script src="/static/pwa.js"></script>
 </body>
 </html>

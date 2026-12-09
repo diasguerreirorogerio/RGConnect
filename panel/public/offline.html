@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sem conexão · RGConnect</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f6f9; color: #1d2433;
+           font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    @media (prefers-color-scheme: dark) { body { background: #0f141b; color: #e6edf3; } }
+    main { max-width: 420px; padding: 24px; text-align: center; }
+    h1 { font-size: 22px; margin: 0 0 8px; }
+    p { margin: 8px 0; color: #5f6b7d; }
+    a { display: inline-block; margin-top: 16px; padding: 10px 18px; border-radius: 8px; background: #1f6feb; color: #fff;
+        font-weight: 600; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Sem conexão</h1>
+    <p>Não consegui falar com o servidor do RGConnect. Confira a internet do aparelho e tente de novo.</p>
+    <p>Por segurança, o painel não guarda dados no aparelho: ele só abre com conexão.</p>
+    <a href="/admin">Tentar de novo</a>
+  </main>
+</body>
+</html>

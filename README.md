@@ -70,6 +70,15 @@ O instalador:
 | 443/tcp e 443/udp | Painel, Headscale e DERP |
 | 3478/udp | STUN (ajuda as máquinas a se conectarem direto) |
 
+### Celular (Android e iPhone) e painel instalável
+
+**Entrar pelo celular:** o celular usa o **app oficial do Tailscale**, apontado para o servidor do RGConnect. A página `/celular` (também em **Entrar em uma rede**) mostra o passo a passo e o endereço do servidor para colar no app.
+Ao entrar, o app abre uma página do Headscale com um código (`hskey-authreq-...`); a pessoa cola esse código na página `/celular` com o nome e a senha da rede (ou por um convite, com o link da tela de convites). O painel registra o celular na rede
+(no lugar de alguém rodar `headscale auth register` no servidor). Redes com aprovação ficam pendentes até o administrador aprovar (o código vale poucos minutos).
+
+**Painel instalável:** no celular, abra `/admin` e use **Instalar app** (Chrome e Edge) ou, no iPhone, **Compartilhar > Adicionar à Tela de Início**. O painel vira um ícone com tela cheia. Por segurança **nada do painel é guardado no aparelho**:
+sem conexão, aparece só uma página "Sem conexão".
+
 ### Ensaio de restauração
 
 `sudo ./scripts/backup-ensaio.sh` pega o backup mais recente do destino externo, sobe uma **cópia isolada** (só em 127.0.0.1, sem Telegram) e confere que o Headscale abre o banco, a chave de API funciona, as redes e máquinas estão lá, a política foi aplicada e a senha do administrador entra. Apaga tudo no fim e é seguro rodar no VPS de produção. Roteiro completo, inclusive num servidor descartável: [docs/ENSAIO-RESTAURACAO.md](docs/ENSAIO-RESTAURACAO.md).
