@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Administração · RGConnect</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#1f6feb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="RGConnect">
 </head>
 <body>
   <header class="top">
@@ -16,6 +23,7 @@
       <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
       <button id="btnMap" class="secondary small hidden admin-only" title="Quem alcança quem entre as redes">Mapa de acesso</button>
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
+      <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
       <button id="btnLogout" class="secondary small hidden">Sair</button>
@@ -309,6 +317,8 @@
     <div class="copy-wrap"><pre id="siApp"></pre><button class="small secondary" data-copy="siApp">Copiar</button></div>
     <label>Windows (PowerShell)</label>
     <div class="copy-wrap"><pre id="siPs"></pre><button class="small secondary" data-copy="siPs">Copiar</button></div>
+    <label>Celular (Android e iPhone, com o app oficial do Tailscale)</label>
+    <div class="copy-wrap"><pre id="siPhone"></pre><button class="small secondary" data-copy="siPhone">Copiar</button></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
@@ -486,5 +496,6 @@
   <script src="/static/common.js"></script>
   <script src="/static/vendor/qrcode.js"></script>
   <script src="/static/admin.js"></script>
+  <script src="/static/pwa.js"></script>
 </body>
 </html>

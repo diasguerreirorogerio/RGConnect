@@ -98,6 +98,11 @@ export function openDb(dataDir) {
   if (!cols.includes('notify_offline')) {
     db.exec('ALTER TABLE networks ADD COLUMN notify_offline INTEGER NOT NULL DEFAULT 0');
   }
+  const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
+  if (!reqCols.includes('auth_id')) {
+    // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular
+    db.exec("ALTER TABLE join_requests ADD COLUMN auth_id TEXT NOT NULL DEFAULT ''");
+  }
   const verCols = db.prepare('PRAGMA table_info(app_versions)').all().map((c) => c.name);
   if (!verCols.includes('health')) {
     // lista JSON de códigos de saúde que o app informou (só exibição)

@@ -62,6 +62,10 @@ export function createHeadscale({ baseUrl, apiKey, fetchImpl = fetch }) {
     listPreAuthKeys: async () => (await call('GET', '/api/v1/preauthkey')).preAuthKeys || [],
     expirePreAuthKey: (id) => call('POST', '/api/v1/preauthkey/expire', { id: String(id) }),
 
+    // Registra uma máquina que pediu entrada pelo navegador (celular): o código hskey-authreq-... aparece na página do
+    // Headscale aberta pelo app. É o mesmo que `headscale auth register --auth-id ... --user ...` (0.28 ou mais novo).
+    authRegister: async (user, authId) =>
+      (await call('POST', '/api/v1/auth/register', { user: String(user), authId: String(authId) })).node,
     getPolicy: async () => (await call('GET', '/api/v1/policy')).policy || '',
     setPolicy: (policy) => call('PUT', '/api/v1/policy', { policy }),
   };

@@ -203,6 +203,19 @@ Na lista de membros de cada rede aparecem selos como **⚠ usa o servidor antigo
   dá para apagar os endereços antigos com segurança.
 - "RDP desligado" é só informação (aparece em cinza): só importa para máquinas que precisam receber acesso remoto.
 
+## Celular
+
+**Dar acesso a um celular:** mande o link `https://seu-painel/celular` (ou, para dispensar a senha, o link da tela de convites: **Celular**). A pessoa instala o app oficial do Tailscale, troca o servidor do app pelo endereço mostrado na página e cola o código que o app abrir no navegador.
+O painel registra o celular na rede escolhida. Quem usa convite entra sem aprovação; quem usa nome e senha de uma rede **com aprovação** fica pendente, e você aprova em **Pedidos de entrada** (ou pelo Telegram), como com qualquer máquina.
+
+- O celular aparece em **Membros** com o nome que o próprio aparelho deu. Para tirar: **Remover**, como qualquer máquina (e a pessoa pode sair no app).
+- O código do celular **vale poucos minutos**. Se a aprovação demorar, a pessoa abre o app, tenta entrar de novo e usa o código novo.
+- Cada entrada vai para o **Registro de atividades** (`join`, com `origem: celular`) e para o aviso de "máquina nova" do Telegram. O código nunca é gravado.
+- Erros de senha pelo celular contam no **mesmo limite** da rede (10 erros travam por 15 minutos), junto com a entrada comum.
+- O app do celular só fala com a rede: não há "app RGConnect" no celular, então não aparecem os selos de saúde nem o botão de migração do servidor (para mover um celular para outro servidor, saia da rede e entre de novo).
+
+**Painel instalável (PWA):** no celular, abra `/admin` e use **Instalar app** (Chrome e Edge) ou, no iPhone (Safari), **Compartilhar > Adicionar à Tela de Início**. O painel não guarda nada no aparelho: sem conexão, só mostra "Sem conexão".
+
 ## Atualizar com segurança
 
 ```bash

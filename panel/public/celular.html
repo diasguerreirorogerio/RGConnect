@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entrar pelo celular · RGConnect</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#1f6feb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="RGConnect">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">RG<span>Connect</span></div>
+    <a class="small" href="/entrar">Outros aparelhos</a>
+  </header>
+
+  <main class="narrow">
+    <div class="card">
+      <h1>Entrar pelo celular</h1>
+      <p class="muted">Use o aplicativo <b>oficial do Tailscale</b> (Android ou iPhone) com o servidor do RGConnect. Depois de conectado, o celular recebe
+        um IP fixo e enxerga as máquinas da rede. Leva uns 3 minutos.</p>
+      <div id="inviteBox" class="notice hidden"></div>
+    </div>
+
+    <div class="card">
+      <h2>1. Instale o app do Tailscale</h2>
+      <div class="actions" style="margin-top:4px">
+        <a class="btn" href="https://play.google.com/store/apps/details?id=com.tailscale.ipn" rel="noopener">Android (Google Play)</a>
+        <a class="btn secondary" href="https://apps.apple.com/app/tailscale/id1470499037" rel="noopener" style="background:transparent;color:var(--brand)">iPhone (App Store)</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. Aponte o app para o servidor do RGConnect</h2>
+      <p class="small muted">Antes de entrar, troque o servidor do app por este endereço:</p>
+      <div class="copy-wrap"><pre id="srv">carregando...</pre><button class="small secondary" data-copy="srv">Copiar</button></div>
+      <div class="tabs">
+        <button type="button" class="active" data-tab="and">Android</button>
+        <button type="button" data-tab="ios">iPhone</button>
+      </div>
+      <div data-pane="and">
+        <ol>
+          <li>Abra o app do Tailscale e toque nos <b>três pontinhos (⋮)</b> no canto superior direito.</li>
+          <li>Escolha <b>Use an alternate server</b> (usar um servidor alternativo).</li>
+          <li>Cole o endereço acima e toque em <b>Log in</b>.</li>
+        </ol>
+      </div>
+      <div data-pane="ios" class="hidden">
+        <ol>
+          <li>Abra o app, toque no <b>ícone da sua conta</b> (canto superior direito) e entre em <b>Settings</b>.</li>
+          <li>No campo do <b>servidor alternativo</b> (alternate coordination server URL), cole o endereço acima e toque em <b>Done</b>.</li>
+          <li>Volte e toque em <b>Log in</b>. Se o campo não aparecer, ele fica em <b>Ajustes do iPhone &gt; Tailscale</b>.</li>
+        </ol>
+      </div>
+      <p class="small muted">Os nomes dos menus mudam um pouco entre versões e idiomas do app.</p>
+    </div>
+
+    <div class="card">
+      <h2>3. Copie o código que o navegador mostrar</h2>
+      <p>Ao entrar, o app abre uma página do servidor com um texto parecido com este:</p>
+      <pre style="white-space:pre-wrap;word-break:break-all">headscale auth register --auth-id hskey-authreq-XXXXXXXXXXXXXXXXXXXXXXXX --user USERNAME</pre>
+      <p class="small muted"><b>Copie esse texto inteiro</b> (toque e segure para selecionar) e cole abaixo. Pode colar o texto todo, o endereço da página ou só o código que começa com
+        <code>hskey-authreq-</code>. Não precisa trocar o <code>USERNAME</code>.</p>
+    </div>
+
+    <div class="card">
+      <h2>4. Registre o celular</h2>
+      <form id="phoneForm" autocomplete="off">
+        <div id="pwFields">
+          <label for="network">Nome da rede</label>
+          <input id="network" name="rede" placeholder="ex.: loja-centro" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <label for="password">Senha da rede</label>
+          <input id="password" name="senha-da-rede" type="password" autocomplete="new-password">
+        </div>
+        <label for="code">Código do celular</label>
+        <textarea id="code" name="codigo" rows="3" placeholder="cole aqui o texto copiado" autocomplete="off" autocapitalize="none" spellcheck="false" required></textarea>
+        <div class="actions"><button type="submit">Registrar este celular</button></div>
+        <div id="phoneError" class="error hidden"></div>
+      </form>
+    </div>
+
+    <div id="waiting" class="card hidden">
+      <h2>Aguardando aprovação</h2>
+      <p>O pedido do celular para entrar na rede <b id="wNet"></b> foi enviado. Deixe esta página aberta: assim que o administrador aprovar, o celular é registrado.</p>
+      <p class="notice small">O código do celular vale <b>poucos minutos</b>. Se o administrador demorar e o código vencer, volte ao app, tente entrar de novo e use o código novo.</p>
+      <p class="small muted" id="wStatus">Verificando...</p>
+    </div>
+
+    <div id="result" class="card hidden">
+      <h2>Pronto! O celular entrou na rede</h2>
+      <p>Rede: <b id="rNet"></b> · Nome: <b id="rHost"></b><span id="rIpWrap"> · IP: <b id="rIp"></b></span></p>
+      <p>Volte ao app do Tailscale: ele deve mostrar que está conectado. Para ver as outras máquinas, toque em <b>Machines</b> (máquinas) no app.</p>
+      <p class="small muted">Para sair da rede, no app desligue a conexão ou saia da conta.</p>
+    </div>
+
+    <div class="card">
+      <h2>Não deu certo?</h2>
+      <ul class="small">
+        <li><b>"Esse código não existe mais ou expirou":</b> o código vale poucos minutos. No app, toque em Log in de novo e use o código novo.</li>
+        <li><b>"Rede ou senha incorreta":</b> o nome é o da rede (ex.: <code>loja-centro</code>), não o do aparelho. Peça o convite ao administrador.</li>
+        <li><b>O app não abre a página com o código:</b> confira se o servidor alternativo foi salvo (passo 2) e tente entrar de novo.</li>
+        <li><b>Quer usar o app comum do Tailscale de novo?</b> Volte o servidor para o padrão (apague o endereço do passo 2).</li>
+      </ul>
+    </div>
+  </main>
+  <script src="/static/common.js"></script>
+  <script src="/static/celular.js"></script>
+  <script src="/static/pwa.js"></script>
+</body>
+</html>

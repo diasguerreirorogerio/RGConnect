@@ -665,6 +665,7 @@
       $('#siLink').textContent = inv.link;
       $('#siApp').textContent = `${location.origin}/download/RGConnect.exe?convite=${inv.code}`;
       $('#siPs').textContent = `irm ${location.origin}/entrar.ps1?convite=${inv.code} | iex`;
+      $('#siPhone').textContent = `${location.origin}/celular?convite=${inv.code}`;
       $('#dlgShowInvite').showModal();
       loadInvites();
     } catch (e) {

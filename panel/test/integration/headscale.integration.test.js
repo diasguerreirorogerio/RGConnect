@@ -122,6 +122,20 @@ describe('Headscale real', { skip }, () => {
     assert.deepEqual(grants.at(-1), { src: ['100.64.0.7', 'fd7a:115c:a1e0::7'], dst: [`${b.name}@`], ip: ['*'] });
   });
 
+  test('registro pelo celular (auth/register): corpo e erros reais do Headscale 0.29', async () => {
+    const u = await hs.createUser(name('it-cel'), 'Celular'); criados.push(u.id);
+    const erro = async (user, id) => { try { await hs.authRegister(user, id); return null; } catch (e) { return e; } };
+    // o Headscale confere primeiro o formato do código: prefixo e tamanho fixos (38 caracteres)
+    assert.match((await erro(u.name, 'qualquer-coisa')).message, /invalid prefix/i);
+    assert.match((await erro(u.name, 'hskey-authreq-curto')).message, /invalid length/i);
+    // código bem formado que ninguém pediu: o usuário existe, mas não há pedido no cache de registro
+    const naoPedido = await erro(u.name, 'hskey-authreq-' + 'a'.repeat(24));
+    assert.match(naoPedido.message, /registration cache/i);
+    // usuário que não existe (o nome, não o id)
+    assert.match((await erro('nao-existe-' + rnd, 'hskey-authreq-' + 'a'.repeat(24))).message, /user not found/i);
+    assert.match((await erro(u.id, 'hskey-authreq-' + 'a'.repeat(24))).message, /user not found/i, 'o campo user é o NOME, não o id');
+  });
+
   test('nós: listagem vazia tem o formato esperado', async () => {
     assert.ok(Array.isArray(await hs.listNodes()));
   });
