@@ -198,6 +198,101 @@ static class StatusTest
         Check(rel.Contains("RGConnect 1.3.0") && rel.Contains("2026-11-26 14:05") && rel.Contains("[aviso]") && rel.Contains("Como corrigir:") && rel.Contains("100.64.0.3"), "relatório tem versão, data, máquina, itens e como corrigir");
         Check(!rel.Contains("authkey") && !rel.Contains("senha") && !rel.Contains("convite"), "relatório não leva chave, senha nem convite");
         Check(Diagnostics.Codes(rSick).Distinct().Count() == Diagnostics.Codes(rSick).Count, "códigos sem repetição");
+
+        // ---------- status das máquinas, latência, sessões, reconexão e atualização assinada (1.5.0) ----------
+        Check(st.Peers[0].Active && st.Peers[0].RxBytes == 123456789012L && st.Peers[0].TxBytes == 2048, "peer ativo e bytes (número grande) lidos");
+        Check(!st.Peers[1].Active && st.Peers[1].RxBytes == 0, "peer sem tráfego");
+        Check(st.Peers[0].LatencyMs == -1, "latência começa desconhecida");
+
+        var pg = Latency.Parse("pong from caixa02 (100.64.0.5) via DERP(sao) in 45ms");
+        Check(pg.Ok && pg.Ms == 45 && !pg.Direct && pg.Relay == "sao", "ping via servidor retransmissor: " + pg.Ms);
+        pg = Latency.Parse("aviso\npong from gerencia (100.64.0.4) via 189.6.10.20:41641 in 12.6ms\n");
+        Check(pg.Ok && pg.Ms == 13 && pg.Direct, "ping direto (arredonda)");
+        pg = Latency.Parse("pong from gerencia (100.64.0.4) via [2804:14c::1]:41641 in 8ms");
+        Check(pg.Ok && pg.Ms == 8 && pg.Direct, "ping direto por IPv6");
+        Check(!Latency.Parse("ping \"100.64.0.9\" timed out").Ok && !Latency.Parse("").Ok && !Latency.Parse(null).Ok, "sem resposta / vazio");
+        Check(Latency.StatusText(new Peer { Online = true, LatencyMs = 45 }) == "online, 45 ms", "status com latência");
+        Check(Latency.StatusText(new Peer { Online = true }) == "online" && Latency.StatusText(new Peer { Online = true, LatencyMs = -2 }) == "online, sem ping"
+              && Latency.StatusText(new Peer { Online = false, LatencyMs = 10 }) == "", "status: ainda não medida, sem resposta e offline");
+        var tip = Latency.TrayTip(st, "Loja Centro · 100.64.0.3");
+        Check(tip == "RGConnect: Loja Centro · 100.64.0.3 · 1/2 online", "dica da bandeja com máquinas online: " + tip);
+        Check(Latency.TrayTip(st, new string('x', 100)).Length == 63, "dica da bandeja cabe em 63 caracteres");
+        Check(Latency.TrayTip(new Status(), "Desligado") == "RGConnect: Desligado", "dica sem contagem quando desconectado");
+
+        var t0 = new DateTime(2026, 12, 12, 10, 0, 0, DateTimeKind.Utc);
+        Func<string, bool, Peer> pe = (ip, active) => new Peer { IPv4 = ip, Name = "m" + ip.Substring(ip.Length - 1), Active = active };
+        var ctr = new ConnTracker();
+        ctr.Update(new[] { pe("100.64.0.4", true), pe("100.64.0.5", false) }, t0);
+        Check(ctr.OpenCount == 1, "sessão aberta para a máquina ativa");
+        ctr.Update(new[] { pe("100.64.0.4", true) }, t0.AddMinutes(5));
+        ctr.Update(new[] { pe("100.64.0.4", false) }, t0.AddMinutes(6));            // pausa curta
+        ctr.Update(new[] { pe("100.64.0.4", true) }, t0.AddMinutes(7));             // volta antes de 2 min: mesma sessão
+        ctr.Update(new[] { pe("100.64.0.4", false) }, t0.AddMinutes(10));
+        Check(ctr.TakeFinished().Count == 0, "pausa curta não encerra (aguarda 2 minutos)");
+        ctr.Update(new Peer[0], t0.AddMinutes(12));
+        var fin = ctr.TakeFinished();
+        Check(fin.Count == 1 && fin[0].Start == t0 && fin[0].End == t0.AddMinutes(10) && fin[0].PeerIp == "100.64.0.4", "pausas curtas juntadas numa sessão de 10 min");
+        Check(ctr.TakeFinished().Count == 0, "fila esvazia depois de pegar");
+        ctr.Update(new[] { pe("100.64.0.5", true) }, t0.AddMinutes(20));
+        ctr.Update(new[] { pe("100.64.0.5", false) }, t0.AddMinutes(20).AddSeconds(10));
+        ctr.Update(new Peer[0], t0.AddMinutes(25));
+        Check(ctr.TakeFinished().Count == 0, "sessão de 10 segundos é descartada");
+        ctr.Update(new[] { pe("100.64.0.5", true), new Peer { IPv4 = "", Active = true }, null }, t0.AddMinutes(30));
+        ctr.CloseAll(t0.AddMinutes(31));
+        fin = ctr.TakeFinished();
+        Check(fin.Count == 1 && fin[0].Seconds == 60 && ctr.OpenCount == 0, "fechar o app ou desligar a VPN encerra a sessão aberta");
+        ctr.Requeue(fin);
+        Check(ctr.TakeFinished().Count == 1, "falha no envio: sessão volta para a fila");
+        Check(ConnTracker.Iso(t0) == "2026-12-12T10:00:00Z", "data em ISO (UTC)");
+
+        var rpo = new ReconnectPolicy();
+        Func<string, Status> stt = bs => new Status { Installed = true, ServiceOk = true, BackendState = bs };
+        Check(rpo.ShouldTry(stt("Stopped"), true, false, t0), "desligada sem pedir: tenta religar");
+        Check(!rpo.ShouldTry(stt("Stopped"), true, true, t0), "a pessoa desligou pelo app: não religa");
+        Check(!rpo.ShouldTry(stt("Stopped"), false, false, t0), "opção desligada: não religa");
+        Check(!rpo.ShouldTry(stt("NeedsLogin"), true, false, t0) && !rpo.ShouldTry(stt("Running"), true, false, t0) && !rpo.ShouldTry(stt("Starting"), true, false, t0), "fora da rede, ligada ou ligando: não mexe");
+        Check(!rpo.ShouldTry(new Status { Installed = true, ServiceOk = false, BackendState = "Stopped" }, true, false, t0) && !rpo.ShouldTry(null, true, false, t0), "serviço parado ou sem status: não tenta o up");
+        Check(rpo.OnResult(false, t0), "primeira falha: avisa a pessoa");
+        Check(!rpo.ShouldTry(stt("Stopped"), true, false, t0.AddSeconds(29)) && rpo.ShouldTry(stt("Stopped"), true, false, t0.AddSeconds(30)), "espera 30 s depois da 1ª falha");
+        Check(!rpo.OnResult(false, t0) && rpo.NextAttemptUtc == t0.AddSeconds(60), "2ª falha: espera 60 s e não avisa de novo");
+        rpo.OnResult(false, t0); rpo.OnResult(false, t0); rpo.OnResult(false, t0);
+        Check(rpo.NextAttemptUtc == t0.AddMinutes(5) && rpo.Failures == 5, "espera máxima de 5 minutos");
+        rpo.ShouldTry(stt("Running"), true, false, t0);
+        Check(rpo.Failures == 0 && rpo.ShouldTry(stt("Stopped"), true, false, t0), "conectou: zera as tentativas");
+        Check(!rpo.OnResult(true, t0) && rpo.Failures == 0, "religou: zera");
+        var down2 = new Status { Installed = true, ServiceOk = false };
+        Check(rpo.ShouldWarnService(down2, true) && !rpo.ShouldWarnService(down2, true), "serviço parado: avisa uma vez só");
+        Check(!rpo.ShouldWarnService(stt("Running"), true) && rpo.ShouldWarnService(down2, true), "serviço voltou e caiu de novo: avisa de novo");
+        Check(!new ReconnectPolicy().ShouldWarnService(down2, false) && !new ReconnectPolicy().ShouldWarnService(new Status(), true), "opção desligada ou cliente não instalado: não avisa");
+        Check(ReconnectPolicy.ServiceFixScript.Contains("start= auto") && ReconnectPolicy.ServiceFixScript.Contains("sc failure Tailscale") && ReconnectPolicy.ServiceFixScript.EndsWith("sc start Tailscale"), "comandos do serviço: início automático e reinício se cair");
+        Check(TailscaleClient.CmdLine(TailscaleClient.ScriptPrefix("a & b"), @"C:\t\x.log") == "/c \"(a & b) > \"C:\\t\\x.log\" 2>&1\"", "linha do cmd agrupa os comandos e redireciona tudo");
+        Check(TailscaleClient.CmdLine("/c \"\"C:\\ts.exe\" up", "L") == "/c \"\"C:\\ts.exe\" up > \"L\" 2>&1\"", "linha do cmd do tailscale continua igual");
+
+        // atualização assinada
+        Check(Updater.SignedMessage("1.5.0", "ABC") == "RGConnect|1.5.0|abc", "texto assinado amarra versão e hash");
+        var fx = Json.Parse(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "update-signature.json")));
+        var fxKey = Json.Str(fx, "publicKeyXml");
+        var fxInfo = new UpdateInfo { Version = Json.Str(fx, "version"), Sha256 = Json.Str(fx, "sha256"), Signature = Json.Str(fx, "signature") };
+        Check(Updater.VerifySignature(fxInfo, fxKey), "assinatura feita pelo scripts/assinar-app.sh (openssl) é aceita pelo app");
+        Check(!Updater.VerifySignature(new UpdateInfo { Version = "9.9.8", Sha256 = fxInfo.Sha256, Signature = fxInfo.Signature }, fxKey), "outra versão com a mesma assinatura: recusada");
+        Check(!Updater.VerifySignature(new UpdateInfo { Version = fxInfo.Version, Sha256 = new string('0', 64), Signature = fxInfo.Signature }, fxKey), "outro exe com a mesma assinatura: recusado");
+        Check(!Updater.VerifySignature(fxInfo, "") && !Updater.VerifySignature(new UpdateInfo { Version = "9.9.9", Sha256 = fxInfo.Sha256 }, fxKey), "sem chave embutida ou sem assinatura: recusa");
+        Check(!Updater.VerifySignature(new UpdateInfo { Version = "9.9.9", Sha256 = fxInfo.Sha256, Signature = "lixo%%" }, fxKey) && !Updater.VerifySignature(fxInfo, "<RSAKeyValue>quebrada"), "assinatura ou chave inválida: recusa sem quebrar");
+        using (var outra = new System.Security.Cryptography.RSACryptoServiceProvider(2048))
+        {
+            outra.PersistKeyInCsp = false;
+            var falsa = Convert.ToBase64String(outra.SignData(System.Text.Encoding.UTF8.GetBytes(Updater.SignedMessage("9.9.9", fxInfo.Sha256)),
+                System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1));
+            Check(!Updater.VerifySignature(new UpdateInfo { Version = "9.9.9", Sha256 = fxInfo.Sha256, Signature = falsa }, fxKey), "assinatura de outra chave: recusada");
+            Check(Updater.VerifySignature(new UpdateInfo { Version = "9.9.9", Sha256 = fxInfo.Sha256, Signature = falsa }, outra.ToXmlString(false)), "mesma chave da assinatura: aceita");
+        }
+        Check(Updater.CanInstallSilently(fxInfo, true, fxKey), "versão nova e assinada: atualiza sem perguntar");
+        Check(!Updater.CanInstallSilently(fxInfo, false, fxKey), "opção desligada: pergunta");
+        Check(!Updater.CanInstallSilently(fxInfo, true, UpdateKey.PublicKeyXml.Length > 0 ? "" : UpdateKey.PublicKeyXml), "sem chave embutida: pergunta");
+        Check(!Updater.CanInstallSilently(new UpdateInfo { Version = "1.0.0", Sha256 = fxInfo.Sha256, Signature = fxInfo.Signature }, true, fxKey), "versão mais antiga: nunca");
+
+        var cfgPadrao = new AppConfig();
+        Check(cfgPadrao.AutoReconnect && cfgPadrao.AutoUpdate && !cfgPadrao.UserOff, "padrões: religar e atualizar ligados, sem desligado manual");
         Console.WriteLine(fails == 0 ? "TODOS OS TESTES PASSARAM" : fails + " FALHA(S)");
         return fails == 0 ? 0 : 1;
     }

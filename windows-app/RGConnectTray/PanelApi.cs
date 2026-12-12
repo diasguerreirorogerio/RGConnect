@@ -110,6 +110,27 @@ namespace RGConnectTray
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/report", body);
         }
 
+        /// <summary>
+        /// Envia ao painel as conexões desta máquina com outras (registro de sessões). Autodeclarado: o painel confere se os
+        /// IPs são de máquinas conhecidas e só mostra.
+        /// </summary>
+        public static void ReportSessions(string panelUrl, string ip, IList<ConnSession> sessions)
+        {
+            var list = new List<object>();
+            foreach (var s in sessions)
+            {
+                var item = new Dictionary<string, object>();
+                item["peer"] = s.PeerIp;
+                item["start"] = ConnTracker.Iso(s.Start);
+                item["end"] = ConnTracker.Iso(s.End);
+                list.Add(item);
+            }
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["sessions"] = list;
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/sessions", body);
+        }
+
         public static string GetLoginServer(string panelUrl)
         {
             return GetInfo(panelUrl).LoginServer;

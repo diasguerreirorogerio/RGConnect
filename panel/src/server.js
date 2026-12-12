@@ -115,6 +115,14 @@ export function createApp(opts = {}) {
   // App de bandeja do Windows, com o endereço do painel (e o convite, se houver) embutido no final do exe.
   const exePath = path.join(ROOT, 'clients', 'windows', 'RGConnect.exe');
   const versionPath = path.join(ROOT, 'clients', 'windows', 'RGConnect.version');
+  // Assinatura opcional da versão (scripts/assinar-app.sh). Com ela, apps que têm a chave pública embutida se atualizam sem perguntar.
+  const sigPath = opts.appSigPath || path.join(ROOT, 'clients', 'windows', 'RGConnect.sig');
+  function appSignature() {
+    try {
+      const sig = fs.readFileSync(sigPath, 'utf8').trim();
+      return /^[A-Za-z0-9+/]{40,2000}={0,2}$/.test(sig) ? sig : '';
+    } catch { return ''; }
+  }
   let appInfoCache = null;
   function appInfo() {
     if (!fs.existsSync(exePath)) return null;
@@ -134,7 +142,10 @@ export function createApp(opts = {}) {
   app.get('/api/public/app', (req, res) => {
     const info = appInfo();
     if (!info) return res.status(404).json({ error: 'App não disponível.' });
-    res.json({ version: info.version, sha256: info.sha256, size: info.size, url: '/download/RGConnect.exe' });
+    const body = { version: info.version, sha256: info.sha256, size: info.size, url: '/download/RGConnect.exe' };
+    const signature = appSignature();
+    if (signature) body.signature = signature;
+    res.json(body);
   });
   app.get('/download/RGConnect.exe', (req, res) => {
     if (!fs.existsSync(exePath)) return res.status(404).type('text').send('App ainda não disponível neste servidor.');

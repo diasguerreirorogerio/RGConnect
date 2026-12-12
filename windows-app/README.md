@@ -4,7 +4,16 @@ Aplicativo no estilo do Hamachi que fica perto do relógio do Windows.
 
 - Ícone na bandeja com o estado: verde (conectado), cinza (desligado), amarelo (conectando), vermelho (serviço com problema).
 - Janela com o nome e o IP desta máquina (clique no IP para copiar), a rede atual e um botão **Ligar/Desligar**.
-- Lista das máquinas da rede separadas em **Online** e **Offline**, com IP, último contato e sistema.
+- Lista das máquinas da rede separadas em **Online** e **Offline**, com IP, último contato, **latência** (medida com `tailscale ping`
+  a cada 30 s com a janela aberta e a cada 3 min com ela fechada; a dica avisa quando a conexão passa pelo servidor retransmissor) e sistema.
+- Menu da bandeja **Máquinas**: cada máquina com online/offline e latência, com atalhos de Área de Trabalho Remota e copiar IP.
+  A dica do ícone mostra quantas estão online.
+- **Reconexão automática** (Configurações, ligada por padrão): se a VPN ficar desligada sem a pessoa ter clicado em Desligar no app,
+  o app tenta religar sozinho (sem pedir administrador), com espera crescente de 30 s a 5 min. Se o Windows não deixar, avisa uma vez
+  com um clique para religar. Se o serviço do Tailscale estiver parado, avisa com um clique que religa o serviço e o deixa iniciando
+  com o Windows e reiniciando sozinho se cair (pede a confirmação do Windows). Depois de queda de internet o próprio Tailscale volta sozinho.
+- **Registro de sessões**: o app anota as conexões com outras máquinas (quando o Tailscale marca tráfego com ela; pausas de menos de
+  2 minutos contam como a mesma sessão, e sessões de menos de 30 s são ignoradas) e envia ao painel a cada 15 minutos e ao fechar.
 - Botão direito em uma máquina: copiar IP ou nome, **Área de Trabalho Remota**, abrir pastas compartilhadas,
   abrir no navegador e ping. Duplo clique copia o IP.
 - Máquinas que dão acesso à rede local de uma loja (sub-redes) aparecem com **+ LAN**. O botão direito mostra as faixas,
@@ -18,6 +27,8 @@ Aplicativo no estilo do Hamachi que fica perto do relógio do Windows.
 - **Atualização automática**: o app consulta o painel 1 minuto depois de abrir e a cada 6 horas. Quando há versão nova,
   mostra um aviso na bandeja; um clique baixa, confere o hash e reabre na versão nova, sem derrubar a conexão.
   Também dá para procurar em **Ferramentas > Procurar atualização**.
+  Se a versão vier **assinada** com a chave embutida no app (`UpdateKey.cs`, gerada por `scripts/assinar-app.sh`) e a opção
+  "Instalar versões novas sem perguntar" estiver ligada, instala sozinho e avisa depois. Sem chave ou sem assinatura, pergunta como antes.
 - **Ferramentas > Verificar esta máquina**: confere o Tailscale (instalado e rodando), a rede, **qual servidor de controle a máquina usa**
   (avisa quem ficou no endereço antigo depois da troca de domínio), se o painel responde (explica o erro 401 de quem pôs o endereço do servidor
   de controle em Configurações), se há caminho direto até as outras máquinas, o DNS dos nomes e a **Área de Trabalho Remota** (ligada, porta 3389

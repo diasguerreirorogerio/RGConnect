@@ -118,7 +118,7 @@ namespace RGConnectTray
             // lista
             list.Columns.Add("Máquina", 150);
             list.Columns.Add("IP", 110);
-            list.Columns.Add("Status", 100);
+            list.Columns.Add("Status", 115);
             list.Columns.Add("Sistema", 105);
             list.Groups.Add(gOnline);
             list.Groups.Add(gOffline);
@@ -256,7 +256,7 @@ namespace RGConnectTray
 
         void FitColumns()
         {
-            int w = list.ClientSize.Width - 110 - 100 - list.Columns[3].Width - 4;
+            int w = list.ClientSize.Width - list.Columns[1].Width - list.Columns[2].Width - list.Columns[3].Width - 4;
             if (w > 80) list.Columns[0].Width = w;
         }
 
@@ -340,7 +340,9 @@ namespace RGConnectTray
                     it.ToolTipText = p.DnsName + "\nDá acesso às sub-redes:\n" + string.Join("\n", lines);
                 }
                 it.SubItems.Add(p.IPv4);
-                it.SubItems.Add(p.Online ? "online" : Ago(p.LastSeen));
+                it.SubItems.Add(p.Online ? Latency.StatusText(p) : Ago(p.LastSeen));
+                if (p.Online && p.LatencyMs >= 0 && !p.LatencyDirect)
+                    it.ToolTipText += "\nConexão passando pelo servidor retransmissor (mais lenta que a direta).";
                 it.SubItems.Add(OsName(p.OS) + (p.Routes.Count > 0 ? " + LAN" : ""));
                 if (!p.Online) it.ForeColor = SystemColors.GrayText;
                 list.Items.Add(it);

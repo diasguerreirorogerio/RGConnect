@@ -374,3 +374,25 @@ test('banco antigo (sem acesso temporário, sessões e contas cliente) é migrad
   }
   db.close();
 });
+
+// ---------- atualização assinada do app Windows ----------
+
+test('versão do app publica a assinatura quando existe (e ignora arquivo inválido)', async () => {
+  const sigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rgc-sig-'));
+  const sigPath = path.join(sigDir, 'RGConnect.sig');
+  const s = await startServer({}, { appSigPath: sigPath });
+  try {
+    const get = async () => (await fetch(s.base + '/api/public/app')).json();
+    let info = await get();
+    assert.match(info.version, /^\d+\.\d+\.\d+$/);
+    assert.equal(info.signature, undefined, 'sem arquivo: sem assinatura (o app pergunta antes de atualizar)');
+    const sig = Buffer.alloc(384, 7).toString('base64');
+    fs.writeFileSync(sigPath, sig + '\n');
+    info = await get();
+    assert.equal(info.signature, sig);
+    fs.writeFileSync(sigPath, '<script>alert(1)</script>');
+    assert.equal((await get()).signature, undefined, 'conteúdo que não é base64 não é publicado');
+  } finally {
+    s.close();
+  }
+});
