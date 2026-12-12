@@ -34,6 +34,9 @@
     show($('#btnMyPass'), false);
     show($('#btnRecovery'), false);
     show($('#recoveryBanner'), false);
+    show($('#need2faBanner'), false); $('#need2faBanner').style.display = 'none';
+    show($('#btnSessions'), false);
+    show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     $('#lUser').focus();
   }
@@ -85,11 +88,22 @@
   async function startApp() {
     me = await api('GET', '/api/admin/me');
     document.body.dataset.role = me.role;
-    $('#whoami').textContent = `${me.username} · ${me.role === 'admin' ? 'administrador' : 'técnico'}`;
+    $('#whoami').textContent = `${me.username} · ${({ admin: 'administrador', tecnico: 'técnico', cliente: 'cliente' })[me.role] || me.role}`;
     show($('#whoami'), true);
     show($('#btnMyPass'), !me.owner);
     show($('#btnRecovery'), !!me.twoFactor);
+    show($('#btnMy2fa'), !me.owner);
+    show($('#btnLogout'), true);
     renderRecoveryBanner();
+    // 2FA obrigatório e a conta ainda não tem: só dá para ativar (o resto do painel responde 403)
+    show($('#need2faBanner'), !!me.need2fa);
+    $('#need2faBanner').style.display = me.need2fa ? 'flex' : 'none';
+    if (me.need2fa) {
+      show($('#loginView'), false); show($('#appView'), true);
+      open2fa();
+      return;
+    }
+    show($('#btnSessions'), true);
     show($('#btnUsers'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
@@ -196,10 +210,16 @@
           ${m.routes.filter((r) => r.approved).map((r) => `<br><span class="badge" title="sub-rede">${esc(r.cidr)}${r.mode === 'via' ? ' · 4via6' : ''}</span>`).join('')}
           ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}
           ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}
-          ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}</td>
+          ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}
+          ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
+          ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
+          <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
+          ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
+          <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
+          ${m.expired ? '' : `<button class="small secondary admin-only" data-revoke="${esc(m.id)}" data-name="${esc(m.name)}" title="Computador perdido ou roubado: só esta máquina para de conectar">Revogar chave</button>`}
           <a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp"
              download title="Baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</a>
           <button class="small secondary admin-only" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
@@ -224,7 +244,7 @@
 
   // ---------- ligações entre redes ----------
   async function loadLinks() {
-    if (!current || !$('#linksCard')) return;
+    if (!current || !$('#linksCard') || me.role !== 'admin') return;
     const id = current.id;
     let all;
     try { all = await api('GET', '/api/admin/links'); } catch (e) {
@@ -371,8 +391,27 @@
     const r = ev.target.closest('[data-rename]');
     const d = ev.target.closest('[data-remove]');
     const rt = ev.target.closest('[data-routes]');
+    const rv = ev.target.closest('[data-revoke]');
+    const te = ev.target.closest('[data-temp-end]');
+    const tx = ev.target.closest('[data-temp-extend]');
+    const ss = ev.target.closest('[data-sessions]');
     try {
-      if (rt) {
+      if (ss) {
+        openSessions(ss.dataset.sessions, ss.dataset.name);
+      } else if (rv) {
+        if (!confirm(`Revogar a chave de "${rv.dataset.name}"? Ela para de conectar na hora, as outras máquinas não mudam nada. Para voltar, a máquina precisa entrar de novo (convite ou senha da rede).`)) return;
+        await api('POST', `/api/admin/members/${rv.dataset.revoke}/revoke`, {});
+        loadMembers();
+      } else if (te) {
+        if (!confirm(`Encerrar agora o acesso temporário de "${te.dataset.name}"? A máquina é removida da rede.`)) return;
+        await api('POST', `/api/admin/members/${te.dataset.tempEnd}/temp/end`, {});
+        loadMembers(); loadNetworks(true);
+      } else if (tx) {
+        const h = prompt(`Manter "${tx.dataset.name}" por mais quantas horas, a partir de agora? (1 a 168)`, '4');
+        if (!h) return;
+        await api('POST', `/api/admin/members/${tx.dataset.tempExtend}/temp/extend`, { hours: Number(h) });
+        loadMembers();
+      } else if (rt) {
         openRoutes(rt.dataset.routes, rt.dataset.name);
       } else if (r) {
         const name = prompt('Novo nome da máquina:', r.dataset.name);
@@ -439,7 +478,7 @@
 
   // ---------- pedidos de entrada ----------
   async function loadRequests() {
-    if (!current) return;
+    if (!current || me.role === 'cliente') return;
     const id = current.id;
     let list;
     try { list = await api('GET', `/api/admin/networks/${id}/requests`); } catch (e) {
@@ -602,7 +641,7 @@
 
   // ---------- convites ----------
   async function loadInvites() {
-    if (!current) return;
+    if (!current || me.role === 'cliente') return;
     let list;
     try { list = await api('GET', `/api/admin/networks/${current.id}/invites`); } catch (e) {
       if (await handleAuthError(e)) return;
@@ -613,9 +652,10 @@
         <td><code>${esc(i.code)}</code> <button class="small secondary" data-copy="${esc(i.link)}">Copiar link</button></td>
         <td>${i.uses}/${i.maxUses}</td>
         <td class="small">${esc(fmtDate(i.expiresAt))}</td>
+        <td class="small">${i.accessHours ? `<span class="badge support" title="Cada máquina que entrar é removida sozinha depois desse tempo">temporário: ${i.accessHours} h</span>` : 'permanente'}</td>
         <td class="small">${esc(i.note)}</td>
         <td><button class="small danger" data-del-invite="${i.id}">Cancelar</button></td>
-      </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhum convite ativo.</td></tr>';
+      </tr>`).join('') : '<tr><td colspan="6" class="muted small">Nenhum convite ativo.</td></tr>';
     loadKeys();
   }
 
@@ -654,12 +694,15 @@
     $('#dlgInvite').showModal();
   });
 
+  $('#ivTemp').addEventListener('change', () => show($('#ivTempWrap'), $('#ivTemp').checked));
   $('#inviteForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     try {
       const inv = await api('POST', `/api/admin/networks/${current.id}/invites`, {
         hours: Number($('#ivHours').value), maxUses: Number($('#ivUses').value), note: $('#ivNote').value,
+        accessHours: $('#ivTemp').checked ? Number($('#ivAccess').value) : 0,
       });
+      $('#ivTemp').checked = false; show($('#ivTempWrap'), false);
       $('#dlgInvite').close();
       $('#ivNote').value = '';
       $('#siLink').textContent = inv.link;
@@ -753,7 +796,12 @@
   });
 
   // ---------- usuários ----------
-  const roleNames = { admin: 'Administrador', tecnico: 'Técnico' };
+  const roleNames = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' };
+  // caixas de marcar com as redes (contas cliente)
+  const netChecks = (selected = []) => (networks.length ? networks.map((n) => `<label class="check"><input type="checkbox" value="${n.id}"${selected.includes(n.id) ? ' checked' : ''}> ${esc(n.displayName)} <code class="muted">${esc(n.name)}</code></label>`).join('')
+    : '<span class="muted">Nenhuma rede cadastrada.</span>');
+  const checkedNets = (box) => [...box.querySelectorAll('input[type=checkbox]')].filter((c) => c.checked).map((c) => Number(c.value));
+  let netsUser = null;
 
   async function loadUsers() {
     const list = await api('GET', '/api/admin/users');
@@ -762,7 +810,9 @@
         <td><b>${esc(u.username)}</b>${u.displayName ? `<br><span class="small muted">${esc(u.displayName)}</span>` : ''}
           ${u.disabled ? '<br><span class="badge">desativado</span>' : ''}</td>
         <td>${u.owner ? 'Administrador (dono)' : `<select data-user-role="${u.id}"${mine ? ' disabled title="Você não pode rebaixar a própria conta. Peça a outro administrador."' : ''}>
-          ${Object.entries(roleNames).map(([k, v]) => `<option value="${k}"${u.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
+          ${Object.entries(roleNames).map(([k, v]) => `<option value="${k}"${u.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select>`}
+          ${u.role === 'cliente' ? `<br><span class="small muted">${u.networks.length ? esc(u.networks.map((id) => (networks.find((n) => n.id === id) || { displayName: `#${id}` }).displayName).join(', ')) : 'nenhuma rede'}</span>
+            <button class="small secondary" data-user-nets="${u.id}" data-name="${esc(u.username)}" data-nets="${esc(JSON.stringify(u.networks))}">Redes</button>` : ''}</td>
         <td class="small">${u.totp ? `sim<br><span class="muted" title="Códigos de recuperação do 2FA que ainda valem">${u.recoveryLeft} código(s) de recuperação</span>` : 'não'}</td>
         <td class="small">${u.owner ? '-' : esc(u.lastLogin ? fmtDate(u.lastLogin.replace(' ', 'T') + 'Z') : 'nunca')}</td>
         <td style="white-space:nowrap">${u.owner ? '<span class="small muted">gerenciado no .env</span>' : `
@@ -811,6 +861,8 @@
     try {
       show($('#totpBox'), false);
       showErr($('#userError'), null);
+      $('#ufNets').innerHTML = netChecks();
+      show($('#ufNetsWrap'), $('#ufRole').value === 'cliente');
       await loadUsers();
       $('#dlgUsers').showModal();
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
@@ -823,6 +875,7 @@
       const u = await api('POST', '/api/admin/users', {
         username: $('#ufName').value, displayName: $('#ufDisplay').value, password: $('#ufPass').value,
         role: $('#ufRole').value, totp: $('#ufTotp').checked,
+        ...($('#ufRole').value === 'cliente' ? { networks: checkedNets($('#ufNets')) } : {}),
       });
       $('#ufName').value = ''; $('#ufDisplay').value = ''; $('#ufPass').value = '';
       showTotp(u);
@@ -830,10 +883,21 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#userError'), e); }
   });
 
+  $('#ufRole').addEventListener('change', () => show($('#ufNetsWrap'), $('#ufRole').value === 'cliente'));
+  $('#userNetsForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('PATCH', `/api/admin/users/${netsUser}`, { networks: checkedNets($('#unNets')) });
+      $('#dlgUserNets').close();
+      await loadUsers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#userNetsError'), e); }
+  });
+
   $('#userRows').addEventListener('change', async (ev) => {
     const sel = ev.target.closest('[data-user-role]');
     if (!sel) return;
-    if (sel.value !== 'admin' && !confirm('Rebaixar este administrador para técnico? Ele perde o acesso às ações de administrador na hora.')) { loadUsers(); return; }
+    if (sel.value === 'cliente' && !confirm('Mudar para cliente? A conta passa a ver só as redes que você escolher em "Redes" (por enquanto, nenhuma).')) { loadUsers(); return; }
+    if (sel.value === 'tecnico' && !confirm('Mudar o papel para técnico? Se era administrador, perde o acesso às ações de administrador na hora.')) { loadUsers(); return; }
     try { await api('PATCH', `/api/admin/users/${sel.dataset.userRole}`, { role: sel.value }); }
     catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
     loadUsers();
@@ -843,7 +907,14 @@
     const b = ev.target.closest('button');
     if (!b) return;
     try {
-      if (b.dataset.userPass) {
+      if (b.dataset.userNets) {
+        netsUser = b.dataset.userNets;
+        $('#unName').textContent = b.dataset.name;
+        $('#unNets').innerHTML = netChecks(JSON.parse(b.dataset.nets || '[]'));
+        showErr($('#userNetsError'), null);
+        $('#dlgUserNets').showModal();
+        return;
+      } else if (b.dataset.userPass) {
         const p = prompt(`Nova senha para ${b.dataset.name} (mín. 10 caracteres):`);
         if (!p) return;
         await api('PATCH', `/api/admin/users/${b.dataset.userPass}`, { password: p });
@@ -865,6 +936,89 @@
       await loadUsers();
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
+
+  // ---------- meu 2FA ----------
+  function open2fa() {
+    $('#m2Pass').value = ''; $('#m2Old').value = ''; $('#m2Code').value = '';
+    show($('#m2CodeWrap'), !!me.twoFactor);
+    show($('#my2faStart'), true); show($('#my2faConfirm'), false);
+    $('#m2Qr').innerHTML = ''; $('#m2Secret').textContent = '';
+    showErr($('#my2faError'), null);
+    if (!$('#dlgMy2fa').open) $('#dlgMy2fa').showModal();
+  }
+  $('#btnMy2fa').addEventListener('click', open2fa);
+  $('#need2faBtn').addEventListener('click', open2fa);
+  // fechar apaga o QR e o segredo da tela
+  $('#dlgMy2fa').addEventListener('close', () => { $('#m2Qr').innerHTML = ''; $('#m2Secret').textContent = ''; });
+  $('#my2faStart').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showErr($('#my2faError'), null);
+    try {
+      const r = await api('POST', '/api/admin/me/2fa', { password: $('#m2Pass').value, code: $('#m2Old').value || undefined });
+      $('#m2Pass').value = ''; $('#m2Old').value = '';
+      try {
+        const qr = window.qrcode(0, 'M'); qr.addData(r.uri); qr.make();
+        $('#m2Qr').innerHTML = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+        const svg = $('#m2Qr svg'); if (svg) { svg.style.width = '220px'; svg.style.height = '220px'; svg.style.display = 'block'; }
+      } catch { $('#m2Qr').innerHTML = ''; }   // sem QR, o segredo em texto continua valendo
+      $('#m2Secret').textContent = r.secret;
+      show($('#my2faStart'), false); show($('#my2faConfirm'), true);
+      $('#m2Code').focus();
+    } catch (e) {
+      if (e.data && e.data.needTotp) show($('#m2CodeWrap'), true);
+      if (!(await handleAuthError(e))) showErr($('#my2faError'), e);
+    }
+  });
+  $('#my2faConfirm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showErr($('#my2faError'), null);
+    try {
+      await api('POST', '/api/admin/me/2fa/confirm', { code: $('#m2Code').value.trim() });
+      $('#dlgMy2fa').close();
+      alert('2FA ativado. A partir de agora o painel pede o código do aplicativo. As sessões em outros navegadores foram encerradas. Gere os códigos de recuperação para não ficar sem acesso se perder o celular.');
+      await startApp();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#my2faError'), e); }
+  });
+
+  // ---------- registro de sessões ----------
+  let sesNode = null;
+  const fmtDur = (sec) => {
+    const m = Math.round(sec / 60);
+    if (m < 1) return 'menos de 1 min';
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} dias e ${h % 24} h`;
+  };
+  async function loadSessions() {
+    showErr($('#sesError'), null);
+    let r;
+    try {
+      r = await api('GET', `/api/admin/sessions?days=${encodeURIComponent($('#sesDays').value)}${sesNode ? `&node=${encodeURIComponent(sesNode.id)}` : ''}`);
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#sesError'), e); return; }
+    $('#sesConnRows').innerHTML = r.connections.length ? r.connections.map((c) => `
+      <tr><td class="small">${esc(fmtDate(c.startedAt))}</td>
+        <td><b>${esc(c.from.name)}</b><br><code class="muted small">${esc(c.from.ip)}</code></td>
+        <td><b>${esc(c.to.name)}</b><br><code class="muted small">${esc(c.to.ip)}</code></td>
+        <td class="small">${esc(fmtDur(c.seconds))}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted small">Nenhuma conexão informada no período. Só aparece o que o app RGConnect 1.5 ou mais novo informa.</td></tr>';
+    $('#sesOnlineRows').innerHTML = r.online.length ? r.online.map((o) => `
+      <tr><td><span class="dot ${o.online ? 'on' : ''}"></span><b>${esc(o.name)}</b><br><code class="muted small">${esc(o.ip)}</code></td>
+        <td class="small">${esc(o.network)}</td>
+        <td class="small">${esc(fmtDate(o.startedAt))}</td>
+        <td class="small">${o.online ? 'online agora' : esc(fmtDate(o.endedAt))}</td>
+        <td class="small">${esc(fmtDur(o.seconds))}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="muted small">Nada registrado no período.</td></tr>';
+  }
+  function openSessions(nodeId, name) {
+    sesNode = nodeId ? { id: nodeId, name } : null;
+    $('#sesFor').textContent = sesNode ? `de ${name}` : '';
+    show($('#sesAll'), !!sesNode);
+    $('#dlgSessions').showModal();
+    loadSessions();
+  }
+  $('#btnSessions').addEventListener('click', () => openSessions(null));
+  $('#sesAll').addEventListener('click', () => openSessions(null));
+  $('#sesDays').addEventListener('change', loadSessions);
 
   // ---------- minha senha ----------
   $('#btnMyPass').addEventListener('click', () => {
