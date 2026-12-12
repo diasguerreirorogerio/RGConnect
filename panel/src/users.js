@@ -1,11 +1,12 @@
 // Contas do painel.
 //  - O dono (ADMIN_USER / ADMIN_PASSWORD do .env) é sempre administrador e não pode ser removido pelo painel.
-//  - Outras contas ficam no banco, com papel "admin" ou "tecnico" e 2FA opcional.
+//  - Outras contas ficam no banco, com papel "admin", "tecnico" ou "cliente" e 2FA opcional.
+//  - "cliente": vê só as redes escolhidas para ele (lista em `networks`), as máquinas delas e as sessões delas. Não altera nada.
 
 import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, safeEqualStrings, totpStep } from './auth.js';
 
-export const ROLES = { admin: 'Administrador', tecnico: 'Técnico' };
+export const ROLES = { admin: 'Administrador', tecnico: 'Técnico', cliente: 'Cliente' };
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
 
 export class AuthError extends Error {
@@ -65,7 +66,25 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
       used_at    TEXT
     );
     CREATE INDEX IF NOT EXISTS recovery_codes_user ON recovery_codes (username);
+    -- 2FA sendo ativado pela própria pessoa: o segredo só vale depois que ela confirma um código do aplicativo.
+    CREATE TABLE IF NOT EXISTS totp_pending (
+      username   TEXT PRIMARY KEY,
+      secret     TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
+  // migração: redes que uma conta "cliente" pode ver (JSON com os ids). Vazio para os outros papéis.
+  if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'networks')) {
+    db.exec("ALTER TABLE users ADD COLUMN networks TEXT NOT NULL DEFAULT ''");
+  }
+  const parseNets = (t) => { try { const a = JSON.parse(t || '[]'); return Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []; } catch { return []; } };
+  /** Lista de ids de rede para uma conta cliente (números inteiros positivos, sem repetição, no máximo 200). */
+  function cleanNets(list) {
+    if (!Array.isArray(list)) throw new AuthError('Escolha as redes que o cliente pode ver.');
+    const ids = [...new Set(list.map(Number))];
+    if (ids.some((x) => !Number.isInteger(x) || x < 1) || ids.length > 200) throw new AuthError('Lista de redes inválida.');
+    return ids.sort((a, b) => a - b);
+  }
 
   const recKey = (name) => String(name).toLowerCase();
 
@@ -111,6 +130,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     id: u.id, username: u.username, displayName: u.display_name, role: u.role, roleName: ROLES[u.role] || u.role,
     totp: !!u.totp_secret, disabled: !!u.disabled, createdAt: u.created_at, lastLogin: u.last_login,
     recoveryLeft: u.totp_secret ? recoveryLeft(u.username) : null,
+    networks: u.role === 'cliente' ? parseNets(u.networks) : [],
   });
 
   /** Confere usuário, senha e código. Retorna { username, role } ou lança AuthError. */
@@ -147,6 +167,21 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     return u.role;
   }
 
+  /** Redes que a conta pode ver: null = todas (admin e técnico); lista de ids para cliente (pode ser vazia). */
+  function networksOf(username) {
+    if (username === ownerUser) return null;
+    const u = db.prepare('SELECT role, networks FROM users WHERE username = ?').get(username);
+    if (!u) return [];
+    return u.role === 'cliente' ? parseNets(u.networks) : null;
+  }
+
+  /** A conta tem 2FA ativo? */
+  function hasTotp(username) {
+    if (username === ownerUser) return !!ownerTotp;
+    const u = db.prepare('SELECT totp_secret FROM users WHERE username = ?').get(username);
+    return !!(u && u.totp_secret);
+  }
+
   function list() {
     const owner = { id: 0, username: ownerUser, displayName: 'Dono (definido no .env)', role: 'admin', roleName: ROLES.admin,
       totp: !!ownerTotp, disabled: false, owner: true, recoveryLeft: ownerTotp ? recoveryLeft(ownerUser) : null };
@@ -157,7 +192,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     if (!p || String(p).length < 10) throw new AuthError('A senha precisa ter pelo menos 10 caracteres.');
   }
 
-  function create({ username, displayName = '', password, role = 'tecnico', totp = false }) {
+  function create({ username, displayName = '', password, role = 'tecnico', totp = false, networks = [] }) {
     const name = String(username || '').trim().toLowerCase();
     if (!USERNAME_RE.test(name)) throw new AuthError('Usuário inválido: 2 a 32 caracteres, letras minúsculas, números, ponto, hífen ou sublinhado.');
     if (name === String(ownerUser).toLowerCase() || db.prepare('SELECT 1 FROM users WHERE username = ?').get(name)) {
@@ -165,10 +200,11 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     }
     if (!ROLES[role]) throw new AuthError('Papel inválido.');
     validatePassword(password);
+    const nets = role === 'cliente' ? JSON.stringify(cleanNets(networks)) : '';
     const secret = totp ? newTotpSecret() : null;
     const info = db.prepare(`
-      INSERT INTO users (username, display_name, password_hash, role, totp_secret) VALUES (?, ?, ?, ?, ?)
-    `).run(name, String(displayName).slice(0, 80), hashPassword(String(password)), role, secret);
+      INSERT INTO users (username, display_name, password_hash, role, totp_secret, networks) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(name, String(displayName).slice(0, 80), hashPassword(String(password)), role, secret, nets);
     const u = dto(db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid));
     return { ...u, totpSecret: secret, totpUri: secret ? `otpauth://totp/RGConnect:${name}?secret=${secret}&issuer=RGConnect` : null };
   }
@@ -178,7 +214,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
    * pelo painel (evita se trancar para fora por engano; peça a outro administrador). Trocar senha ou 2FA, ou desativar,
    * encerra as sessões da conta: a sessão antiga não pode continuar valendo (nem voltar a valer se a conta for reativada).
    */
-  function update(id, { displayName, role, disabled, password, resetTotp, removeTotp }, ctx = {}) {
+  function update(id, { displayName, role, disabled, password, resetTotp, removeTotp, networks }, ctx = {}) {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
     if (!u) throw new AuthError('Usuário não encontrado.', 404);
     const self = !!ctx.actor && ctx.actor === u.username;
@@ -193,6 +229,12 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
       if (!ROLES[role]) throw new AuthError('Papel inválido.');
       sets.push('role = ?'); vals.push(role);
     }
+    const finalRole = role !== undefined ? role : u.role;
+    if (finalRole === 'cliente' && (networks !== undefined || u.role !== 'cliente')) {
+      sets.push('networks = ?'); vals.push(JSON.stringify(cleanNets(networks === undefined ? [] : networks)));
+    } else if (finalRole !== 'cliente' && u.role === 'cliente') {
+      sets.push("networks = ''");
+    }
     if (disabled !== undefined) { sets.push('disabled = ?'); vals.push(disabled ? 1 : 0); }
     if (password) { validatePassword(password); sets.push('password_hash = ?'); vals.push(hashPassword(String(password))); }
     let secret = null;
@@ -202,6 +244,7 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     // Códigos de recuperação pertencem ao segredo de 2FA que existia: com outro segredo (ou sem 2FA) eles não valem mais.
     if (resetTotp || removeTotp) db.prepare('DELETE FROM recovery_codes WHERE username = ?').run(recKey(u.username));
     // Quem troca a própria senha/2FA mantém a sessão atual; as outras (outros navegadores) caem.
+    // Papel e redes de um cliente valem na próxima requisição (são lidos a cada uma): não precisa derrubar a sessão.
     if (password || resetTotp || removeTotp || disabled) endSessions(u.username, self && !disabled ? ctx.sessionId : null);
     const out = dto(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id));
     if (secret) Object.assign(out, { totpSecret: secret, totpUri: `otpauth://totp/RGConnect:${u.username}?secret=${secret}&issuer=RGConnect` });
@@ -216,7 +259,46 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     db.prepare('DELETE FROM sessions WHERE username = ?').run(u.username);
     db.prepare('DELETE FROM totp_used WHERE username = ?').run(u.username);
     db.prepare('DELETE FROM recovery_codes WHERE username = ?').run(recKey(u.username));
+    db.prepare('DELETE FROM totp_pending WHERE username = ?').run(u.username);
     return dto(u);
+  }
+
+  // ---------- 2FA ativado pela própria pessoa ----------
+  const PENDING_MINUTES = 15;
+  const otpUri = (name, secret) => `otpauth://totp/RGConnect:${name}?secret=${secret}&issuer=RGConnect`;
+
+  /**
+   * Primeiro passo: confere a senha (e o código atual, se a conta já tem 2FA, para uma sessão esquecida aberta não bastar para
+   * trocar o 2FA) e gera um segredo novo, que só passa a valer quando a pessoa confirmar um código dele.
+   */
+  function startTotpSetup(username, password, code) {
+    if (username === ownerUser) throw new AuthError('O 2FA do dono é definido no .env do servidor (ADMIN_TOTP_SECRET, gerado com scripts/gerar-totp.sh).', 409);
+    const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+    if (!u || !verifyPassword(String(password || ''), u.password_hash)) throw new AuthError('Senha atual incorreta.', 403);
+    if (u.totp_secret) {
+      if (!code) throw new AuthError('Informe o código atual do aplicativo autenticador para trocar o 2FA.', 401, { needTotp: true });
+      checkSecondFactor(u.username, u.totp_secret, code);
+    }
+    const secret = newTotpSecret();
+    db.prepare(`INSERT INTO totp_pending (username, secret, created_at) VALUES (?, ?, datetime('now'))
+      ON CONFLICT(username) DO UPDATE SET secret = excluded.secret, created_at = excluded.created_at`).run(u.username, secret);
+    return { secret, uri: otpUri(u.username, secret), minutes: PENDING_MINUTES };
+  }
+
+  /**
+   * Segundo passo: o código do aplicativo com o segredo novo. Ativa o 2FA, apaga os códigos de recuperação antigos (eram do segredo
+   * anterior) e derruba as outras sessões da conta; a sessão de quem confirmou continua.
+   */
+  function confirmTotpSetup(username, code, keepSessionId = null) {
+    const p = db.prepare(`SELECT secret FROM totp_pending WHERE username = ? AND created_at > datetime('now', ?)`)
+      .get(username, `-${PENDING_MINUTES} minutes`);
+    if (!p) throw new AuthError('A ativação expirou. Comece de novo.', 410);
+    if (!/^\d{6}$/.test(String(code || '').trim())) throw new AuthError('Informe os 6 dígitos do aplicativo autenticador.', 400);
+    checkTotp(username, p.secret, String(code).trim());
+    db.prepare('UPDATE users SET totp_secret = ? WHERE username = ?').run(p.secret, username);
+    db.prepare('DELETE FROM totp_pending WHERE username = ?').run(username);
+    db.prepare('DELETE FROM recovery_codes WHERE username = ?').run(recKey(username));
+    endSessions(username, keepSessionId);
   }
 
   function changeOwnPassword(username, current, next, keepSessionId = null) {
@@ -262,5 +344,8 @@ export function createUserStore(db, { ownerUser, ownerPassword, ownerTotp }) {
     return codes.map(formatRecovery);
   }
 
-  return { authenticate, roleOf, list, create, update, remove, changeOwnPassword, recoveryStatus, createRecoveryCodes };
+  return {
+    authenticate, roleOf, networksOf, hasTotp, list, create, update, remove, changeOwnPassword, recoveryStatus, createRecoveryCodes,
+    startTotpSetup, confirmTotpSetup,
+  };
 }
