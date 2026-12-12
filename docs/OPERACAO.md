@@ -161,6 +161,8 @@ Ninguém desativa, rebaixa nem remove a **própria** conta por ali (evita se tra
 | Chave para instalação em massa | **Convites > Chaves para instalação em massa ativas > Revogar**. Vale na hora. Máquinas que já entraram continuam: confira **Membros** e remova as que não reconhece. |
 | Link de convite | **Convites > Cancelar**. |
 | Senha de uma rede | **Configurar** a rede e defina outra. Ligue **Exigir minha aprovação**, se não estiver ligado. Máquinas já dentro continuam. |
+| Computador perdido ou roubado | **Membros > Revogar chave** (só administradores): só a chave dele expira, as outras máquinas não mudam. Depois troque a senha da rede. |
+| Acesso de suporte que ficou aberto | **Membros > Encerrar acesso** (máquinas temporárias). Para as próximas vezes, use convite com **Acesso temporário**. |
 | Uma máquina suspeita | **Membros > Remover** (perde o acesso na hora). Depois troque a senha da rede e olhe o **Registro de atividades** (filtre pelo nome da máquina, pelo IP e pelo período). |
 | Token do bot do Telegram | No @BotFather, revogue o token, atualize `TELEGRAM_BOT_TOKEN` no `.env` e `sudo docker compose up -d panel`. |
 | Endereço de aviso do monitoramento (heartbeat) | Gere outro no serviço, atualize `HEARTBEAT_URL` / `BACKUP_HEARTBEAT_URL` no `.env`. |
@@ -290,6 +292,9 @@ Se o VPS some, só o que está **fora** dele salva você. Guarde num gerenciador
 ## Limites conhecidos
 
 - **Endereço preso ao IP** (`sslip.io`): trocar de IP exige reconectar todas as máquinas. Resolva passando para um domínio próprio (seção acima).
-- **Exe sem assinatura digital:** o Windows mostra o aviso do SmartScreen no primeiro uso (adiado).
+- **Exe sem assinatura digital:** o Windows mostra o aviso do SmartScreen no primeiro uso (adiado; depende de comprar um certificado).
+  A atualização sem perguntar usa outra assinatura, própria (`scripts/assinar-app.sh`), e só liga depois que você gerar a chave.
+- **Sessões entre máquinas** vêm do app Windows (autodeclaradas) e só aparecem para quem tem o app 1.5.0 ou mais novo. O tempo online vem do servidor.
+- **Acesso temporário** depende de o painel estar no ar: se ele cair, a máquina sai na primeira conferência depois que voltar.
 - **Backup externo:** quem perde a chave privada perde os backups externos (seção C).
 - Os testes automáticos usam um Headscale simulado e um de verdade, **sem máquinas reais**: o que depende de máquinas conectadas (online, rotas, renomear) só se confirma no uso.

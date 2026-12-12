@@ -77,4 +77,6 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 - Funcionalidades que só funcionam no Windows (registro, firewall, porta 3389 em "Verificar esta máquina") têm a lógica testada, mas a leitura em si não.
 - "Mover para o servidor novo" pede a senha da rede (de propósito: o painel não tem como provar que quem pede é a máquina, e dado autodeclarado não decide acesso). A entrada em si é o mesmo fluxo de "Entrar em uma rede", que não foi exercitado com o cliente Tailscale real.
 - "Entrar pelo celular" foi validado de ponta a ponta com um Headscale 0.29.7 e um cliente Tailscale 1.82 reais (Linux, modo usuário); os apps de Android e iPhone e os textos dos menus deles não foram testados. O PWA foi conferido no Chromium (instalabilidade e modo offline); Safari/iOS não.
-- Backlog em aberto: assinatura digital do exe, cliente macOS.
+- App 1.5.0 (latência, menu Máquinas, reconexão automática, registro de sessões, atualização assinada): a lógica tem teste, mas `tailscale ping`, `tailscale up` sem administrador, o campo `Active` como sinal de conexão e o `sc` do serviço não foram exercitados num Windows real.
+- Acesso temporário e revogar chave usam o campo `preAuthKey` da máquina no Headscale (com reserva por nome e horário); isso só foi conferido no Headscale simulado.
+- Backlog em aberto: assinatura digital do exe (Authenticode), cliente macOS.

@@ -24,6 +24,8 @@
       <button id="btnMap" class="secondary small hidden admin-only" title="Quem alcança quem entre as redes">Mapa de acesso</button>
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
+      <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
+      <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
       <button id="btnLogout" class="secondary small hidden">Sair</button>
@@ -52,6 +54,10 @@
 
   <!-- painel -->
   <main id="appView" class="hidden">
+    <div id="need2faBanner" class="notice hidden" style="margin-bottom:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between">
+      <span>O 2FA é obrigatório neste painel. Ative o código do aplicativo autenticador da sua conta para continuar.</span>
+      <button id="need2faBtn" class="small">Ativar 2FA agora</button>
+    </div>
     <div id="recoveryBanner" class="notice hidden" style="margin-bottom:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between">
       <span id="recoveryBannerText"></span>
       <button id="recoveryBannerBtn" class="small">Gerar códigos de recuperação</button>
@@ -100,7 +106,7 @@
             <div id="dFlags" class="actions" style="margin-top:6px"></div>
           </div>
 
-          <div id="reqCard" class="card hidden" style="border-color:var(--brand)">
+          <div id="reqCard" class="card hidden staff-only" style="border-color:var(--brand)">
             <h2>Pedidos de entrada</h2>
             <p class="small muted">Estas máquinas informaram a senha da rede e aguardam sua aprovação. Pedidos expiram em 24 horas.</p>
             <div class="table-wrap">
@@ -148,7 +154,7 @@
             <p id="noMembers" class="muted small hidden">Nenhuma máquina nesta rede ainda. Envie um convite ou o nome e a senha da rede.</p>
           </div>
 
-          <div class="card">
+          <div class="card staff-only">
             <div class="row" style="align-items:center">
               <h2 style="margin:0">Convites</h2>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
@@ -159,7 +165,7 @@
             <p class="muted small">Um convite é um link que dispensa a senha da rede. Ele expira e tem número limitado de usos.</p>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Código</th><th>Usos</th><th>Expira</th><th>Observação</th><th></th></tr></thead>
+                <thead><tr><th>Código</th><th>Usos</th><th>Expira</th><th>Acesso</th><th>Observação</th><th></th></tr></thead>
                 <tbody id="inviteRows"></tbody>
               </table>
             </div>
@@ -220,6 +226,12 @@
       </div>
       <label for="ivNote">Observação</label>
       <input id="ivNote" placeholder="ex.: caixas da loja centro">
+      <label class="check"><input id="ivTemp" type="checkbox"> Acesso temporário (suporte): remover sozinho cada máquina que entrar por este convite</label>
+      <div id="ivTempWrap" class="hidden">
+        <label for="ivAccess">Remover a máquina depois de (horas, de 1 a 168)</label>
+        <input id="ivAccess" type="number" min="1" max="168" value="4">
+        <p class="small muted">O tempo conta a partir da entrada de cada máquina. Você pode encerrar antes ou estender pela lista de membros.</p>
+      </div>
       <div id="inviteError" class="error hidden"></div>
       <div class="actions">
         <button type="submit" value="ok">Criar</button>
@@ -359,7 +371,8 @@
   <dialog id="dlgUsers" style="max-width:900px">
     <h2>Usuários do painel</h2>
     <p class="small muted"><b>Administrador</b> pode tudo. <b>Técnico</b> vê redes e máquinas, usa RDP e a busca, aprova pedidos
-      de entrada e cria convites, mas não cria, altera ou exclui redes, não remove máquinas e não mexe em sub-redes.</p>
+      de entrada e cria convites, mas não cria, altera ou exclui redes, não remove máquinas e não mexe em sub-redes.
+      <b>Cliente</b> vê só as redes escolhidas para ele, as máquinas delas (status, IP, RDP) e as sessões delas, e não altera nada.</p>
     <div id="totpBox" class="notice hidden">
       <b>Configure o autenticador de <span id="totpUser"></span></b> (Google Authenticator, Microsoft Authenticator, Authy...).
       No celular, abra o aplicativo, escolha <b>ler QR code</b> e aponte para a imagem abaixo. Ela e o segredo <b>não serão mostrados de novo</b>.
@@ -387,12 +400,82 @@
       <div class="row">
         <div><label for="ufPass">Senha inicial (mín. 10)</label><input id="ufPass" type="text" autocomplete="off"></div>
         <div><label for="ufRole">Papel</label>
-          <select id="ufRole"><option value="tecnico">Técnico</option><option value="admin">Administrador</option></select></div>
+          <select id="ufRole"><option value="tecnico">Técnico</option><option value="admin">Administrador</option><option value="cliente">Cliente</option></select></div>
+      </div>
+      <div id="ufNetsWrap" class="hidden">
+        <label>Redes que este cliente pode ver</label>
+        <div id="ufNets" class="small"></div>
       </div>
       <label class="check"><input id="ufTotp" type="checkbox" checked> Exigir código do aplicativo autenticador (2FA)</label>
       <div id="userError" class="error hidden"></div>
       <div class="actions"><button type="submit">Criar usuário</button></div>
     </form>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgUserNets">
+    <form id="userNetsForm" method="dialog">
+      <h2>Redes de <span id="unName"></span></h2>
+      <p class="small muted">O cliente vê só estas redes, as máquinas delas e as sessões delas. A mudança vale na hora.</p>
+      <div id="unNets" class="small"></div>
+      <div id="userNetsError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Salvar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgMy2fa">
+    <h2>2FA da minha conta</h2>
+    <p class="small muted">Depois de ativar, o painel pede a senha e o código de 6 dígitos do aplicativo autenticador (Google Authenticator,
+      Microsoft Authenticator, Authy...). As sessões abertas em outros navegadores são encerradas.</p>
+    <form id="my2faStart" method="dialog">
+      <label for="m2Pass">Sua senha atual</label>
+      <input id="m2Pass" type="password" autocomplete="current-password">
+      <div id="m2CodeWrap" class="hidden">
+        <label for="m2Old">Código atual do aplicativo (a conta já tem 2FA)</label>
+        <input id="m2Old" autocomplete="one-time-code" maxlength="14" spellcheck="false" autocapitalize="off">
+      </div>
+      <div class="actions"><button type="submit">Continuar</button></div>
+    </form>
+    <form id="my2faConfirm" method="dialog" class="hidden">
+      <p>No celular, abra o aplicativo, escolha <b>ler QR code</b> e aponte para a imagem. Depois digite o código que ele mostrar.</p>
+      <div id="m2Qr" role="img" aria-label="QR code do autenticador" style="display:inline-block;background:#fff;padding:8px;border-radius:8px;line-height:0"></div>
+      <label>Sem câmera? Escolha "inserir chave" no aplicativo e digite o segredo</label>
+      <div class="copy-wrap"><pre id="m2Secret"></pre><button type="button" class="small secondary" data-copy="m2Secret">Copiar</button></div>
+      <label for="m2Code">Código de 6 dígitos que o aplicativo mostra agora</label>
+      <input id="m2Code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" spellcheck="false">
+      <div class="actions"><button type="submit">Ativar 2FA</button></div>
+    </form>
+    <div id="my2faError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgSessions" style="max-width:960px">
+    <h2>Registro de sessões <span id="sesFor" class="muted small"></span></h2>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="sesDays">Período</label>
+        <select id="sesDays"><option value="1">Último dia</option><option value="7" selected>Últimos 7 dias</option><option value="30">Últimos 30 dias</option><option value="180">Últimos 180 dias</option></select></div>
+      <div style="flex:0 0 auto"><button type="button" id="sesAll" class="secondary small hidden">Todas as máquinas</button></div>
+    </div>
+    <h3>Conexões entre máquinas</h3>
+    <p class="small muted">Quem conectou em qual máquina, quando e por quanto tempo. Informado pelo app RGConnect da máquina de origem: serve de pista, não de prova.</p>
+    <div class="table-wrap" style="max-height:32vh;overflow:auto">
+      <table>
+        <thead><tr><th>Início</th><th>De</th><th>Para</th><th>Duração</th></tr></thead>
+        <tbody id="sesConnRows"></tbody>
+      </table>
+    </div>
+    <h3>Períodos online</h3>
+    <p class="small muted">Quando cada máquina esteve conectada à VPN, segundo o servidor.</p>
+    <div class="table-wrap" style="max-height:32vh;overflow:auto">
+      <table>
+        <thead><tr><th>Máquina</th><th>Rede</th><th>Entrou</th><th>Saiu</th><th>Duração</th></tr></thead>
+        <tbody id="sesOnlineRows"></tbody>
+      </table>
+    </div>
+    <div id="sesError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

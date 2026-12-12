@@ -113,6 +113,61 @@ export function openDb(dataDir) {
     // '' = todas as máquinas da rede de origem; senão, lista JSON com os ids das máquinas que podem iniciar conexões
     db.exec("ALTER TABLE network_links ADD COLUMN machines TEXT NOT NULL DEFAULT ''");
   }
+  const invCols = db.prepare('PRAGMA table_info(invites)').all().map((c) => c.name);
+  if (!invCols.includes('access_hours')) {
+    // acesso temporário: 0 = a máquina fica na rede; N = a máquina que entrar por este convite sai sozinha depois de N horas
+    db.exec('ALTER TABLE invites ADD COLUMN access_hours INTEGER NOT NULL DEFAULT 0');
+  }
+
+  db.exec(`
+    -- Máquinas que entraram por um convite de acesso temporário. A chave (key_id) liga o pedido à máquina quando ela aparece no
+    -- Headscale; node_id fica preenchido a partir daí. ended_at preenchido = encerrado (expirou, encerrado antes ou nunca entrou).
+    CREATE TABLE IF NOT EXISTS temp_access (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      network_id   INTEGER NOT NULL REFERENCES networks(id) ON DELETE CASCADE,
+      invite_id    INTEGER,
+      key_id       TEXT NOT NULL DEFAULT '',
+      hostname     TEXT NOT NULL DEFAULT '',
+      node_id      TEXT,
+      node_name    TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+      expires_at   TEXT NOT NULL,
+      ended_at     TEXT,
+      ended_reason TEXT NOT NULL DEFAULT '',
+      ended_by     TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS temp_access_open ON temp_access (ended_at);
+
+    -- Períodos em que cada máquina ficou online, vistos pelo painel no Headscale (uma leitura por minuto).
+    -- ended_at NULL = online agora.
+    CREATE TABLE IF NOT EXISTS node_sessions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id     TEXT NOT NULL,
+      node_name   TEXT NOT NULL DEFAULT '',
+      network     TEXT NOT NULL DEFAULT '',
+      ip          TEXT NOT NULL DEFAULT '',
+      started_at  TEXT NOT NULL,
+      ended_at    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS node_sessions_open ON node_sessions (node_id, ended_at);
+    CREATE INDEX IF NOT EXISTS node_sessions_started ON node_sessions (started_at);
+
+    -- Conexões entre máquinas informadas pelo app Windows (houve tráfego de uma máquina para a outra). AUTODECLARADO: só exibição.
+    CREATE TABLE IF NOT EXISTS peer_sessions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      src_ip      TEXT NOT NULL,
+      src_name    TEXT NOT NULL DEFAULT '',
+      src_network TEXT NOT NULL DEFAULT '',
+      dst_ip      TEXT NOT NULL,
+      dst_name    TEXT NOT NULL DEFAULT '',
+      dst_network TEXT NOT NULL DEFAULT '',
+      started_at  TEXT NOT NULL,
+      ended_at    TEXT NOT NULL,
+      reported_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (src_ip, dst_ip, started_at)
+    );
+    CREATE INDEX IF NOT EXISTS peer_sessions_started ON peer_sessions (started_at);
+  `);
   return db;
 }
 

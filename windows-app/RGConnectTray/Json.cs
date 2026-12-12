@@ -41,6 +41,14 @@ namespace RGConnectTray
             return d != null && d.TryGetValue(key, out v) && v is bool && (bool)v;
         }
 
+        public static long Long(Dictionary<string, object> d, string key)
+        {
+            object v;
+            if (d == null || !d.TryGetValue(key, out v) || v == null || v is bool || v is string) return 0;
+            try { return Convert.ToInt64(v, System.Globalization.CultureInfo.InvariantCulture); }
+            catch (Exception) { return 0; }
+        }
+
         public static List<string> StrList(Dictionary<string, object> d, string key)
         {
             var list = new List<string>();

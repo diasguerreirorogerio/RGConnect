@@ -18,6 +18,7 @@
     "nodekey:ccc": {
       "ID": "4", "HostName": "GERENCIA", "DNSName": "gerencia.rgconnect.internal.", "OS": "windows", "UserID": 5,
       "TailscaleIPs": ["100.64.0.4", "fd7a:115c:a1e0::4"], "LastSeen": "0001-01-01T00:00:00Z", "Online": true,
+      "Active": true, "RxBytes": 123456789012, "TxBytes": 2048, "CurAddr": "", "Relay": "sao",
       "PrimaryRoutes": ["fd7a:115c:a1e0:b1a:0:7:c0a8:0/120", "0.0.0.0/0"]
     }
   },

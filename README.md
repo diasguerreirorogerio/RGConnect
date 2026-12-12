@@ -270,7 +270,12 @@ mostra quem fez cada ação. Os papéis são:
 | Papel | Pode |
 |---|---|
 | Administrador | Tudo: redes, máquinas, sub-redes, chaves, usuários, registro de atividades |
-| Técnico | Ver redes e máquinas, buscar, RDP, aprovar ou recusar pedidos de entrada, criar convites |
+| Técnico | Ver redes e máquinas, buscar, RDP, aprovar ou recusar pedidos de entrada, criar convites, encerrar acesso temporário |
+| Cliente | Só as redes marcadas para ele (botão **Redes** na lista de usuários): ver as máquinas, buscar, RDP e o registro de sessões delas. Não vê convites, pedidos, outras redes nem usuários |
+
+- **Meu 2FA** (topo do painel): cada pessoa ativa ou troca o próprio 2FA, confirmando a senha (e o código atual, se já tiver).
+  Com `REQUIRE_2FA=1` no `.env`, quem ainda não tem 2FA só consegue configurá-lo antes de usar o painel (o dono do `.env` não é afetado).
+- Mudar as redes de um cliente, ou o papel de alguém, vale na próxima ação dessa pessoa, sem precisar sair e entrar.
 
 - O 2FA (aplicativo autenticador) pode ser exigido por usuário. O segredo aparece uma única vez, ao criar ou redefinir.
 - Desativar ou remover um usuário encerra a sessão dele na hora.
@@ -302,10 +307,42 @@ nome da rede ou sub-rede (sem diferenciar acentos e maiúsculas). Cada resultado
 
 No painel, **Remover**. Ela perde o acesso na hora. Para voltar, precisa entrar de novo.
 
+**Revogar a chave** (só administradores): para um computador perdido ou roubado. Cada máquina tem a própria chave; revogar expira só a dela
+na hora, sem afetar as outras, e ela continua na lista com o selo **chave revogada** (para o histórico). Para voltar, a máquina entra de novo.
+
+### Acesso temporário (suporte)
+
+Ao criar um convite, marque **Acesso temporário** e escolha por quantas horas (até 168). A máquina que entrar por esse convite sai da rede
+sozinha quando o prazo acaba (o painel confere a cada minuto, registra na auditoria e avisa no Telegram). Na lista de membros ela aparece com
+**temporária até ...**; dá para **Encerrar acesso** antes (técnicos e administradores) ou **Estender** (administradores). Se ninguém entrar com o
+convite, nada acontece. Cuidado: uma máquina permanente que entrar de novo por um convite temporário passa a ser temporária.
+
+### Registro de sessões
+
+**Sessões** (topo do painel, ou o botão em cada máquina): quando cada máquina esteve online e por quanto tempo (o painel registra sozinho),
+e as conexões entre máquinas informadas pelo app Windows 1.5.0 ou mais novo (quem conectou em qual máquina, quando e por quanto tempo).
+As conexões são **autodeclaradas** pelo app: só aparecem se origem e destino são máquinas conhecidas, servem para consulta e nunca decidem acesso.
+Guarda 180 dias. Baixar o `.rdp` pelo painel também fica registrado na auditoria.
+
 **Limpar máquinas antigas.** Máquinas que nunca voltam continuam contando no limite de membros da rede. Em **Membros > Limpar antigas**
 (só administradores), escolha há quantos dias a máquina está offline (de 7 a 3650; padrão 30), confira a lista e marque o que remover.
 Nada vem marcado, máquinas que servem uma sub-rede são sinalizadas, e quem voltou ao ar entre a busca e a remoção é preservado.
 Fica registrado na auditoria quais máquinas saíram.
+
+### Atualização sem perguntar (versões assinadas)
+
+O app Windows 1.5.0 instala versões novas sozinho **só** quando a versão vem assinada com a chave cuja parte pública está embutida no app.
+Sem chave (o padrão), ele continua avisando e perguntando. Para ligar, no computador onde você compila o app (não no VPS):
+
+```
+./scripts/assinar-app.sh gerar      # uma vez: cria a chave fora do repositório e grava a parte pública no app
+# suba a versão em AppInfo.cs e rode windows-app/build-linux.sh
+./scripts/assinar-app.sh assinar    # a cada versão: gera panel/clients/windows/RGConnect.sig
+```
+
+Faça o commit do exe, da versão e do `.sig` juntos. Guarde a chave privada em lugar seguro: quem tiver a chave publica versões que os apps
+instalam sozinhos, e sem ela os apps voltam a perguntar. Isso é diferente da assinatura digital do exe (Authenticode), que tira o aviso do
+SmartScreen e depende de comprar um certificado.
 
 ### Versão do app nas máquinas
 
