@@ -293,6 +293,15 @@ static class StatusTest
 
         var cfgPadrao = new AppConfig();
         Check(cfgPadrao.AutoReconnect && cfgPadrao.AutoUpdate && !cfgPadrao.UserOff, "padrões: religar e atualizar ligados, sem desligado manual");
+        // Windows sem suporte (7, 8, 8.1): o app avisa e não tenta instalar o Tailscale
+        Check(OsSupport.IsSupported(10) && !OsSupport.IsSupported(6), "Windows 10/11 aceito; 7 e 8 recusados");
+        int oma, omi;
+        Check(OsSupport.ParseCurrentVersion("6.1", out oma, out omi) && oma == 6 && omi == 1, "lê CurrentVersion 6.1");
+        Check(!OsSupport.ParseCurrentVersion("", out oma, out omi) && !OsSupport.ParseCurrentVersion("x", out oma, out omi), "CurrentVersion vazio ou estranho: não lê (não bloqueia)");
+        Check(OsSupport.Name(6, 1) == "Windows 7" && OsSupport.Name(6, 3) == "Windows 8.1", "nomes do Windows 7 e 8.1");
+        Check(OsSupport.Message(6, 1).Contains("Windows 7") && OsSupport.Message(6, 1).Contains("Compartilhar a rede local"), "mensagem diz a versão e a alternativa");
+        Check(!OsSupport.TryRead(out oma, out omi) || OsSupport.IsSupported(oma), "fora do Windows (ou num Windows novo) não bloqueia");
+
         Console.WriteLine(fails == 0 ? "TODOS OS TESTES PASSARAM" : fails + " FALHA(S)");
         return fails == 0 ? 0 : 1;
     }

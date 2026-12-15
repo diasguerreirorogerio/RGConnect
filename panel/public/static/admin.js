@@ -809,18 +809,18 @@
       <tr${u.disabled ? ' style="opacity:.55"' : ''}>
         <td><b>${esc(u.username)}</b>${u.displayName ? `<br><span class="small muted">${esc(u.displayName)}</span>` : ''}
           ${u.disabled ? '<br><span class="badge">desativado</span>' : ''}</td>
-        <td>${u.owner ? 'Administrador (dono)' : `<select data-user-role="${u.id}"${mine ? ' disabled title="Você não pode rebaixar a própria conta. Peça a outro administrador."' : ''}>
+        <td><div class="cell-stack">${u.owner ? 'Administrador (dono)' : `<select data-user-role="${u.id}"${mine ? ' disabled title="Você não pode rebaixar a própria conta. Peça a outro administrador."' : ''}>
           ${Object.entries(roleNames).map(([k, v]) => `<option value="${k}"${u.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select>`}
           ${u.role === 'cliente' ? `<br><span class="small muted">${u.networks.length ? esc(u.networks.map((id) => (networks.find((n) => n.id === id) || { displayName: `#${id}` }).displayName).join(', ')) : 'nenhuma rede'}</span>
-            <button class="small secondary" data-user-nets="${u.id}" data-name="${esc(u.username)}" data-nets="${esc(JSON.stringify(u.networks))}">Redes</button>` : ''}</td>
+            <button class="small secondary" data-user-nets="${u.id}" data-name="${esc(u.username)}" data-nets="${esc(JSON.stringify(u.networks))}">Redes</button>` : ''}</div></td>
         <td class="small">${u.totp ? `sim<br><span class="muted" title="Códigos de recuperação do 2FA que ainda valem">${u.recoveryLeft} código(s) de recuperação</span>` : 'não'}</td>
         <td class="small">${u.owner ? '-' : esc(u.lastLogin ? fmtDate(u.lastLogin.replace(' ', 'T') + 'Z') : 'nunca')}</td>
-        <td style="white-space:nowrap">${u.owner ? '<span class="small muted">gerenciado no .env</span>' : `
+        <td><div class="row-actions">${u.owner ? '<span class="small muted">gerenciado no .env</span>' : `
           <button class="small secondary" data-user-pass="${u.id}" data-name="${esc(u.username)}">Nova senha</button>
           <button class="small secondary" data-user-totp="${u.id}" data-name="${esc(u.username)}">${u.totp ? 'Redefinir 2FA' : 'Ativar 2FA'}</button>
           ${u.totp ? `<button class="small secondary" data-user-nototp="${u.id}" data-name="${esc(u.username)}">Tirar 2FA</button>` : ''}
           <button class="small secondary" data-user-toggle="${u.id}" data-disabled="${u.disabled ? 1 : 0}" data-name="${esc(u.username)}" data-admin="${u.role === 'admin' ? 1 : 0}"${mine ? ' disabled title="Você não pode desativar a própria conta. Peça a outro administrador."' : ''}>${u.disabled ? 'Reativar' : 'Desativar'}</button>
-          <button class="small danger" data-user-del="${u.id}" data-name="${esc(u.username)}" data-admin="${u.role === 'admin' ? 1 : 0}"${mine ? ' disabled title="Você não pode remover a própria conta. Peça a outro administrador."' : ''}>Remover</button>`}</td>
+          <button class="small danger" data-user-del="${u.id}" data-name="${esc(u.username)}" data-admin="${u.role === 'admin' ? 1 : 0}"${mine ? ' disabled title="Você não pode remover a própria conta. Peça a outro administrador."' : ''}>Remover</button>`}</div></td>
       </tr>`; }).join('');
   }
 

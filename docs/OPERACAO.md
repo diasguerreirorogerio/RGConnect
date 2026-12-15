@@ -296,5 +296,6 @@ Se o VPS some, só o que está **fora** dele salva você. Guarde num gerenciador
   A atualização sem perguntar usa outra assinatura, própria (`scripts/assinar-app.sh`), e só liga depois que você gerar a chave.
 - **Sessões entre máquinas** vêm do app Windows (autodeclaradas) e só aparecem para quem tem o app 1.5.0 ou mais novo. O tempo online vem do servidor.
 - **Acesso temporário** depende de o painel estar no ar: se ele cair, a máquina sai na primeira conferência depois que voltar.
+- **Windows 7 e 8 não entram na VPN:** o Tailscale atual exige Windows 10 ou 11, e o servidor recusa clientes antigos. O app avisa e sai. Alcance essas máquinas por outra da mesma rede local (compartilhar a rede local).
 - **Backup externo:** quem perde a chave privada perde os backups externos (seção C).
 - Os testes automáticos usam um Headscale simulado e um de verdade, **sem máquinas reais**: o que depende de máquinas conectadas (online, rotas, renomear) só se confirma no uso.
