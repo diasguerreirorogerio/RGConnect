@@ -13,6 +13,8 @@ export class UserError extends Error {
 
 /** Tamanho mínimo da senha de uma rede (quem a acerta recebe uma chave de entrada). */
 export const MIN_NETWORK_PASSWORD = 10;
+/** Acesso temporário: no máximo 7 dias. */
+export const MAX_TEMP_HOURS = 168;
 function checkNetworkPassword(p) {
   if (!p || String(p).length < MIN_NETWORK_PASSWORD) {
     throw new UserError(`A senha da rede precisa ter pelo menos ${MIN_NETWORK_PASSWORD} caracteres.`);
@@ -74,8 +76,16 @@ export function toMemberDto(node, magicDomain) {
     lastSeen: node.lastSeen || null,
     createdAt: node.createdAt || null,
     expiry: node.expiry || null,
+    // chave da máquina revogada (expirada) no Headscale: ela não conecta mais até entrar de novo
+    expired: isPast(node.expiry),
     network: node.user?.name || '',
   };
+}
+
+/** Data válida (o Headscale usa 0001-01-01 para "sem data") e já passada. */
+export function isPast(iso, now = Date.now()) {
+  const t = Date.parse(iso || '');
+  return !Number.isNaN(t) && new Date(t).getUTCFullYear() >= 2000 && t <= now;
 }
 
 /** O código de registro do Headscale (hskey-authreq-...). Aceita o código, o endereço da página ou o comando inteiro colado. */
@@ -390,9 +400,15 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     const n = getNetwork(networkId);
     if (!n) throw new UserError('Rede não encontrada.', 404);
     const nodes = await hs.listNodes(n.name);
-    return nodes.map((x) => withAppVersion(toMemberDto(x, magicDomain)))
+    const temp = matchTempAccess(await hs.listNodes());
+    return nodes.map((x) => withTemp(withAppVersion(toMemberDto(x, magicDomain)), temp))
       .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   }
+
+  const withTemp = (dto, temp) => {
+    const row = temp.get(dto.id);
+    return row ? { ...dto, tempUntil: row.expires_at.replace(' ', 'T') + 'Z' } : { ...dto, tempUntil: null };
+  };
 
   async function findNode(nodeId) {
     const node = (await hs.listNodes()).find((x) => String(x.id) === String(nodeId));
@@ -401,7 +417,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   }
 
   /** Busca máquinas em todas as redes por nome, IP, nome DNS ou nome da rede. */
-  async function searchMachines(q) {
+  async function searchMachines(q, { networks = null } = {}) {
     const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const term = norm(q).trim();
     const nets = new Map(allNetworks().map((n) => [n.name, n]));
@@ -409,7 +425,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     const out = [];
     for (const node of nodes) {
       const n = nets.get(node.user?.name);
-      if (!n) continue;
+      if (!n || (networks && !networks.includes(n.id))) continue;
       const m = toMemberDto(node, magicDomain);
       const hay = norm([m.name, m.hostname, m.fqdn, ...m.ips, n.name, n.display_name, ...m.routes.map((r) => r.cidr)].join(' '));
       if (term && !term.split(/\s+/).every((w) => hay.includes(w))) continue;
@@ -420,8 +436,13 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   }
 
   /** Arquivo .rdp para abrir a Área de Trabalho Remota da máquina. */
-  async function rdpFile(nodeId) {
-    const m = toMemberDto(await findNode(nodeId), magicDomain);
+  async function rdpFile(nodeId, { networks = null } = {}) {
+    const node = await findNode(nodeId);
+    if (networks) {
+      const n = getNetworkByName(node.user?.name || '');
+      if (!n || !networks.includes(n.id)) throw new UserError('Máquina não encontrada.', 404);
+    }
+    const m = toMemberDto(node, magicDomain);
     if (!m.ipv4) throw new UserError('A máquina não tem IP na rede.', 404);
     const lines = [
       `full address:s:${m.ipv4}`,
@@ -521,6 +542,18 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return toMemberDto(node, magicDomain);
   }
 
+  /**
+   * Revoga a chave de UMA máquina (computador perdido ou roubado): o Headscale expira a chave dela na hora e ela para de
+   * conectar. As outras máquinas da rede não mudam nada. O registro fica (nome, IP, histórico) até alguém remover; para
+   * voltar, a máquina precisa entrar de novo (convite ou senha da rede).
+   */
+  async function revokeMember(nodeId) {
+    const node = await findNode(nodeId);
+    if (isPast(node.expiry)) throw new UserError('A chave desta máquina já está revogada.', 409);
+    await hs.expireNode(node.id);
+    return { ...toMemberDto(node, magicDomain), expired: true };
+  }
+
   // ---------- limpeza de máquinas antigas ----------
 
   const DAY_MS = 86400e3;
@@ -592,20 +625,28 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       ORDER BY created_at DESC
     `).all(networkId).map((i) => ({
       id: i.id, code: i.code, maxUses: i.max_uses, uses: i.uses, expiresAt: i.expires_at.replace(' ', 'T') + 'Z', note: i.note,
+      accessHours: i.access_hours || 0,
       link: `${publicUrl}/entrar?convite=${i.code}`,
     }));
   }
 
-  function createInvite(networkId, { hours = 24, maxUses = 1, note = '' }) {
+  /**
+   * accessHours > 0: acesso temporário (convite de suporte). Cada máquina que entrar por este convite é removida sozinha
+   * depois desse número de horas, contadas da entrada (1 a 168, ou seja, até 7 dias).
+   */
+  function createInvite(networkId, { hours = 24, maxUses = 1, note = '', accessHours = 0 }) {
     if (!getNetwork(networkId)) throw new UserError('Rede não encontrada.', 404);
-    hours = Number(hours); maxUses = Number(maxUses);
+    hours = Number(hours); maxUses = Number(maxUses); accessHours = Number(accessHours || 0);
     if (!(hours > 0 && hours <= 24 * 30)) throw new UserError('Validade deve ser entre 1 hora e 30 dias.');
     if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 500) throw new UserError('Número de usos inválido.');
+    if (!Number.isInteger(accessHours) || accessHours < 0 || accessHours > MAX_TEMP_HOURS) {
+      throw new UserError(`O acesso temporário deve durar de 1 a ${MAX_TEMP_HOURS} horas (ou 0 para acesso permanente).`);
+    }
     const code = randomCode(10);
     db.prepare(`
-      INSERT INTO invites (network_id, code, max_uses, expires_at, note)
-      VALUES (?, ?, ?, datetime('now', ?), ?)
-    `).run(networkId, code, maxUses, `+${Math.round(hours * 60)} minutes`, String(note).slice(0, 120));
+      INSERT INTO invites (network_id, code, max_uses, expires_at, note, access_hours)
+      VALUES (?, ?, ?, datetime('now', ?), ?, ?)
+    `).run(networkId, code, maxUses, `+${Math.round(hours * 60)} minutes`, String(note).slice(0, 120), accessHours);
     return listInvites(networkId).find((i) => i.code === code);
   }
 
@@ -618,7 +659,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       SELECT i.*, n.display_name FROM invites i JOIN networks n ON n.id = i.network_id
       WHERE i.code = ? AND i.expires_at > datetime('now') AND i.uses < i.max_uses AND n.join_enabled = 1
     `).get(String(code || '').toUpperCase().trim());
-    return inv ? { network: inv.display_name } : null;
+    return inv ? { network: inv.display_name, accessHours: inv.access_hours || 0 } : null;
   }
 
   // ---------- chave direta (instalação em massa / servidores) ----------
@@ -689,12 +730,17 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   }
 
   async function issueJoin(n, host) {
+    return (await issueJoinKey(n, host)).result;
+  }
+
+  /** Emite a chave de entrada; devolve também o id da chave no Headscale (para o acesso temporário achar a máquina depois). */
+  async function issueJoinKey(n, host) {
     const already = await checkCapacity(n, host);
     // Chave de uso único, válida por 30 minutos.
     const key = await hs.createPreAuthKey({
       userId: n.hs_user_id, reusable: false, expiresAt: new Date(Date.now() + 30 * 60e3),
     });
-    return {
+    return { keyId: String(key.id || ''), result: {
       network: n.display_name,
       networkName: n.name,
       siteId: n.id,
@@ -705,7 +751,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       expiresAt: key.expiration,
       commands: joinCommands(key.key, host),
       replacesExisting: already,
-    };
+    } };
   }
 
   const sha256 = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
@@ -753,8 +799,11 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       };
     }
 
-    const result = await issueJoin(n, host);
+    const { result, keyId } = await issueJoinKey(n, host);
     if (inv) db.prepare('UPDATE invites SET uses = uses + 1 WHERE id = ?').run(inv.id);
+    if (inv && inv.access_hours > 0) {
+      result.accessUntil = startTempAccess(n, inv, { keyId, hostname: host });
+    }
     return result;
   }
 
@@ -775,7 +824,9 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     }
     const name = (node && (node.givenName || node.name)) || '';
     const ip = ((node && node.ipAddresses) || []).find((x) => x.includes('.')) || '';
-    return { phone: true, network: n.display_name, networkName: n.name, hostname: name, ip };
+    const out = { phone: true, network: n.display_name, networkName: n.name, hostname: name, ip };
+    Object.defineProperty(out, 'nodeId', { value: node && node.id ? String(node.id) : null, enumerable: false });
+    return out;
   }
 
   /**
@@ -804,7 +855,107 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     }
     const result = await registerPhone(n, id);
     if (inv) db.prepare('UPDATE invites SET uses = uses + 1 WHERE id = ?').run(inv.id);
+    if (inv && inv.access_hours > 0) {
+      result.accessUntil = startTempAccess(n, inv, { nodeId: result.nodeId, hostname: result.hostname });
+    }
     return result;
+  }
+
+  // ---------- acesso temporário (convite de suporte que expira sozinho) ----------
+
+  /** Registra a entrada por um convite temporário. Devolve até quando vale (ISO). */
+  function startTempAccess(n, inv, { keyId = '', nodeId = null, hostname = '' }) {
+    const until = new Date(Date.now() + inv.access_hours * 3600e3);
+    db.prepare(`INSERT INTO temp_access (network_id, invite_id, key_id, hostname, node_id, node_name, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(n.id, inv.id, String(keyId || ''), String(hostname || ''), nodeId, nodeId ? String(hostname || '') : '',
+      until.toISOString().replace('T', ' ').slice(0, 19));
+    return until.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  }
+
+  /**
+   * Liga cada acesso temporário aberto à máquina que entrou com ele: pela chave usada (o Headscale informa a chave de cada máquina)
+   * ou, se não der, pela máquina com o mesmo nome, na mesma rede, criada depois do convite ser usado. Devolve id da máquina -> linha.
+   */
+  function matchTempAccess(nodes) {
+    const rows = db.prepare('SELECT t.*, n.name AS net_name FROM temp_access t JOIN networks n ON n.id = t.network_id WHERE t.ended_at IS NULL').all();
+    const out = new Map();
+    const setNode = db.prepare('UPDATE temp_access SET node_id = ?, node_name = ? WHERE id = ?');
+    for (const r of rows) {
+      if (!r.node_id) {
+        const since = Date.parse(r.created_at.replace(' ', 'T') + 'Z') - 120e3;
+        const byKey = r.key_id ? nodes.find((x) => x.preAuthKey && String(x.preAuthKey.id) === r.key_id) : null;
+        const byName = byKey ? null : nodes.find((x) => x.user?.name === r.net_name && (x.name === r.hostname || x.givenName === r.hostname)
+          && Date.parse(x.createdAt || x.lastSeen || '') >= since);
+        const node = byKey || byName;
+        if (!node) continue;
+        r.node_id = String(node.id);
+        r.node_name = node.givenName || node.name || '';
+        setNode.run(r.node_id, r.node_name, r.id);
+      }
+      out.set(r.node_id, r);
+    }
+    return out;
+  }
+
+  const sqlNow = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+  const endTemp = (id, reason, by = '') => db.prepare(`UPDATE temp_access SET ended_at = datetime('now'), ended_reason = ?, ended_by = ?
+    WHERE id = ? AND ended_at IS NULL`).run(reason, by, id).changes === 1;
+
+  /**
+   * Remove as máquinas cujo acesso temporário venceu. Roda a cada minuto (com ou sem Telegram). Devolve o que foi encerrado,
+   * para avisar: { name, network, reason } com reason 'expirou', 'removida' (alguém já tinha removido) ou 'nao_entrou'.
+   */
+  async function sweepTempAccess(now = Date.now()) {
+    const nodes = await hs.listNodes();
+    const byId = new Map(nodes.map((x) => [String(x.id), x]));
+    matchTempAccess(nodes);
+    const rows = db.prepare(`SELECT t.*, n.display_name FROM temp_access t JOIN networks n ON n.id = t.network_id
+      WHERE t.ended_at IS NULL`).all();
+    const ended = [];
+    let routesChanged = false;
+    for (const r of rows) {
+      const due = r.expires_at <= sqlNow(now);
+      const node = r.node_id ? byId.get(r.node_id) : null;
+      if (r.node_id && !node) {
+        if (endTemp(r.id, 'removida')) ended.push({ name: r.node_name || r.hostname, network: r.display_name, reason: 'removida' });
+        continue;
+      }
+      if (!due) continue;
+      if (node) {
+        await hs.deleteNode(node.id);
+        if ((node.approvedRoutes || []).length) routesChanged = true;
+        if (endTemp(r.id, 'expirou')) ended.push({ name: node.givenName || node.name, network: r.display_name, reason: 'expirou' });
+      } else if (endTemp(r.id, 'nao_entrou')) {
+        // a chave de entrada vale 30 minutos e o acesso pelo menos 1 hora: vencido sem máquina, ninguém usou a chave
+        ended.push({ name: r.hostname, network: r.display_name, reason: 'nao_entrou' });
+      }
+    }
+    if (routesChanged) await syncPolicy();
+    db.prepare("DELETE FROM temp_access WHERE ended_at IS NOT NULL AND ended_at < datetime('now', '-180 days')").run();
+    return ended;
+  }
+
+  /** Encerra agora o acesso temporário de uma máquina (remove a máquina). */
+  async function endTempAccess(nodeId, actor) {
+    const node = await findNode(nodeId);
+    const row = matchTempAccess([node]).get(String(node.id));
+    if (!row) throw new UserError('Esta máquina não tem acesso temporário.', 404);
+    await hs.deleteNode(node.id);
+    if ((node.approvedRoutes || []).length) await syncPolicy();
+    endTemp(row.id, 'encerrado', actor);
+    return toMemberDto(node, magicDomain);
+  }
+
+  /** Muda o fim do acesso temporário para daqui a `hours` horas (1 a 168). */
+  async function extendTempAccess(nodeId, hours) {
+    const h = Number(hours);
+    if (!Number.isInteger(h) || h < 1 || h > MAX_TEMP_HOURS) throw new UserError(`Informe de 1 a ${MAX_TEMP_HOURS} horas.`);
+    const node = await findNode(nodeId);
+    const row = matchTempAccess([node]).get(String(node.id));
+    if (!row) throw new UserError('Esta máquina não tem acesso temporário.', 404);
+    const until = new Date(Date.now() + h * 3600e3);
+    db.prepare('UPDATE temp_access SET expires_at = ? WHERE id = ?').run(sqlNow(until.getTime()), row.id);
+    return { ...toMemberDto(node, magicDomain), tempUntil: until.toISOString().replace(/\.\d{3}Z$/, 'Z') };
   }
 
   /** Consulta de um pedido de entrada pelo cliente. Quando aprovado, entrega a chave uma única vez. */
@@ -856,7 +1007,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
 
   return {
     startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
-    members, recordAppVersion, renameMember, removeMember, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
+    members, recordAppVersion, renameMember, removeMember, revokeMember, sweepTempAccess, endTempAccess, extendTempAccess, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, listDirectKeys, revokeDirectKey, join, joinPhone, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); return policyToString(buildPolicy(allNetworks(), routesFromNodes(nodesNow), linkPairs(nodesNow))); },
   };

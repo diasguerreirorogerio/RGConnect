@@ -167,6 +167,8 @@ namespace RGConnectTray
         public readonly TextBox PanelUrl = UI.Text();
         public readonly CheckBox Notify = new CheckBox { Text = "Avisar quando máquinas ficarem online ou offline", AutoSize = true, Font = UI.Base };
         public readonly CheckBox Startup = new CheckBox { Text = "Iniciar o RGConnect junto com o Windows", AutoSize = true, Font = UI.Base };
+        public readonly CheckBox AutoReconnect = new CheckBox { Text = "Religar sozinho se a VPN ficar desligada sem eu pedir", AutoSize = true, Font = UI.Base };
+        public readonly CheckBox AutoUpdate = new CheckBox { Text = "Instalar versões novas sem perguntar (só versões assinadas)", AutoSize = true, Font = UI.Base };
 
         public SettingsForm(AppConfig cfg, bool startup)
         {
@@ -180,8 +182,12 @@ namespace RGConnectTray
             Notify.Checked = cfg.NotifyPeers;
             Notify.Margin = new Padding(0, 12, 0, 0);
             Startup.Checked = startup;
+            AutoReconnect.Checked = cfg.AutoReconnect;
+            AutoUpdate.Checked = cfg.AutoUpdate;
             flow.Controls.Add(Notify);
             flow.Controls.Add(Startup);
+            flow.Controls.Add(AutoReconnect);
+            flow.Controls.Add(AutoUpdate);
             var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 360, Margin = new Padding(0, 14, 0, 0) };
             var ok = UI.Button("Salvar", DialogResult.OK);
             var cancel = UI.Button("Cancelar", DialogResult.Cancel);

@@ -15,7 +15,7 @@ jobs:
       - name: Instalar age, rclone e shellcheck
         run: sudo apt-get update && sudo apt-get install -y age rclone shellcheck caddy
       - name: shellcheck (avisos e erros)
-        run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/backup-verificar.sh scripts/restaurar.sh scripts/heartbeat.sh scripts/lib-ping.sh scripts/monitor-configurar.sh scripts/dominio-configurar.sh scripts/backup-ensaio.sh scripts/testes/backup-externo.test.sh scripts/testes/monitoramento.test.sh scripts/testes/dominio.test.sh scripts/testes/ensaio.test.sh
+        run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/backup-verificar.sh scripts/restaurar.sh scripts/heartbeat.sh scripts/lib-ping.sh scripts/monitor-configurar.sh scripts/dominio-configurar.sh scripts/backup-ensaio.sh scripts/testes/backup-externo.test.sh scripts/testes/monitoramento.test.sh scripts/testes/dominio.test.sh scripts/testes/ensaio.test.sh scripts/assinar-app.sh scripts/testes/assinar-app.test.sh
       - name: Sintaxe dos demais scripts
         run: bash -n scripts/diagnostico.sh && bash -n scripts/atualizar.sh && bash -n install.sh
       # Como root, igual ao uso no VPS (sudo): o configurar exige root e o restaurar faz chown para o usuário 1000.
@@ -27,3 +27,5 @@ jobs:
         run: sudo -E env "PATH=$PATH" ./scripts/testes/dominio.test.sh
       - name: Testes do ensaio de restauração (isolamento da cópia e conferências)
         run: sudo -E env "PATH=$PATH" ./scripts/testes/ensaio.test.sh
+      - name: Testes da assinatura das versões do app Windows
+        run: ./scripts/testes/assinar-app.test.sh

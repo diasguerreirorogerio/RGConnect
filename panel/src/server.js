@@ -11,6 +11,7 @@ import { createNoticeLog } from './notice-log.js';
 import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError } from './service.js';
+import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
 } from './auth.js';
@@ -42,6 +43,21 @@ export function createApp(opts = {}) {
   if (notifier.setListener) notifier.setListener((r) => noticeLog.record(r));
   const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS) });
   const monitor = createMonitor({ hs, db, notifier, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
+  // registro de quando cada máquina ficou online (roda sempre, com ou sem Telegram)
+  const sessionTracker = createSessionTracker({ db, hs });
+  // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
+  const require2fa = String(env.REQUIRE_2FA || '') === '1';
+
+  /** Acessos temporários vencidos: remove a máquina, registra e avisa. Roda a cada minuto. */
+  async function sweepTemp() {
+    const ended = await svc.sweepTempAccess();
+    const motivo = { expirou: 'o tempo acabou e a máquina foi removida', removida: 'a máquina já tinha sido removida', nao_entrou: 'o convite foi usado mas a máquina não chegou a entrar' };
+    for (const e of ended) {
+      audit(db, { actor: 'sistema', action: 'temp_access_end', detail: { name: e.name, network: e.network, reason: e.reason } });
+      if (e.reason === 'expirou') notifier.send(`⏱️ Acesso temporário de <b>${escHtml(e.name)}</b> na rede <b>${escHtml(e.network)}</b> terminou: ${motivo[e.reason]}.`, { kind: 'temp_access_end' });
+    }
+    return ended;
+  }
 
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
   const recoveryLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // geração de códigos de recuperação, por conta
@@ -51,6 +67,8 @@ export function createApp(opts = {}) {
   const reportLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 120 });
   const apiLimiter = createRateLimiter({ windowMs: 60e3, max: 300 });
   const pollLimiter = createRateLimiter({ windowMs: 60e3, max: 120 });
+  const sessionsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 60 });
+  const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
   const app = express();
   app.disable('x-powered-by');
@@ -97,6 +115,14 @@ export function createApp(opts = {}) {
   // App de bandeja do Windows, com o endereço do painel (e o convite, se houver) embutido no final do exe.
   const exePath = path.join(ROOT, 'clients', 'windows', 'RGConnect.exe');
   const versionPath = path.join(ROOT, 'clients', 'windows', 'RGConnect.version');
+  // Assinatura opcional da versão (scripts/assinar-app.sh). Com ela, apps que têm a chave pública embutida se atualizam sem perguntar.
+  const sigPath = opts.appSigPath || path.join(ROOT, 'clients', 'windows', 'RGConnect.sig');
+  function appSignature() {
+    try {
+      const sig = fs.readFileSync(sigPath, 'utf8').trim();
+      return /^[A-Za-z0-9+/]{40,2000}={0,2}$/.test(sig) ? sig : '';
+    } catch { return ''; }
+  }
   let appInfoCache = null;
   function appInfo() {
     if (!fs.existsSync(exePath)) return null;
@@ -116,7 +142,10 @@ export function createApp(opts = {}) {
   app.get('/api/public/app', (req, res) => {
     const info = appInfo();
     if (!info) return res.status(404).json({ error: 'App não disponível.' });
-    res.json({ version: info.version, sha256: info.sha256, size: info.size, url: '/download/RGConnect.exe' });
+    const body = { version: info.version, sha256: info.sha256, size: info.size, url: '/download/RGConnect.exe' };
+    const signature = appSignature();
+    if (signature) body.signature = signature;
+    res.json(body);
   });
   app.get('/download/RGConnect.exe', (req, res) => {
     if (!fs.existsSync(exePath)) return res.status(404).type('text').send('App ainda não disponível neste servidor.');
@@ -196,6 +225,15 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   }));
 
+  // O app Windows informa as conexões que fez com outras máquinas (para quem, quando e por quanto tempo). Autodeclarado: aparece
+  // no registro de sessões marcado como "informado pelo app", nunca decide acesso. Responde sempre igual.
+  app.post('/api/app/sessions', wrap(async (req, res) => {
+    const lim = sessionsLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    await recordPeerSessions(db, hs, req.body || {});
+    res.json({ ok: true });
+  }));
+
   // Cliente aguardando aprovação consulta aqui (a cada poucos segundos).
   app.get('/api/join/requests/:id', wrap(async (req, res) => {
     const lim = pollLimiter(req.ip);
@@ -257,8 +295,28 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas requisições.' });
     req.admin = { ...s, role };
     req.sessionToken = token;
+    // redes visíveis: null = todas; conta "cliente" vê só as dela
+    req.scope = role === 'cliente' ? users.networksOf(s.username) || [] : null;
+    if (require2fa && s.username !== adminUser && !users.hasTotp(s.username) && !allowed(NO_2FA_ROUTES, req)) {
+      return res.status(403).json({ error: 'Ative o 2FA da sua conta para continuar.', need2fa: true });
+    }
+    if (role === 'cliente' && !allowed(CLIENT_ROUTES, req)) {
+      return res.status(403).json({ error: 'Sua conta só pode consultar as próprias máquinas.' });
+    }
     next();
   }
+
+  // O que cada situação pode acessar (caminhos dentro de /api/admin). Lista de liberados: rota nova fica fechada por padrão.
+  const allowed = (list, req) => list.some(([m, p]) => m === req.method && (typeof p === 'string' ? req.path === p : p.test(req.path)));
+  const NO_2FA_ROUTES = [
+    ['POST', '/logout'], ['GET', '/me'], ['POST', '/me/password'], ['POST', '/me/2fa'], ['POST', '/me/2fa/confirm'],
+  ];
+  const CLIENT_ROUTES = [
+    ...NO_2FA_ROUTES, ['GET', '/me/recovery-codes'], ['POST', '/me/recovery-codes'],
+    ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/],
+    ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'],
+  ];
+  const inScope = (req, networkId) => !req.scope || req.scope.includes(Number(networkId));
 
   // Ações que só o papel "admin" pode fazer (técnicos só consultam, usam RDP, aprovam pedidos e criam convites).
   const adminOnly = (req, res, next) => (req.admin.role === 'admin'
@@ -279,7 +337,23 @@ export function createApp(opts = {}) {
     res.json({
       username: req.admin.username, role: req.admin.role, owner: req.admin.username === adminUser, loginServer, publicUrl, magicDomain,
       twoFactor: rec.twoFactor, recoveryLeft: rec.twoFactor ? rec.remaining : null,
+      require2fa, need2fa: require2fa && req.admin.username !== adminUser && !rec.twoFactor,
     });
+  });
+  // 2FA ativado pela própria pessoa: 1) senha (e o código atual, se já tinha) gera o segredo; 2) um código do aplicativo confirma
+  admin.post('/me/2fa', (req, res) => {
+    const lim = totpSetupLimiter(req.admin.username);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
+    const { password, code } = req.body || {};
+    res.set('Cache-Control', 'no-store').json(users.startTotpSetup(req.admin.username, password, code));
+  });
+  admin.post('/me/2fa/confirm', (req, res) => {
+    const lim = totpSetupLimiter(req.admin.username);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
+    users.confirmTotpSetup(req.admin.username, (req.body || {}).code, req.admin.id);
+    log(req, 'totp_enable_self');
+    notifier.send(`🔐 <b>${escHtml(req.admin.username)}</b> ativou (ou trocou) o 2FA da própria conta no painel.`, { kind: 'totp_enable_self' });
+    res.json({ ok: true });
   });
   // códigos de recuperação do 2FA (da própria conta)
   admin.get('/me/recovery-codes', (req, res) => res.json(users.recoveryStatus(req.admin.username)));
@@ -299,12 +373,20 @@ export function createApp(opts = {}) {
 
   // contas do painel
   admin.get('/users', adminOnly, (req, res) => res.json(users.list()));
+  // redes de uma conta cliente: só ids que existem
+  const checkNets = (body) => {
+    if (!Array.isArray(body.networks)) return;
+    const known = new Set(db.prepare('SELECT id FROM networks').all().map((r) => r.id));
+    if (body.networks.some((id) => !known.has(Number(id)))) throw new UserError('Uma das redes escolhidas não existe.');
+  };
   admin.post('/users', adminOnly, (req, res) => {
+    checkNets(req.body || {});
     const u = users.create(req.body || {});
-    log(req, 'user_create', { username: u.username, role: u.role, totp: u.totp });
+    log(req, 'user_create', { username: u.username, role: u.role, totp: u.totp, ...(u.role === 'cliente' ? { networks: u.networks } : {}) });
     res.status(201).json(u);
   });
   admin.patch('/users/:id', adminOnly, (req, res) => {
+    checkNets(req.body || {});
     const u = users.update(req.params.id, req.body || {}, { actor: req.admin.username, sessionId: req.admin.id });
     const { password, ...rest } = req.body || {};
     log(req, 'user_update', { username: u.username, ...rest, passwordChanged: !!password });
@@ -316,7 +398,7 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   });
 
-  admin.get('/networks', wrap(async (req, res) => res.json(await svc.overview())));
+  admin.get('/networks', wrap(async (req, res) => res.json((await svc.overview()).filter((n) => inScope(req, n.id)))));
   admin.post('/networks', adminOnly, wrap(async (req, res) => {
     const n = await svc.createNetwork(req.body || {});
     log(req, 'network_create', { name: n.name, support: n.isSupport });
@@ -352,8 +434,11 @@ export function createApp(opts = {}) {
     res.json(l);
   }));
 
-  admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100)))));
-  admin.get('/networks/:id/members', wrap(async (req, res) => res.json(await svc.members(Number(req.params.id)))));
+  admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100), { networks: req.scope }))));
+  admin.get('/networks/:id/members', wrap(async (req, res) => {
+    if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
+    res.json(await svc.members(Number(req.params.id)));
+  }));
   admin.patch('/members/:nodeId', adminOnly, wrap(async (req, res) => {
     const m = await svc.renameMember(req.params.nodeId, (req.body || {}).name);
     log(req, 'member_rename', { node: req.params.nodeId, name: m.name });
@@ -364,6 +449,30 @@ export function createApp(opts = {}) {
     log(req, 'member_remove', { node: req.params.nodeId, name: m.name, network: m.network });
     res.json(m);
   }));
+  // revogar a chave de uma máquina (computador perdido): só ela para de conectar
+  admin.post('/members/:nodeId/revoke', adminOnly, wrap(async (req, res) => {
+    const m = await svc.revokeMember(req.params.nodeId);
+    log(req, 'member_revoke', { node: req.params.nodeId, name: m.name, network: m.network });
+    notifier.send(`🔒 ${escHtml(req.admin.username)} revogou a chave da máquina <b>${escHtml(m.name)}</b> (rede <b>${escHtml(m.network)}</b>). Ela não conecta mais até entrar de novo.`, { kind: 'member_revoke' });
+    res.json(m);
+  }));
+  // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
+  admin.post('/members/:nodeId/temp/end', wrap(async (req, res) => {
+    const m = await svc.endTempAccess(req.params.nodeId, req.admin.username);
+    log(req, 'temp_access_end', { node: req.params.nodeId, name: m.name, network: m.network, reason: 'encerrado' });
+    res.json(m);
+  }));
+  admin.post('/members/:nodeId/temp/extend', adminOnly, wrap(async (req, res) => {
+    const m = await svc.extendTempAccess(req.params.nodeId, (req.body || {}).hours);
+    log(req, 'temp_access_extend', { node: req.params.nodeId, name: m.name, until: m.tempUntil });
+    res.json(m);
+  }));
+
+  // registro de sessões: períodos online (do Headscale) e conexões entre máquinas (informadas pelo app)
+  admin.get('/sessions', (req, res) => {
+    const names = req.scope ? db.prepare(`SELECT name FROM networks WHERE id IN (${req.scope.map(() => '?').join(',') || 'NULL'})`).all(...req.scope).map((r) => r.name) : null;
+    res.json(listSessions(db, { days: req.query.days, networks: names, node: req.query.node ? String(req.query.node).slice(0, 40) : null }));
+  });
 
   // limpeza de máquinas offline há muito tempo (primeiro lista, depois o administrador escolhe o que remover)
   admin.get('/networks/:id/stale', adminOnly, wrap(async (req, res) => {
@@ -377,7 +486,8 @@ export function createApp(opts = {}) {
   }));
 
   admin.get('/members/:nodeId/rdp', wrap(async (req, res) => {
-    const f = await svc.rdpFile(req.params.nodeId);
+    const f = await svc.rdpFile(req.params.nodeId, { networks: req.scope });
+    log(req, 'rdp_download', { node: req.params.nodeId, name: f.filename.replace(/\.rdp$/, '') });
     res.type('application/x-rdp')
       .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
       .send(f.content);
@@ -406,7 +516,7 @@ export function createApp(opts = {}) {
   admin.get('/networks/:id/invites', (req, res) => res.json(svc.listInvites(Number(req.params.id))));
   admin.post('/networks/:id/invites', (req, res) => {
     const inv = svc.createInvite(Number(req.params.id), req.body || {});
-    log(req, 'invite_create', { network: req.params.id, maxUses: inv.maxUses, expiresAt: inv.expiresAt });
+    log(req, 'invite_create', { network: req.params.id, maxUses: inv.maxUses, expiresAt: inv.expiresAt, ...(inv.accessHours ? { accessHours: inv.accessHours } : {}) });
     res.status(201).json(inv);
   });
   admin.delete('/networks/:id/invites/:inviteId', (req, res) => {
@@ -470,7 +580,7 @@ export function createApp(opts = {}) {
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err instanceof UserError || err instanceof AuthError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof UserError || err instanceof AuthError) return res.status(err.status).json({ error: err.message, ...(err.needTotp ? { needTotp: true } : {}) });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON inválido.' });
     console.error(err);
     if (err?.message?.startsWith('Headscale:')) {
@@ -479,12 +589,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, approver, noticeLog };
+  return { app, svc, db, monitor, notifier, approver, noticeLog, sessionTracker, sweepTemp };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, approver } = createApp();
+  const { app, svc, monitor, notifier, approver, sessionTracker, sweepTemp } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -501,6 +611,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   app.listen(port, () => {
     console.log(`RGConnect painel ouvindo na porta ${port}`);
     sync();
+    // sempre, com ou sem Telegram: registro de sessões e fim dos acessos temporários
+    sessionTracker.start(60000);
+    const sweep = () => sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
+    setTimeout(sweep, 15e3).unref();
+    setInterval(sweep, 60e3).unref();
     if (notifier.enabled) {
       console.log('Avisos pelo Telegram ativados.');
       monitor.start(60000);

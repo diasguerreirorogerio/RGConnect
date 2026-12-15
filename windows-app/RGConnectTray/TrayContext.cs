@@ -27,6 +27,17 @@ namespace RGConnectTray
         UpdateInfo availableUpdate;
         bool balloonIsUpdate;
         bool balloonIsDiag;
+        Action balloonAction;                  // ação de um aviso da bandeja (religar, consertar o serviço)
+        readonly ToolStripMenuItem miPeers = new ToolStripMenuItem("Máquinas") { Visible = false };
+        readonly ConnTracker connTracker = new ConnTracker();
+        readonly ReconnectPolicy reconnect = new ReconnectPolicy();
+        Dictionary<string, PingResult> latencies = new Dictionary<string, PingResult>();   // IP -> última medida
+        DateTime nextPingUtc = DateTime.MinValue;
+        DateTime nextSessionsUtc = DateTime.UtcNow.AddMinutes(15);
+        int pinging;
+        int sessionsReporting;
+        int reconnecting;
+        System.Drawing.Image dotOn, dotOff;
         DiagnosticsForm diagForm;
         int diagRunning;
         string diagNotifiedSig = "";          // problemas que já foram avisados na bandeja (para não repetir o aviso)
@@ -68,6 +79,10 @@ namespace RGConnectTray
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Abrir o RGConnect", null, (s, e) => ShowMain()) { Font = UI.Bold });
             menu.Items.Add(miToggle);
+            menu.Items.Add(miPeers);
+            menu.Opening += (s, e) => BuildPeersMenu();
+            dotOn = Icons.Dot(Icons.StateColor(IconState.On), 16);
+            dotOff = Icons.Dot(Icons.StateColor(IconState.Off), 16);
             menu.Items.Add(new ToolStripMenuItem("Entrar em uma rede...", null, (s, e) => Join(null)));
             menu.Items.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => OpenPanel()));
             menu.Items.Add(new ToolStripMenuItem("Verificar esta máquina...", null, (s, e) => ShowDiagnostics()));
@@ -87,7 +102,15 @@ namespace RGConnectTray
                 ContextMenuStrip = menu,
             };
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
-            tray.BalloonTipClicked += (s, e) => { if (balloonIsUpdate) ApplyUpdate(); else if (balloonIsDiag) ShowDiagnostics(); else ShowMain(); };
+            tray.BalloonTipClicked += (s, e) =>
+            {
+                var action = balloonAction;
+                balloonAction = null;
+                if (action != null) action();
+                else if (balloonIsUpdate) ApplyUpdate();
+                else if (balloonIsDiag) ShowDiagnostics();
+                else ShowMain();
+            };
             main.UpdateRequested += (s, e) => CheckUpdate(true);
 
             // Procura atualização 1 minuto depois de abrir e a cada 6 horas.
@@ -112,7 +135,7 @@ namespace RGConnectTray
             if (!startMinimized) ShowMain();
             if (justUpdated)
             {
-                balloonIsUpdate = false; balloonIsDiag = false;
+                balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null;
                 tray.ShowBalloonTip(5000, "RGConnect", "Atualizado para a versão " + AppInfo.Version + ".", ToolTipIcon.Info);
             }
             if (!string.IsNullOrEmpty(invite)) main.BeginInvoke(new Action(() => Join(invite)));
@@ -140,6 +163,7 @@ namespace RGConnectTray
         void Apply(Status st)
         {
             current = st;
+            MergeLatency(st);
             if (main.Visible) main.Render(st);
 
             IconState state = !st.Installed || !st.ServiceOk ? (st.Installed ? IconState.Error : IconState.Off)
@@ -153,14 +177,18 @@ namespace RGConnectTray
             else if (st.Connected) title = (st.NetworkDisplay.Length > 0 ? st.NetworkDisplay : "Conectado") + " · " + st.SelfIPv4;
             else if (st.LoggedIn) title = "Desligado";
             else title = "Fora de uma rede";
-            var tipText = "RGConnect: " + title;
-            tray.Text = tipText.Length > 63 ? tipText.Substring(0, 63) : tipText;
+            tray.Text = Latency.TrayTip(st, title);
             miState.Text = title;
             miToggle.Text = st.Connected ? "Desligar" : "Ligar";
             miToggle.Enabled = st.Installed && st.LoggedIn && !busy;
 
             NotifyChanges(st);
             MaybeReportVersion(st);
+            var now = DateTime.UtcNow;
+            if (st.Connected) connTracker.Update(st.Peers, now); else connTracker.CloseAll(now);
+            MaybeReportSessions(st);
+            MaybePing(st);
+            MaybeReconnect(st);
             if (st.Connected && !wasConnected) DiagnoseSoon();
             wasConnected = st.Connected;
 
@@ -192,6 +220,177 @@ namespace RGConnectTray
                 Interlocked.Exchange(ref nextReportTicks, DateTime.UtcNow.AddMinutes(ok ? 360 : 30).Ticks);
                 Interlocked.Exchange(ref reporting, 0);
             });
+        }
+
+        // ---------- status das máquinas, sessões e reconexão ----------
+
+        /// <summary>Coloca nas máquinas a última latência medida.</summary>
+        void MergeLatency(Status st)
+        {
+            foreach (var p in st.Peers)
+            {
+                PingResult r;
+                if (!p.Online || !latencies.TryGetValue(p.IPv4 ?? "", out r)) continue;
+                p.LatencyMs = r.Ok ? r.Ms : -2;
+                p.LatencyDirect = r.Direct;
+            }
+        }
+
+        /// <summary>
+        /// Mede a latência das máquinas online com "tailscale ping": a cada 30 segundos com a janela aberta, a cada 3 minutos
+        /// com ela fechada, no máximo 20 máquinas por rodada, uma de cada vez.
+        /// </summary>
+        void MaybePing(Status st)
+        {
+            if (!st.Connected) { latencies.Clear(); return; }
+            if (DateTime.UtcNow < nextPingUtc) return;
+            if (Interlocked.Exchange(ref pinging, 1) == 1) return;
+            nextPingUtc = DateTime.UtcNow + (main.Visible ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(3));
+            var ips = st.Peers.Where(p => p.Online && !string.IsNullOrEmpty(p.IPv4)).Take(20).Select(p => p.IPv4).ToList();
+            Task.Run(() =>
+            {
+                var res = new Dictionary<string, PingResult>();
+                foreach (var ip in ips)
+                {
+                    try { res[ip] = TailscaleClient.Ping(ip); }
+                    catch (Exception) { res[ip] = new PingResult(); }
+                }
+                ui.Post(_ =>
+                {
+                    latencies = res;
+                    Interlocked.Exchange(ref pinging, 0);
+                    MergeLatency(current);
+                    if (main.Visible) main.Render(current);
+                }, null);
+            });
+        }
+
+        /// <summary>
+        /// Envia ao painel, a cada 15 minutos, as conexões encerradas com outras máquinas (e ao fechar o app).
+        /// Se o painel não responder, guarda para a próxima vez.
+        /// </summary>
+        void MaybeReportSessions(Status st)
+        {
+            if (!st.Connected || string.IsNullOrEmpty(st.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl)) return;
+            if (DateTime.UtcNow < nextSessionsUtc) return;
+            if (Interlocked.Exchange(ref sessionsReporting, 1) == 1) return;
+            nextSessionsUtc = DateTime.UtcNow.AddMinutes(15);
+            var batch = connTracker.TakeFinished();
+            if (batch.Count == 0) { Interlocked.Exchange(ref sessionsReporting, 0); return; }
+            var ip = st.SelfIPv4;
+            var url = cfg.PanelUrl;
+            Task.Run(() =>
+            {
+                var failed = new List<ConnSession>();
+                for (int i = 0; i < batch.Count; i += 50)
+                {
+                    var chunk = batch.Skip(i).Take(50).ToList();
+                    try { PanelApi.ReportSessions(url, ip, chunk); }
+                    catch (Exception) { failed.AddRange(chunk); }
+                }
+                ui.Post(_ =>
+                {
+                    if (failed.Count > 0) connTracker.Requeue(failed);
+                    Interlocked.Exchange(ref sessionsReporting, 0);
+                }, null);
+            });
+        }
+
+        /// <summary>
+        /// Reconexão automática: se a VPN ficou desligada sem a pessoa ter pedido, tenta religar sem pedir administrador.
+        /// Se o Windows não deixar, avisa uma vez com um clique para religar. Serviço parado: avisa com um clique para consertar.
+        /// </summary>
+        void MaybeReconnect(Status st)
+        {
+            if (reconnect.ShouldWarnService(st, cfg.AutoReconnect))
+            {
+                balloonIsUpdate = false; balloonIsDiag = false; balloonAction = FixService;
+                tray.ShowBalloonTip(10000, "RGConnect",
+                    "O serviço do Tailscale está parado. Clique aqui para religar e deixar ele iniciando sozinho com o Windows.", ToolTipIcon.Warning);
+                return;
+            }
+            if (busy || Interlocked.CompareExchange(ref reconnecting, 0, 0) == 1) return;
+            if (!reconnect.ShouldTry(st, cfg.AutoReconnect, cfg.UserOff, DateTime.UtcNow)) return;
+            Interlocked.Exchange(ref reconnecting, 1);
+            Task.Run(() =>
+            {
+                CommandResult r;
+                try { r = TailscaleClient.UpQuiet(); }
+                catch (Exception e) { r = new CommandResult { ExitCode = -1, Output = e.Message }; }
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref reconnecting, 0);
+                    var firstFailure = reconnect.OnResult(r.Ok, DateTime.UtcNow);
+                    if (r.Ok)
+                    {
+                        balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null;
+                        tray.ShowBalloonTip(4000, "RGConnect", "A VPN estava desligada e foi religada.", ToolTipIcon.Info);
+                    }
+                    else if (firstFailure)
+                    {
+                        balloonIsUpdate = false; balloonIsDiag = false; balloonAction = ReconnectElevated;
+                        tray.ShowBalloonTip(10000, "RGConnect",
+                            "A VPN está desligada e não deu para religar sozinho. Clique aqui para religar (o Windows pede confirmação).", ToolTipIcon.Warning);
+                    }
+                    Refresh();
+                }, null);
+            });
+        }
+
+        void ReconnectElevated()
+        {
+            if (busy || current.Connected || !current.LoggedIn) return;
+            try
+            {
+                var host = current.SelfHost;
+                var r = RunBusy("Ligando...", f => TailscaleClient.Up(LoginServer(), host));
+                if (r.Ok) { cfg.UserOff = false; cfg.Save(); reconnect.Reset(); }
+                else if (!r.Cancelled) Error(r.Output);
+            }
+            catch (Exception e) { Error(e.Message); }
+            Refresh();
+        }
+
+        /// <summary>Religa o serviço do Tailscale e deixa ele iniciando com o Windows e reiniciando sozinho se cair.</summary>
+        void FixService()
+        {
+            if (busy) return;
+            try
+            {
+                var r = RunBusy("Religando o serviço do Tailscale...", f => TailscaleClient.RunElevatedScript(ReconnectPolicy.ServiceFixScript, 60000));
+                if (!r.Ok && !r.Cancelled && !TailscaleClient.GetStatus().ServiceOk) Error("Não foi possível religar o serviço:\n" + r.Output);
+            }
+            catch (Exception e) { Error(e.Message); }
+            Refresh();
+        }
+
+        /// <summary>Submenu "Máquinas" da bandeja: status, latência e atalhos de cada máquina.</summary>
+        void BuildPeersMenu()
+        {
+            miPeers.DropDownItems.Clear();
+            var st = current;
+            miPeers.Visible = st.Connected && st.Peers.Count > 0;
+            if (!miPeers.Visible) return;
+            int online = st.Peers.Count(p => p.Online);
+            miPeers.Text = "Máquinas (" + online + " de " + st.Peers.Count + " online)";
+            foreach (var p in st.Peers.Take(30))
+            {
+                var peer = p;
+                var state = p.Online ? (p.LatencyMs >= 0 ? p.LatencyMs + " ms" : "online") : RGConnectTray.MainForm.Ago(p.LastSeen);
+                var it = new ToolStripMenuItem(p.Name + "   (" + state + ")") { Image = p.Online ? dotOn : dotOff };
+                if (p.Online)
+                    it.DropDownItems.Add(new ToolStripMenuItem("Área de Trabalho Remota", null, (s, e) =>
+                    {
+                        try { Process.Start("mstsc.exe", "/v:" + peer.IPv4); } catch (Exception ex) { Error(ex.Message); }
+                    }));
+                it.DropDownItems.Add(new ToolStripMenuItem("Copiar IP (" + p.IPv4 + ")", null, (s, e) =>
+                {
+                    try { Clipboard.SetText(peer.IPv4); } catch (Exception) { }
+                }));
+                miPeers.DropDownItems.Add(it);
+            }
+            if (st.Peers.Count > 30)
+                miPeers.DropDownItems.Add(new ToolStripMenuItem("e mais " + (st.Peers.Count - 30) + " (abra o RGConnect)", null, (s, e) => ShowMain()));
         }
 
         // ---------- verificar esta máquina ----------
@@ -269,7 +468,7 @@ namespace RGConnectTray
                     var sig = string.Join(",", checks.Where(c => c.Level == DiagLevel.Warn || c.Level == DiagLevel.Fail).Select(c => c.Title).OrderBy(x => x));
                     if (!manual && problems > 0 && sig != diagNotifiedSig)
                     {
-                        balloonIsUpdate = false; balloonIsDiag = true;
+                        balloonIsUpdate = false; balloonIsDiag = true; balloonAction = null;
                         tray.ShowBalloonTip(8000, "RGConnect",
                             problems + (problems == 1 ? " problema" : " problemas") + " nesta máquina. Clique aqui para ver.", ToolTipIcon.Warning);
                     }
@@ -290,7 +489,7 @@ namespace RGConnectTray
                 if (wentOffline.Count > 0) parts.Add("Offline: " + string.Join(", ", wentOffline.Select(p => p.Name).Take(5)));
                 if (parts.Count > 0)
                 {
-                    balloonIsUpdate = false; balloonIsDiag = false;
+                    balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null;
                     tray.ShowBalloonTip(4000, "RGConnect", string.Join("\n", parts), ToolTipIcon.None);
                 }
             }
@@ -299,6 +498,7 @@ namespace RGConnectTray
 
         void ShowMain()
         {
+            nextPingUtc = DateTime.MinValue;   // mede a latência logo ao abrir a janela
             main.Render(current);
             if (!main.Visible) main.Show();
             if (main.WindowState == FormWindowState.Minimized) main.WindowState = FormWindowState.Normal;
@@ -437,11 +637,13 @@ namespace RGConnectTray
                             main.SetMigrationAvailable(false);
                             miMigrate.Visible = false;
                         }
-                        balloonIsUpdate = false; balloonIsDiag = false;
+                        balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null;
                         tray.ShowBalloonTip(5000, "RGConnect",
                             plan != null ? "Esta máquina agora usa o servidor novo (" + Migration.Host(plan.NewLoginServer) + ")."
                                 : "Conectado à rede \"" + result.Item1.Network + "\" como " + result.Item1.Hostname + ".", ToolTipIcon.Info);
                         lastOnline = null;
+                        if (cfg.UserOff) { cfg.UserOff = false; cfg.Save(); }
+                        reconnect.Reset();
                         Refresh();
                         DiagnoseSoon();
                         return;
@@ -513,7 +715,8 @@ namespace RGConnectTray
             try
             {
                 CommandResult r;
-                if (current.Connected)
+                bool turningOff = current.Connected;
+                if (turningOff)
                 {
                     r = RunBusy("Desligando...", f => TailscaleClient.Down());
                 }
@@ -521,6 +724,13 @@ namespace RGConnectTray
                 {
                     var host = current.SelfHost;
                     r = RunBusy("Ligando...", f => TailscaleClient.Up(LoginServer(), host));
+                }
+                if (r.Ok)
+                {
+                    // desligou pelo app: a reconexão automática respeita e só volta quando a pessoa ligar de novo
+                    cfg.UserOff = turningOff;
+                    cfg.Save();
+                    reconnect.Reset();
                 }
                 if (!r.Ok && !r.Cancelled) Error(r.Output);
             }
@@ -555,10 +765,15 @@ namespace RGConnectTray
                 {
                     availableUpdate = info;
                     miUpdate.Visible = info != null;
+                    if (info != null && !manual && !busy && Updater.CanInstallSilently(info, cfg.AutoUpdate, UpdateKey.PublicKeyXml))
+                    {
+                        InstallSilently(info);
+                        return;
+                    }
                     if (info != null)
                     {
                         miUpdate.Text = "Atualizar para a versão " + info.Version;
-                        balloonIsUpdate = true; balloonIsDiag = false;
+                        balloonIsUpdate = true; balloonIsDiag = false; balloonAction = null;
                         tray.ShowBalloonTip(8000, "RGConnect", "Versão " + info.Version + " disponível. Clique aqui para atualizar.", ToolTipIcon.Info);
                         if (manual) ApplyUpdate();
                     }
@@ -568,6 +783,30 @@ namespace RGConnectTray
                             error != null ? "Não foi possível procurar atualização:\n" + error : "Você já está na versão mais recente (" + AppInfo.Version + ").",
                             "RGConnect", MessageBoxButtons.OK, error != null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
                     }
+                }, null);
+            });
+        }
+
+        /// <summary>
+        /// Atualização sem perguntar: só para versão assinada com a chave embutida no app. A conexão não cai; o app reabre
+        /// já na versão nova e avisa na bandeja. Se falhar, volta ao aviso normal com a pergunta.
+        /// </summary>
+        void InstallSilently(UpdateInfo info)
+        {
+            var url = cfg.PanelUrl;
+            Task.Run(() =>
+            {
+                string error = null;
+                try { Updater.DownloadAndInstall(url, info); }
+                catch (Exception e) { error = e.Message; }
+                ui.Post(_ =>
+                {
+                    if (error == null) { ExitApp(); return; }
+                    availableUpdate = info;
+                    miUpdate.Visible = true;
+                    miUpdate.Text = "Atualizar para a versão " + info.Version;
+                    balloonIsUpdate = true; balloonIsDiag = false; balloonAction = null;
+                    tray.ShowBalloonTip(8000, "RGConnect", "Versão " + info.Version + " disponível. Clique aqui para atualizar.", ToolTipIcon.Info);
                 }, null);
             });
         }
@@ -667,6 +906,8 @@ namespace RGConnectTray
                     url = "https://" + url;
                 if (url != cfg.PanelUrl) { cfg.PanelUrl = url; cfg.LoginServer = ""; }
                 cfg.NotifyPeers = f.Notify.Checked;
+                cfg.AutoReconnect = f.AutoReconnect.Checked;
+                cfg.AutoUpdate = f.AutoUpdate.Checked;
                 cfg.Save();
                 SetStartup(f.Startup.Checked);
                 DiagnoseSoon();
@@ -698,6 +939,7 @@ namespace RGConnectTray
 
         void ExitApp()
         {
+            FlushSessions();
             timer.Stop();
             updateTimer.Stop();
             diagTimer.Stop();
@@ -705,6 +947,21 @@ namespace RGConnectTray
             main.AllowClose = true;
             main.Close();
             ExitThread();
+        }
+
+        /// <summary>Ao fechar: encerra as sessões abertas e tenta enviar ao painel (no máximo 3 segundos, sem travar o fechamento).</summary>
+        void FlushSessions()
+        {
+            try
+            {
+                connTracker.CloseAll(DateTime.UtcNow);
+                var batch = connTracker.TakeFinished().Take(50).ToList();
+                if (batch.Count == 0 || !current.Connected || string.IsNullOrEmpty(current.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl)) return;
+                var ip = current.SelfIPv4;
+                var url = cfg.PanelUrl;
+                Task.Run(() => { try { PanelApi.ReportSessions(url, ip, batch); } catch (Exception) { } }).Wait(3000);
+            }
+            catch (Exception) { }
         }
 
         protected override void Dispose(bool disposing)

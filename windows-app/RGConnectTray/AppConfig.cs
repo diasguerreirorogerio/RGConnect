@@ -24,6 +24,12 @@ namespace RGConnectTray
         public int SiteId;
         /// <summary>Sub-redes anunciadas por esta máquina pelo app (o tailscale set substitui a lista inteira).</summary>
         public string SharedRoutes = "";
+        /// <summary>Religar sozinho quando a VPN ficar desligada sem a pessoa ter pedido.</summary>
+        public bool AutoReconnect = true;
+        /// <summary>Instalar versões novas sem perguntar (só quando assinadas com a chave embutida no app).</summary>
+        public bool AutoUpdate = true;
+        /// <summary>A pessoa desligou pelo app (não religar sozinho até ela ligar de novo).</summary>
+        public bool UserOff;
         /// <summary>Convite embutido pelo painel no download (não é salvo).</summary>
         public string EmbeddedInvite = "";
 
@@ -70,6 +76,9 @@ namespace RGConnectTray
                     if (d.TryGetValue("siteNetwork", out v) && v is string) cfg.SiteNetwork = (string)v;
                     if (d.TryGetValue("siteId", out v) && v is int) cfg.SiteId = (int)v;
                     if (d.TryGetValue("sharedRoutes", out v) && v is string) cfg.SharedRoutes = (string)v;
+                    if (d.TryGetValue("autoReconnect", out v) && v is bool) cfg.AutoReconnect = (bool)v;
+                    if (d.TryGetValue("autoUpdate", out v) && v is bool) cfg.AutoUpdate = (bool)v;
+                    if (d.TryGetValue("userOff", out v) && v is bool) cfg.UserOff = (bool)v;
                 }
             }
             catch { }
@@ -92,6 +101,9 @@ namespace RGConnectTray
                 d["siteNetwork"] = SiteNetwork;
                 d["siteId"] = SiteId;
                 d["sharedRoutes"] = SharedRoutes;
+                d["autoReconnect"] = AutoReconnect;
+                d["autoUpdate"] = AutoUpdate;
+                d["userOff"] = UserOff;
                 File.WriteAllText(FilePath, js.Serialize(d), Encoding.UTF8);
             }
             catch { }

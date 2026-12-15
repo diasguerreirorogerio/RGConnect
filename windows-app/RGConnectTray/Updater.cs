@@ -12,6 +12,7 @@ namespace RGConnectTray
         public string Version;
         public string Sha256;
         public string Url;
+        public string Signature = "";   // base64, RSA-SHA256 sobre "RGConnect|versão|sha256" (opcional)
     }
 
     /// <summary>
@@ -45,8 +46,42 @@ namespace RGConnectTray
                 var d = Json.Parse(sr.ReadToEnd());
                 var info = new UpdateInfo { Version = Json.Str(d, "version"), Sha256 = Json.Str(d, "sha256").ToLowerInvariant(), Url = Json.Str(d, "url") };
                 if (info.Url.Length == 0) info.Url = "/download/RGConnect.exe";
+                info.Signature = Json.Str(d, "signature");
                 return IsNewer(info.Version, AppInfo.Version) && info.Sha256.Length == 64 ? info : null;
             }
+        }
+
+        /// <summary>Texto assinado para cada versão: amarra a versão ao hash do exe.</summary>
+        public static string SignedMessage(string version, string sha256)
+        {
+            return "RGConnect|" + (version ?? "") + "|" + (sha256 ?? "").ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Confere a assinatura publicada pelo painel com a chave pública embutida no app. Sem chave, sem assinatura ou
+        /// assinatura errada = false (o app volta a perguntar antes de atualizar).
+        /// </summary>
+        public static bool VerifySignature(UpdateInfo info, string publicKeyXml)
+        {
+            if (info == null || string.IsNullOrEmpty(publicKeyXml) || string.IsNullOrEmpty(info.Signature)) return false;
+            try
+            {
+                var sig = Convert.FromBase64String(info.Signature.Trim());
+                var data = Encoding.UTF8.GetBytes(SignedMessage(info.Version, info.Sha256));
+                using (var rsa = new RSACryptoServiceProvider())
+                {
+                    rsa.PersistKeyInCsp = false;
+                    rsa.FromXmlString(publicKeyXml);
+                    return rsa.VerifyData(data, sig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>Pode atualizar sem perguntar? Só com a opção ligada e a versão assinada pela chave embutida.</summary>
+        public static bool CanInstallSilently(UpdateInfo info, bool autoUpdate, string publicKeyXml)
+        {
+            return autoUpdate && info != null && IsNewer(info.Version, AppInfo.Version) && VerifySignature(info, publicKeyXml);
         }
 
         /// <summary>Confere o hash do exe baixado, ignorando o bloco de configuração do final.</summary>

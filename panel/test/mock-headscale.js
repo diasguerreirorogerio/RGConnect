@@ -31,7 +31,14 @@ export function createMockHeadscale() {
       n.givenName = newName;
       return { ...n };
     },
-    expireNode: async () => ({}),
+    // como o Headscale: a chave da máquina vence agora e ela cai (o registro continua)
+    expireNode: async (id) => {
+      const n = nodes.find((x) => x.id === String(id));
+      if (!n) throw new Error('Headscale: node not found');
+      n.expiry = new Date().toISOString();
+      n.online = false;
+      return { node: { ...n } };
+    },
     setApprovedRoutes: async (id, routes) => {
       const n = nodes.find((x) => x.id === String(id));
       if (!n) throw new Error('Headscale: node not found');
@@ -100,6 +107,9 @@ export function createMockHeadscale() {
       const n = {
         id, name: hostname, givenName: hostname, user: { ...k.user }, online,
         ipAddresses: [`100.64.0.${id}`, `fd7a:115c:a1e0::${id}`], lastSeen: new Date().toISOString(),
+        createdAt: new Date().toISOString(), expiry: '0001-01-01T00:00:00Z',
+        // o Headscale informa a chave que a máquina usou para entrar (sem o valor)
+        preAuthKey: { id: k.id, reusable: k.reusable, used: true },
         availableRoutes: [], approvedRoutes: [], subnetRoutes: [],
       };
       nodes.push(n);

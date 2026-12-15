@@ -22,6 +22,11 @@ namespace RGConnectTray
         public bool Direct;        // há caminho direto (sem passar pelo servidor retransmissor)
         public string Relay = "";  // região do retransmissor em uso, se houver
         public List<string> Routes = new List<string>();   // sub-redes servidas por esta máquina
+        public bool Active;        // há tráfego com esta máquina agora (o Tailscale marca nos últimos ~2 minutos)
+        public long RxBytes;
+        public long TxBytes;
+        public int LatencyMs = -1; // medida pelo app com "tailscale ping" (-1 = ainda não medida)
+        public bool LatencyDirect;
     }
 
     public class Status
@@ -164,6 +169,9 @@ namespace RGConnectTray
                         UserId = Json.Str(p, "UserID"),
                         Direct = Json.Str(p, "CurAddr").Length > 0,
                         Relay = Json.Str(p, "Relay"),
+                        Active = Json.Bool(p, "Active"),
+                        RxBytes = Json.Long(p, "RxBytes"),
+                        TxBytes = Json.Long(p, "TxBytes"),
                     };
                     foreach (var r in Json.StrList(p, "PrimaryRoutes"))
                         if (r != "0.0.0.0/0" && r != "::/0") peer.Routes.Add(r);
@@ -232,11 +240,25 @@ namespace RGConnectTray
         /// </summary>
         public static CommandResult RunElevated(string exe, string args, int timeoutMs)
         {
+            return RunElevatedCmd("/c \"\"" + exe + "\" " + args, timeoutMs);
+        }
+
+        /// <summary>Linha do cmd com a saída redirecionada para `log` (o cmd tira a primeira e a última aspas).</summary>
+        public static string CmdLine(string prefix, string log)
+        {
+            return prefix + " > \"" + log + "\" 2>&1\"";
+        }
+
+        public static string ScriptPrefix(string script) { return "/c \"(" + script + ")"; }
+
+        /// <summary>`prefix` é o começo da linha do cmd (até antes do redirecionamento); a saída vai para um arquivo temporário.</summary>
+        static CommandResult RunElevatedCmd(string prefix, int timeoutMs)
+        {
             var res = new CommandResult();
             var log = Path.Combine(Path.GetTempPath(), "rgconnect-" + Guid.NewGuid().ToString("N") + ".log");
             try
             {
-                var cmdLine = "/c \"\"" + exe + "\" " + args + " > \"" + log + "\" 2>&1\"";
+                var cmdLine = CmdLine(prefix, log);
                 var psi = new ProcessStartInfo("cmd.exe", cmdLine)
                 {
                     UseShellExecute = true,
@@ -310,6 +332,28 @@ namespace RGConnectTray
         public static CommandResult AdvertiseRoutes(IEnumerable<string> routes)
         {
             return RunElevated(ExePath, "set --advertise-routes=" + string.Join(",", routes), 30000);
+        }
+
+        /// <summary>Religa sem pedir administrador (funciona quando o Windows deixa este usuário controlar o Tailscale).</summary>
+        public static CommandResult UpQuiet()
+        {
+            return Run(ExePath, "up", 30000);
+        }
+
+        /// <summary>Mede a latência até uma máquina da rede (não precisa de administrador).</summary>
+        public static PingResult Ping(string ip)
+        {
+            if (ExePath == null || string.IsNullOrEmpty(ip)) return new PingResult();
+            return Latency.Parse(Run(ExePath, "ping -c 1 --timeout=3s " + Q(ip), 6000).Output);
+        }
+
+        /// <summary>
+        /// Executa vários comandos do cmd como administrador numa única confirmação do UAC.
+        /// `script` é fixo no código (nunca vem de fora).
+        /// </summary>
+        public static CommandResult RunElevatedScript(string script, int timeoutMs)
+        {
+            return RunElevatedCmd(ScriptPrefix(script), timeoutMs);
         }
 
         public static CommandResult Down() { return RunElevated(ExePath, "down", 30000); }
