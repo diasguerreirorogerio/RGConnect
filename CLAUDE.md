@@ -74,6 +74,7 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 - Nada foi exercitado no VPS real de ponta a ponta: backup externo, monitoramento, restauração.
 - Sem testes com Telegram, cliente Tailscale ou celular reais.
 - O exe não é assinado digitalmente (o Windows pode avisar na primeira execução).
+- Windows 7 e 8 não são suportados (o Tailscale atual exige Windows 10+); o app avisa e sai. A leitura da versão pelo registro não foi exercitada num Windows real.
 - Funcionalidades que só funcionam no Windows (registro, firewall, porta 3389 em "Verificar esta máquina") têm a lógica testada, mas a leitura em si não.
 - "Mover para o servidor novo" pede a senha da rede (de propósito: o painel não tem como provar que quem pede é a máquina, e dado autodeclarado não decide acesso). A entrada em si é o mesmo fluxo de "Entrar em uma rede", que não foi exercitado com o cliente Tailscale real.
 - "Entrar pelo celular" foi validado de ponta a ponta com um Headscale 0.29.7 e um cliente Tailscale 1.82 reais (Linux, modo usuário); os apps de Android e iPhone e os textos dos menus deles não foram testados. O PWA foi conferido no Chromium (instalabilidade e modo offline); Safari/iOS não.

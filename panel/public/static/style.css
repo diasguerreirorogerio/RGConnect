@@ -108,6 +108,9 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 .toolbar > * { flex: 0 0 auto; }
 .netlist li > span:last-child { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+/* célula com vários itens (seletor, texto, botão) empilhados: não espremer o texto */
+.cell-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.cell-stack br { display: none; }
 
 /* ---------- celular ---------- */
 .only-narrow { display: none; }
@@ -134,6 +137,7 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
   td[data-label=""] { justify-content: flex-start; padding-top: 6px; }
   td:empty { display: none; }
   .row-actions { justify-content: flex-start; }
+  .cell-stack { align-items: flex-end; text-align: right; }
   dialog { padding: 14px; }
 }
 /* toque: alvos maiores */

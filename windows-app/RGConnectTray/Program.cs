@@ -41,6 +41,16 @@ namespace RGConnectTray
                 else if ((a == "--convite" || a == "/convite") && i + 1 < args.Length) invite = args[++i].Trim().ToUpperInvariant();
             }
 
+            // Windows 7 e 8: o Tailscale não roda mais e o servidor recusa os clientes antigos. Explica e sai,
+            // em vez de falhar depois sem explicação.
+            int osMajor, osMinor;
+            if (OsSupport.TryRead(out osMajor, out osMinor) && !OsSupport.IsSupported(osMajor))
+            {
+                MessageBox.Show(OsSupport.Message(osMajor, osMinor), "RGConnect: Windows sem suporte",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             if (SelfInstall.InstallIfNeeded(args)) return;
 
             // Uma instância por usuário. Se já estiver aberta, pede para a outra mostrar a janela.

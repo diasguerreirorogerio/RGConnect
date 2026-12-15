@@ -132,6 +132,11 @@ Sugestão: crie uma rede `suporte` (de suporte) para as suas máquinas e uma red
 
 ### 2. Colocar uma máquina Windows na rede
 
+**Requisitos:** Windows 10 ou 11 (64 bits). O Windows 7 e o 8 não funcionam: o cliente Tailscale atual
+exige o Windows 10, e o servidor recusa as versões antigas que ainda instalavam neles. Nesses computadores,
+o app mostra um aviso e não instala nada. Para alcançar um deles, use outra máquina da mesma rede local com
+**Rede > Compartilhar a rede local desta máquina** (seção 5), ou atualize o Windows.
+
 **Com o aplicativo (recomendado).** Na máquina, abra `https://vpn.179.66.139.189.sslip.io/entrar`
 e clique em **Baixar RGConnect para Windows**, ou envie o link do aplicativo que aparece ao criar um convite.
 O app fica perto do relógio, mostra as máquinas online e offline como no Hamachi, e tem atalhos para
