@@ -285,9 +285,10 @@ Se o VPS some, só o que está **fora** dele salva você. Guarde num gerenciador
 - **Onde está tudo:** `/opt/rgconnect`. Dados em `data/` (`data/headscale`, `data/panel`, `data/caddy`), backups em `backups/`, configuração em `.env` (permissão 600; guarda segredos).
 - **Logs:** `sudo docker compose logs -f panel` (também `headscale`, `caddy`). Estado: `sudo docker compose ps`.
 - **Scripts:** `install.sh`, `scripts/atualizar.sh`, `backup.sh`, `backup-externo.sh`, `backup-configurar.sh`, `backup-verificar.sh`, `restaurar.sh`,
-  `monitor-configurar.sh`, `heartbeat.sh`, `dominio-configurar.sh`, `diagnostico.sh`, `gerar-totp.sh`.
+  `monitor-configurar.sh`, `heartbeat.sh`, `dominio-configurar.sh`, `diagnostico.sh`, `gerar-totp.sh`, `arquivos-configurar.sh` (arquivos pela VPN com o servidor).
 - **Agendamentos:** `/etc/cron.d/rgconnect-backup` (3h) e `/etc/cron.d/rgconnect-heartbeat` (a cada 5 minutos).
 - **Portas:** 22/tcp (SSH), 80/tcp, 443/tcp, 443/udp, 3478/udp. Libere também no firewall do provedor.
+  A 41680/tcp (arquivos pela VPN, se ligado) fica só na interface da VPN: **não** libere no firewall do provedor.
 - **Variáveis do `.env`:** veja `.env.example`; cada grupo tem um comentário.
 
 ## Limites conhecidos

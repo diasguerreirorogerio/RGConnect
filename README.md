@@ -469,6 +469,26 @@ máquina (ou na bandeja, **Máquinas** > máquina) e escolha **Enviar arquivo...
 Se a ligação entre redes tiver **regras por porta**, a porta 41680 precisa estar na lista para quem chega por ela. A rede de suporte
 alcança todas as portas.
 
+**Arquivos com o servidor (VPS).** O servidor também pode receber o **Enviar arquivo...** do app e mandar arquivos para as máquinas,
+desde que esteja na VPN (com o Tailscale) e você ligue o serviço uma vez:
+
+```
+sudo ./scripts/arquivos-configurar.sh suporte          # nome da rede (ou redes, separadas por vírgula) que pode mandar arquivos
+rgconnect-arquivos redes                               # mostra em que rede o servidor está e as máquinas que ele enxerga
+rgconnect-arquivos enviar /caminho/arquivo.zip caixa-01   # manda do servidor para uma máquina (nome ou IP 100.x)
+sudo ./scripts/arquivos-configurar.sh --remover        # desliga
+```
+
+- O serviço `rgconnect-arquivos` escuta **só no IP da VPN** do servidor, na porta 41680 (nada fica aberto na internet; com o `ufw`
+  ativo, a porta é liberada só na interface `tailscale0`), e só aceita máquinas das redes informadas.
+- Os arquivos caem em `/opt/rgconnect/arquivos-recebidos` (só o root lê), com as mesmas regras do app: nunca substitui outro arquivo,
+  confere o SHA-256 e recusa mais de 4 GB. Registro: `journalctl -u rgconnect-arquivos`.
+- Para mandar do servidor para uma máquina, ela precisa do app 1.7.0 com o recebimento ligado e o servidor precisa estar numa rede
+  diferente da dela (por exemplo, a de suporte). Para o técnico mandar para o servidor, a política precisa deixar o técnico alcançar
+  o servidor: o mais simples é o servidor estar na rede de suporte.
+- No app, o aviso de entrega cita a pasta do Windows (`Documentos\Arquivos RGConnect`) também quando o destino é o servidor; o arquivo
+  está em `/opt/rgconnect/arquivos-recebidos`.
+
 ## Manutenção
 
 ```bash
