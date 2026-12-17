@@ -407,7 +407,7 @@
       ['Processador', [inv.cpu, inv.cores && `${inv.cores} núcleos lógicos`].filter(Boolean).join(' · ')],
       ['Memória', inv.ramMb ? fmtMb(inv.ramMb) : ''],
     ].filter((r) => r[1]);
-    $('#invInfo').innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
+    $('#invInfo').innerHTML = rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('');
     $('#invDisks').innerHTML = inv.disks.map((d) => {
       const low = d.freeMb / d.totalMb < 0.1;
       return `<tr><td>${esc(d.name)}</td><td>${esc(fmtMb(d.totalMb))}</td><td>${low ? '<span class="badge warn">' : ''}${esc(fmtMb(d.freeMb))} (${Math.round((d.freeMb / d.totalMb) * 100)}%)${low ? '</span>' : ''}</td></tr>`;
