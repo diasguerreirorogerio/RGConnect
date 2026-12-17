@@ -39,6 +39,11 @@ Endereços (o [sslip.io](https://sslip.io) faz o nome apontar para o IP, sem pre
   Atenção: as máquinas ligadas passam a **aparecer** umas para as outras (nome e IP), mesmo quando a conexão
   só pode ser iniciada num sentido. Isso vale também para a rede de suporte. Cada ligação criada ou removida entra
   no registro de atividades e gera aviso no Telegram. O botão **Mapa de acesso** mostra, em frases e numa tabela, quem inicia conexões para quem.
+- **Regras por porta**: em **Configurar** a rede, o campo "Portas liberadas nesta rede" deixa chegar às máquinas dela só
+  o necessário (ex.: `3389, 5432` para Área de Trabalho Remota e PostgreSQL). Aceita números, faixas (`8000-8010`) e `tcp:` ou
+  `udp:` na frente (`udp:53`); sem prefixo vale para TCP e UDP. Vazio = todas as portas (o padrão, igual a antes).
+  A regra vale para quem chega da própria rede e das ligações, e também para as sub-redes da loja. A **rede de suporte continua
+  alcançando todas as portas**, e o ping continua liberado. A mudança vai para o Headscale na hora e aparece como selo na tela da rede.
 - O tráfego de internet das máquinas **não** passa pelo VPN, só o tráfego entre as máquinas da rede.
 - O VPS em si não faz parte das redes, então os serviços dele (PostgreSQL, MCP) não ficam expostos pela VPN.
 
@@ -160,6 +165,20 @@ irm "https://vpn.179.66.139.189.sslip.io/entrar.ps1?convite=CODIGO" | iex
 
 Também dá para abrir `https://vpn.179.66.139.189.sslip.io/entrar` no navegador da máquina,
 preencher o formulário e copiar os comandos.
+
+**Vários caixas de uma vez, sem nenhuma pergunta.** Crie um convite com usos suficientes (ex.: 10 usos) e rode
+num **PowerShell de administrador** em cada máquina, ou mande a sua ferramenta de implantação rodar (ela costuma
+rodar como SYSTEM, o que também serve). O comando aparece pronto na janela do convite:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm 'https://vpn.179.66.139.189.sslip.io/entrar.ps1?convite=CODIGO&silencioso=1' | iex"
+```
+
+Ele instala o Tailscale se precisar, entra na rede com o nome do computador (ou `&nome=caixa-01` no endereço) e libera
+o ping, sem perguntar nada nem abrir a janela de administrador. O registro fica em `C:\ProgramData\RGConnect\instalacao.log`.
+Termina com código **0** (entrou), **1** (erro) ou **2** (a rede exige aprovação e ninguém aprovou em 30 minutos).
+O modo silencioso só funciona com convite: com senha, o script sempre pergunta. No Linux é igual:
+`curl -fsSL "https://.../entrar.sh?convite=CODIGO&silencioso=1" | sudo bash`.
 
 ### 3. Linux
 

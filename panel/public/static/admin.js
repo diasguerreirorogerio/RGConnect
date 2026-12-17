@@ -188,6 +188,7 @@
       current.joinEnabled ? '<span class="badge">aceitando novos membros</span>' : '<span class="badge">entrada fechada</span>',
       current.requireApproval ? '<span class="badge">entrada com aprovação</span>' : '',
       current.notifyOffline ? '<span class="badge">avisa quando fica offline</span>' : '',
+      (current.allowedPorts || []).length ? `<span class="badge" title="só estas portas chegam às máquinas da rede (o suporte alcança todas)">portas: ${esc(current.allowedPorts.join(', '))}</span>` : '',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
       `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
       current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
@@ -639,6 +640,7 @@
     $('#nfApproval').checked = net ? net.requireApproval : false;
     $('#nfNotify').checked = net ? net.notifyOffline : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
+    $('#nfPorts').value = net ? (net.allowedPorts || []).join(', ') : '';
     showErr($('#netFormError'), null);
     $('#dlgNet').showModal();
   }
@@ -656,6 +658,7 @@
       requireApproval: $('#nfApproval').checked,
       notifyOffline: $('#nfNotify').checked,
       isSupport: $('#nfSupport').checked,
+      allowedPorts: $('#nfPorts').value,
     };
     if ($('#nfPass').value) body.password = $('#nfPass').value;
     try {
@@ -757,6 +760,7 @@
       $('#siLink').textContent = inv.link;
       $('#siApp').textContent = `${location.origin}/download/RGConnect.exe?convite=${inv.code}`;
       $('#siPs').textContent = `irm ${location.origin}/entrar.ps1?convite=${inv.code} | iex`;
+      $('#siPsSilent').textContent = `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm '${location.origin}/entrar.ps1?convite=${inv.code}&silencioso=1' | iex"`;
       $('#siPhone').textContent = `${location.origin}/celular?convite=${inv.code}`;
       $('#dlgShowInvite').showModal();
       loadInvites();
