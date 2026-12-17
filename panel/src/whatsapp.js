@@ -4,13 +4,13 @@
 //   WHATSAPP_API_KEY    chave da CallMeBot, ou a apikey da Evolution API
 //   WHATSAPP_API_URL    só evolution: endereço da Evolution API (ex.: http://host.docker.internal:8080)
 //   WHATSAPP_INSTANCE   só evolution: nome da instância conectada ao WhatsApp que envia
-//   WHATSAPP_AVISOS     offline (padrão: só máquinas e redes que caem e voltam) ou todos (os mesmos avisos do Telegram)
+//   WHATSAPP_AVISOS     offline (padrão: máquinas e redes que caem e voltam, disco quase cheio e problema na máquina) ou todos (os mesmos avisos do Telegram)
 import { plainText } from './notifier.js';
 
 export const WHATSAPP_PROVIDERS = ['callmebot', 'evolution'];
 
 /** Avisos que vão para o WhatsApp com WHATSAPP_AVISOS=offline (o padrão). */
-export const WHATSAPP_OFFLINE_KINDS = new Set(['offline', 'online', 'offline_rede', 'online_rede', 'teste']);
+export const WHATSAPP_OFFLINE_KINDS = new Set(['offline', 'online', 'offline_rede', 'online_rede', 'teste', 'disco_cheio', 'problema_maquina']);
 
 /** Texto do WhatsApp a partir do HTML do Telegram: <b> vira *negrito*, o resto vira texto puro. */
 export const toWhatsAppText = (html) => plainText(String(html ?? '').replace(/<\/?b>/g, '*'));
