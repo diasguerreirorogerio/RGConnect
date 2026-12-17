@@ -214,6 +214,7 @@
           ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}
           ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}
           ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
+          ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
           ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>

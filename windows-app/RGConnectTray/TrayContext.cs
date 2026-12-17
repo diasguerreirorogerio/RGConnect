@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,6 +38,12 @@ namespace RGConnectTray
         DateTime nextInventoryUtc = DateTime.MinValue;     // inventário: 2 minutos depois de conectar, depois a cada 6 horas
         DateTime nextWakePollUtc = DateTime.MinValue;      // Wake-on-LAN: pergunta ao painel a cada minuto
         int inventoryReporting;
+        DateTime nextMetricsUtc = DateTime.MinValue;       // CPU, memória e tempo ligado: a cada 5 minutos
+        CpuSample? cpuPrev;
+        int metricsReporting;
+        FileReceiver receiver;                             // recebe arquivos do suporte (se ligado nas Configurações)
+        string receiverIp = "";
+        int sendingFiles;
         int wakePolling;
         readonly HashSet<long> wakeDone = new HashSet<long>();   // pedidos de ligar já atendidos por esta máquina
         int pinging;
@@ -75,6 +82,7 @@ namespace RGConnectTray
             main.ShareLanRequested += (s, e) => ShareLan();
             main.DiagnosticsRequested += (s, e) => ShowDiagnostics();
             main.MigrateRequested += (s, e) => Migrate();
+            main.SendFileRequested += p => SendFile(p);
             // cria o handle da janela para podermos usar BeginInvoke mesmo com ela escondida
             var h = main.Handle;
             ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -193,7 +201,9 @@ namespace RGConnectTray
             if (st.Connected) connTracker.Update(st.Peers, now); else connTracker.CloseAll(now);
             MaybeReportSessions(st);
             MaybeReportInventory(st);
+            MaybeReportMetrics(st);
             MaybePollWake(st);
+            UpdateReceiver(st);
             MaybePing(st);
             MaybeReconnect(st);
             if (st.Connected && !wasConnected) DiagnoseSoon();
@@ -334,6 +344,93 @@ namespace RGConnectTray
         }
 
         /// <summary>
+        /// CPU (média desde a última vez), memória e tempo ligado: a cada 5 minutos com a VPN conectada. A primeira leitura só
+        /// guarda o ponto de partida do processador. Se falhar, tenta de novo na próxima volta.
+        /// </summary>
+        void MaybeReportMetrics(Status st)
+        {
+            if (!st.Connected || string.IsNullOrEmpty(st.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl)) return;
+            if (DateTime.UtcNow < nextMetricsUtc) return;
+            if (Interlocked.Exchange(ref metricsReporting, 1) == 1) return;
+            var first = nextMetricsUtc == DateTime.MinValue;
+            nextMetricsUtc = DateTime.UtcNow.AddMinutes(first ? 1 : 5);
+            var ip = st.SelfIPv4;
+            var url = cfg.PanelUrl;
+            var prev = cpuPrev;
+            Task.Run(() =>
+            {
+                var m = Metrics.Collect(ref prev);
+                if (!first) try { PanelApi.ReportMetrics(url, ip, m); } catch (Exception) { }
+                ui.Post(_ => { cpuPrev = prev; Interlocked.Exchange(ref metricsReporting, 0); }, null);
+            });
+        }
+
+        // ---------- envio e recebimento de arquivos pela VPN ----------
+
+        /// <summary>Liga o recebimento no IP da VPN quando está ligado nas Configurações e conectado; desliga quando não.</summary>
+        void UpdateReceiver(Status st)
+        {
+            var want = cfg.ReceiveFiles && st.Connected && !string.IsNullOrEmpty(st.SelfIPv4);
+            if (receiver != null && (!want || receiverIp != st.SelfIPv4))
+            {
+                receiver.Stop();
+                receiver = null;
+                receiverIp = "";
+            }
+            if (!want || receiver != null) return;
+            try
+            {
+                var r = new FileReceiver(System.Net.IPAddress.Parse(st.SelfIPv4), FileTransfer.Port, FileTransfer.DefaultFolder,
+                    ip => FileTransfer.CheckSender(ip, Volatile.Read(ref current)),
+                    (h, path) => ui.Post(_ => FileArrived(h, path), null),
+                    null);
+                r.Start();
+                receiver = r;
+                receiverIp = st.SelfIPv4;
+            }
+            catch (Exception) { /* porta ocupada ou IP ainda não pronto: tenta de novo na próxima atualização */ }
+        }
+
+        void FileArrived(TransferHeader h, string path)
+        {
+            balloonIsUpdate = false; balloonIsDiag = false;
+            balloonAction = () => { try { Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch (Exception) { } };
+            var from = h.From.Length > 0 ? h.From : "o suporte";
+            tray.ShowBalloonTip(10000, "RGConnect", "Arquivo recebido de " + from + ": " + Path.GetFileName(path) + ". Clique para abrir a pasta.", ToolTipIcon.Info);
+        }
+
+        /// <summary>Manda um arquivo para uma máquina (pela VPN). Um envio por vez; o resultado aparece num aviso da bandeja.</summary>
+        void SendFile(Peer peer)
+        {
+            if (peer == null || !peer.Online || string.IsNullOrEmpty(peer.IPv4)) return;
+            if (Interlocked.CompareExchange(ref sendingFiles, 0, 0) == 1) { Error("Já há um arquivo sendo enviado. Aguarde terminar."); return; }
+            string path;
+            using (var dlg = new OpenFileDialog { Title = "Enviar arquivo para " + peer.Name, CheckFileExists = true })
+            {
+                if (dlg.ShowDialog(main.Visible ? main : null) != DialogResult.OK) return;
+                path = dlg.FileName;
+            }
+            if (Interlocked.Exchange(ref sendingFiles, 1) == 1) return;
+            var from = current.SelfName;
+            balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null;
+            tray.ShowBalloonTip(4000, "RGConnect", "Enviando " + Path.GetFileName(path) + " para " + peer.Name + "...", ToolTipIcon.None);
+            Task.Run(() =>
+            {
+                string saved = null, err = null;
+                try { saved = FileTransfer.Send(peer.IPv4, FileTransfer.Port, path, from, null); }
+                catch (TransferException e) { err = e.Message; }
+                catch (Exception e) { err = "Não foi possível enviar: " + e.Message; }
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref sendingFiles, 0);
+                    balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null;
+                    if (err != null) Error("Envio para " + peer.Name + ": " + err);
+                    else tray.ShowBalloonTip(6000, "RGConnect", "Arquivo entregue em " + peer.Name + " (Documentos\\Arquivos RGConnect\\" + saved + ").", ToolTipIcon.Info);
+                }, null);
+            });
+        }
+
+        /// <summary>
         /// Wake-on-LAN: com a VPN conectada, pergunta ao painel a cada minuto se há uma máquina desta rede para ligar e, se houver,
         /// manda o pacote mágico nas redes locais desta máquina. Cada pedido é atendido uma vez só.
         /// </summary>
@@ -459,6 +556,8 @@ namespace RGConnectTray
                     {
                         try { Process.Start("mstsc.exe", "/v:" + peer.IPv4); } catch (Exception ex) { Error(ex.Message); }
                     }));
+                if (p.Online)
+                    it.DropDownItems.Add(new ToolStripMenuItem("Enviar arquivo...", null, (s, e) => SendFile(peer)));
                 it.DropDownItems.Add(new ToolStripMenuItem("Copiar IP (" + p.IPv4 + ")", null, (s, e) =>
                 {
                     try { Clipboard.SetText(peer.IPv4); } catch (Exception) { }
@@ -984,7 +1083,18 @@ namespace RGConnectTray
                 cfg.NotifyPeers = f.Notify.Checked;
                 cfg.AutoReconnect = f.AutoReconnect.Checked;
                 cfg.AutoUpdate = f.AutoUpdate.Checked;
+                if (f.ReceiveFiles.Checked && !cfg.ReceiveFiles)
+                {
+                    // libera a porta no firewall do Windows (só para a faixa da VPN e só para este programa)
+                    var exe = Application.ExecutablePath;
+                    var r = RunBusy("Liberando o recebimento de arquivos...", bf => TailscaleClient.RunElevatedScript(FileTransfer.FirewallScript(exe), 30000));
+                    if (r.Ok) cfg.ReceiveFiles = true;
+                    else Error(r.Cancelled ? "O recebimento de arquivos continua desligado (o Windows não deu permissão)."
+                        : "Não foi possível liberar o firewall do Windows para receber arquivos.");
+                }
+                else if (!f.ReceiveFiles.Checked) cfg.ReceiveFiles = false;
                 cfg.Save();
+                UpdateReceiver(current);
                 SetStartup(f.Startup.Checked);
                 DiagnoseSoon();
             }
@@ -1015,6 +1125,7 @@ namespace RGConnectTray
 
         void ExitApp()
         {
+            if (receiver != null) receiver.Stop();
             FlushSessions();
             timer.Stop();
             updateTimer.Stop();

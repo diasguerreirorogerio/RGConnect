@@ -13,6 +13,7 @@ import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
+import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
 import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
 import {
@@ -55,6 +56,8 @@ export function createApp(opts = {}) {
   const sessionTracker = createSessionTracker({ db, hs });
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
+  // CPU, memória e tempo ligado (app 1.7.0+)
+  const metrics = createMetrics({ db, hs });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
   const machineAlerts = createMachineAlerts({ db, hs, alerts });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
@@ -81,6 +84,7 @@ export function createApp(opts = {}) {
   const pollLimiter = createRateLimiter({ windowMs: 60e3, max: 120 });
   const sessionsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 60 });
   const inventoryLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 120 });
+  const metricsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 600 });
   // cada app consulta a cada minuto; uma loja inteira pode sair pelo mesmo IP público
   const wakePollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
@@ -271,6 +275,15 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, inventory: inv } = req.body || {};
     if (await inventory.record(ip, inv)) machineAlerts.evaluate(ip, 'disco:', diskProblems(inventory.forIp(ip))).catch(() => {});
+    res.json({ ok: true });
+  }));
+
+  // O app informa CPU, memória e tempo ligado (a cada 5 minutos). Autodeclarado: só exibição. Responde sempre igual.
+  app.post('/api/app/metrics', wrap(async (req, res) => {
+    const lim = metricsLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, metrics: m } = req.body || {};
+    await metrics.record(ip, m);
     res.json({ ok: true });
   }));
 
@@ -484,7 +497,7 @@ export function createApp(opts = {}) {
   admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100), { networks: req.scope }))));
   admin.get('/networks/:id/members', wrap(async (req, res) => {
     if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
-    res.json((await svc.members(Number(req.params.id))).map((m) => ({ ...m, inventory: inventory.summaryForIp(m.ipv4) })));
+    res.json((await svc.members(Number(req.params.id))).map((m) => ({ ...m, inventory: inventory.summaryForIp(m.ipv4), metrics: metrics.forIp(m.ipv4) })));
   }));
   // inventário completo de uma máquina (equipe; contas cliente não)
   admin.get('/members/:nodeId/inventory', wrap(async (req, res) => {

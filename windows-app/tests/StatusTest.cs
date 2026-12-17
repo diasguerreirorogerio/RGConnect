@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Linq;
 using RGConnectTray;
 
@@ -345,6 +347,149 @@ static class StatusTest
         var ordens = PanelApi.ParseWake(Json.Parse("{\"ok\":true,\"wake\":[{\"id\":7,\"macs\":[\"a4-bb-6d-12-34-56\",\"00:00:00:00:00:00\"]},{\"id\":8,\"macs\":[]},{\"id\":0,\"macs\":[\"A4BB6D123456\"]},\"lixo\"]}"));
         Check(ordens.Count == 1 && ordens[0].Id == 7 && ordens[0].Macs.Count == 1 && ordens[0].Macs[0] == "A4:BB:6D:12:34:56", "pedidos de ligar lidos: só os válidos");
         Check(PanelApi.ParseWake(Json.Parse("{\"ok\":true}")).Count == 0 && PanelApi.ParseWake(null).Count == 0, "sem pedidos");
+
+        // ---------- CPU, memória e tempo ligado ----------
+        Check(Metrics.CpuPercent(new CpuSample(100, 1000, 500), new CpuSample(500, 1800, 700)) == 60, "CPU: 600 de 1000 ocupados = 60% (o kernel inclui o ocioso)");
+        Check(Metrics.CpuPercent(new CpuSample(0, 0, 0), new CpuSample(1000, 1000, 0)) == 0, "CPU parada = 0%");
+        Check(Metrics.CpuPercent(new CpuSample(5, 5, 5), new CpuSample(5, 5, 5)) == -1, "sem intervalo: sem medida");
+        Check(Metrics.CpuPercent(new CpuSample(900, 900, 900), new CpuSample(100, 100, 100)) == -1, "contador voltou: sem medida");
+        var mt = new MachineMetrics { Cpu = 12, Mem = -1, UptimeS = 3600 }.ToPayload();
+        Check(mt.Count == 2 && (int)mt["cpu"] == 12 && (long)mt["uptime"] == 3600 && !mt.ContainsKey("mem"), "métricas: só o que foi medido vai ao painel");
+        CpuSample? prevCpu = null;
+        var lida = Metrics.Collect(ref prevCpu);
+        Check(lida.Cpu == -1, "primeira leitura não tem % (só o ponto de partida)");
+
+        // ---------- envio de arquivos pela VPN ----------
+        Check(FileTransfer.SafeName("..\\..\\Windows\\system32\\evil.dll") == "evil.dll", "nome: sem pastas (barra invertida)");
+        Check(FileTransfer.SafeName("../../etc/passwd") == "passwd", "nome: sem pastas (barra)");
+        Check(FileTransfer.SafeName("rel:at\"ó<rio>?.pdf") == "rel_at_ó_rio__.pdf", "nome: caracteres proibidos viram _");
+        Check(FileTransfer.SafeName("CON.txt") == "_CON.txt" && FileTransfer.SafeName("nul") == "_nul", "nome reservado do Windows");
+        Check(FileTransfer.SafeName("...") == "arquivo" && FileTransfer.SafeName("") == "arquivo" && FileTransfer.SafeName(null) == "arquivo", "nome vazio");
+        Check(FileTransfer.SafeName("nota. ") == "nota", "sem ponto ou espaço no fim");
+        var longo = FileTransfer.SafeName(new string('a', 300) + ".xlsx");
+        Check(longo.Length == 120 && longo.EndsWith(".xlsx"), "nome longo cortado, extensão mantida");
+        Check(FileTransfer.SafeName("a\u0001b.txt") == "a_b.txt", "caractere de controle");
+
+        var pasta = Path.Combine(Path.GetTempPath(), "rgc-arq-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(pasta);
+        Check(FileTransfer.UniquePath(pasta, "x.txt") == Path.Combine(pasta, "x.txt"), "caminho livre");
+        File.WriteAllText(Path.Combine(pasta, "x.txt"), "1");
+        File.WriteAllText(Path.Combine(pasta, "x (2).txt"), "2");
+        Check(FileTransfer.UniquePath(pasta, "x.txt") == Path.Combine(pasta, "x (3).txt"), "não substitui: x (3).txt");
+
+        var hdr = new TransferHeader { Name = "nota.pdf", Size = 5000000000L, Sha256 = new string('a', 64), From = "SUPORTE-01" };
+        var linha = FileTransfer.BuildHeader(hdr);
+        var lido = FileTransfer.ParseHeader(linha.TrimEnd('\n'));
+        Check(linha.StartsWith("RGCF1 {") && linha.EndsWith("\n") && lido != null && lido.Name == "nota.pdf" && lido.Size == 5000000000L
+            && lido.From == "SUPORTE-01", "cabeçalho: ida e volta (tamanho acima de 2 GB)");
+        Check(FileTransfer.ParseHeader("GET / HTTP/1.1") == null && FileTransfer.ParseHeader(null) == null, "cabeçalho de outra coisa: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 {\"name\":\"a\",\"size\":1,\"sha256\":\"xyz\"}") == null, "SHA-256 inválido: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 {\"name\":\"\",\"size\":1,\"sha256\":\"" + new string('b', 64) + "\"}") == null, "sem nome: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 {\"name\":\"a\",\"size\":-1,\"sha256\":\"" + new string('b', 64) + "\"}") == null, "tamanho negativo: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 lixo") == null, "JSON quebrado: recusado");
+
+        // quem pode mandar: só máquina conhecida da VPN e de outra rede (suporte)
+        var stLoja = new Status { BackendState = "Running", SelfUserId = "5", SelfIPv4 = "100.64.0.3" };
+        stLoja.Peers.Add(new Peer { IPv4 = "100.64.0.9", UserId = "1", Name = "suporte01" });
+        stLoja.Peers.Add(new Peer { IPv4 = "100.64.0.4", UserId = "5", Name = "caixa02" });
+        Check(FileTransfer.CheckSender("100.64.0.9", stLoja) == null, "suporte (outra rede) pode mandar");
+        Check(FileTransfer.CheckSender("100.64.0.4", stLoja) != null, "máquina da mesma loja não pode");
+        Check(FileTransfer.CheckSender("192.168.0.50", stLoja) != null, "IP fora da VPN não pode");
+        Check(FileTransfer.CheckSender("100.64.0.77", stLoja) != null, "IP da VPN que não é uma máquina conhecida não pode");
+        Check(FileTransfer.CheckSender("100.64.0.9", new Status { BackendState = "Stopped", SelfUserId = "5" }) != null, "VPN desligada: ninguém");
+        var semMinhaRede = new Status { BackendState = "Running" };
+        semMinhaRede.Peers.Add(new Peer { IPv4 = "100.64.0.9", UserId = "1" });
+        Check(FileTransfer.CheckSender("100.64.0.9", semMinhaRede) != null, "sem saber a própria rede: ninguém");
+        var stReal = TailscaleClient.ParseStatus(json);
+        Check(stReal.SelfUserId == "5", "a rede desta máquina vem do status do Tailscale");
+        var fw = FileTransfer.FirewallScript("C:\\Users\\Ana\\AppData\\Local\\Programs\\RGConnect\\RGConnect.exe");
+        Check(fw.Contains("localport=41680") && fw.Contains("remoteip=100.64.0.0/10") && fw.Contains("dir=in") && fw.Contains("protocol=TCP")
+            && fw.Contains("program=\"C:\\Users\\Ana\\AppData\\Local\\Programs\\RGConnect\\RGConnect.exe\"") && fw.Contains("delete rule"),
+            "firewall: só a porta, só a faixa da VPN, só este programa, sem repetir a regra");
+
+        // envio de verdade, pela rede local da máquina de teste
+        var recebidos = Path.Combine(pasta, "recebidos");
+        var chegou = new List<string>();
+        var recusas = new List<string>();
+        Func<string, string> soLocal = ip => ip == "127.0.0.1" ? null : "não é uma máquina da VPN";
+        using (var rx = new FileReceiver(System.Net.IPAddress.Loopback, 0, recebidos, soLocal,
+            (h, caminho) => { lock (chegou) chegou.Add(h.From + "|" + caminho); }, (ip, why) => { lock (recusas) recusas.Add(why); }))
+        {
+            rx.Start();
+            var origem = Path.Combine(pasta, "relatório de vendas.xlsx");
+            var conteudo = new byte[300000];
+            new Random(7).NextBytes(conteudo);
+            File.WriteAllBytes(origem, conteudo);
+            long ultimo = 0;
+            var salvo = FileTransfer.Send("127.0.0.1", rx.Port, origem, "SUPORTE-01", (n, t) => ultimo = n);
+            var destino = Path.Combine(recebidos, salvo);
+            Check(salvo == "relatório de vendas.xlsx" && File.Exists(destino) && File.ReadAllBytes(destino).SequenceEqual(conteudo), "arquivo chega inteiro, com o nome");
+            Check(ultimo == conteudo.Length, "progresso chega ao total");
+            Thread.Sleep(200);
+            lock (chegou) Check(chegou.Count == 1 && chegou[0] == "SUPORTE-01|" + destino, "aviso de recebido com quem mandou");
+            var salvo2 = FileTransfer.Send("127.0.0.1", rx.Port, origem, "SUPORTE-01", null);
+            Check(salvo2 == "relatório de vendas (2).xlsx", "segundo envio não substitui o primeiro");
+            var vazio = Path.Combine(pasta, "vazio.txt");
+            File.WriteAllText(vazio, "");
+            Check(FileTransfer.Send("127.0.0.1", rx.Port, vazio, "x", null) == "vazio.txt", "arquivo vazio também vai");
+
+            // alguém que manda um conteúdo diferente do SHA-256 anunciado: nada fica gravado
+            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+            using (var ns = c.GetStream())
+            {
+                var h = FileTransfer.BuildHeader(new TransferHeader { Name = "falso.exe", Size = 4, Sha256 = new string('0', 64), From = "x" });
+                var hb = System.Text.Encoding.UTF8.GetBytes(h);
+                ns.Write(hb, 0, hb.Length);
+                Check(FileTransfer.ReadLine(ns) == "OK", "aceita o cabeçalho");
+                ns.Write(new byte[] { 1, 2, 3, 4 }, 0, 4);
+                var resp = FileTransfer.ReadLine(ns);
+                Check(resp != null && resp.StartsWith("NO ") && resp.Contains("diferente"), "conteúdo diferente: recusado");
+            }
+            // conexão que cai no meio: nada fica gravado
+            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+            using (var ns = c.GetStream())
+            {
+                var hb = System.Text.Encoding.UTF8.GetBytes(FileTransfer.BuildHeader(new TransferHeader { Name = "pela-metade.bin", Size = 1000, Sha256 = new string('0', 64) }));
+                ns.Write(hb, 0, hb.Length);
+                FileTransfer.ReadLine(ns);
+                ns.Write(new byte[10], 0, 10);
+            }
+            // pedido que não é do RGConnect e arquivo grande demais
+            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+            using (var ns = c.GetStream())
+            {
+                var hb = System.Text.Encoding.UTF8.GetBytes("GET / HTTP/1.1\r\n");
+                ns.Write(hb, 0, hb.Length);
+                var resp = FileTransfer.ReadLine(ns);
+                Check(resp != null && resp.StartsWith("NO "), "pedido de outra coisa: recusado");
+            }
+            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+            using (var ns = c.GetStream())
+            {
+                var hb = System.Text.Encoding.UTF8.GetBytes(FileTransfer.BuildHeader(new TransferHeader { Name = "g.iso", Size = FileTransfer.MaxBytes + 1, Sha256 = new string('0', 64) }));
+                ns.Write(hb, 0, hb.Length);
+                var resp = FileTransfer.ReadLine(ns);
+                Check(resp != null && resp.Contains("4 GB"), "acima de 4 GB: recusado antes de receber");
+            }
+            Thread.Sleep(300);
+            var sobras = Directory.GetFiles(recebidos).Select(Path.GetFileName).OrderBy(x => x).ToList();
+            Check(string.Join(",", sobras) == "relatório de vendas (2).xlsx,relatório de vendas.xlsx,vazio.txt", "só os arquivos certos ficam na pasta (sem parciais): " + string.Join(",", sobras));
+        }
+        // quem não pode mandar é recusado antes de qualquer leitura
+        using (var rx = new FileReceiver(System.Net.IPAddress.Loopback, 0, Path.Combine(pasta, "r2"), ip => "só a equipe de suporte pode mandar arquivos para esta máquina", null, null))
+        {
+            rx.Start();
+            try { FileTransfer.Send("127.0.0.1", rx.Port, Path.Combine(pasta, "x.txt"), "caixa02", null); Check(false, "recusado deveria falhar"); }
+            catch (TransferException e) { Check(e.Message.Contains("só a equipe de suporte"), "quem não pode mandar recebe o motivo: " + e.Message); }
+            Check(!Directory.Exists(Path.Combine(pasta, "r2")) || Directory.GetFiles(Path.Combine(pasta, "r2")).Length == 0, "nada gravado para quem não pode");
+        }
+        // máquina que não escuta (app antigo ou recebimento desligado)
+        var livre = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        livre.Start();
+        var portaLivre = ((System.Net.IPEndPoint)livre.LocalEndpoint).Port;
+        livre.Stop();
+        try { FileTransfer.Send("127.0.0.1", portaLivre, Path.Combine(pasta, "x.txt"), "s", null); Check(false, "sem ninguém escutando deveria falhar"); }
+        catch (TransferException e) { Check(e.Message.Contains("1.7.0") && e.Message.Contains("Receber arquivos"), "sem ninguém escutando: diz o que conferir"); }
 
         Console.WriteLine(fails == 0 ? "TODOS OS TESTES PASSARAM" : fails + " FALHA(S)");
         return fails == 0 ? 0 : 1;
