@@ -406,6 +406,27 @@ aparece `app 1.2.4`, e as que estão atrás da versão publicada pelo painel fic
 É uma informação **autodeclarada**, só para exibição: nunca decide acesso. Máquinas com app anterior à 1.2.4, ou que entraram
 pelo script (Linux, PowerShell), não mostram versão.
 
+### Inventário das máquinas
+
+A partir do app 1.6.0, cada máquina Windows informa ao painel, 2 minutos depois de conectar e a cada 6 horas: sistema e build,
+fabricante e modelo, processador, memória, discos (tamanho e espaço livre), placas de rede (com o endereço físico, o MAC) e os
+programas instalados (até 400). Na lista de **Membros** aparece o botão **Inventário** (equipe; contas cliente não veem) e o selo
+**disco quase cheio** quando um disco tem menos de 10% livre. É **autodeclarado**: serve para consulta e para o Wake-on-LAN, nunca
+para decidir acesso. Um inventário com mais de 30 dias deixa de aparecer.
+
+### Ligar uma máquina desligada (Wake-on-LAN)
+
+Numa máquina **offline** cujo inventário já trouxe o MAC, o botão **Ligar** (equipe) pede a outra máquina **ligada** da mesma rede,
+com o app 1.6.0 ou mais novo, que mande o "pacote mágico" na rede local. Cada app consulta o painel a cada minuto, e o pedido vale
+3 minutos; a ação vai para a auditoria (`member_wake`). Para funcionar, a máquina a ligar precisa:
+
+- estar no **cabo de rede** (pelo Wi-Fi quase nunca funciona) e na mesma rede local de outra máquina da loja que esteja ligada;
+- ter o Wake-on-LAN ativado na BIOS/UEFI e na placa de rede (Gerenciador de Dispositivos > placa > Gerenciamento de energia >
+  "Permitir que este dispositivo ative o computador"); em muitos PCs também é preciso desligar a "Inicialização rápida" do Windows.
+
+O pedido de ligar chega a qualquer app que informe um IP de máquina online da rede, então quem souber o IP de uma máquina na VPN pode
+ver o MAC de outra que alguém mandou ligar. O MAC não dá acesso a nada; é o mesmo que qualquer um na rede local da loja já vê.
+
 ## Manutenção
 
 ```bash

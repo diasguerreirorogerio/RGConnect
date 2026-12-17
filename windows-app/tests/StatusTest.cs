@@ -302,6 +302,50 @@ static class StatusTest
         Check(OsSupport.Message(6, 1).Contains("Windows 7") && OsSupport.Message(6, 1).Contains("Compartilhar a rede local"), "mensagem diz a versão e a alternativa");
         Check(!OsSupport.TryRead(out oma, out omi) || OsSupport.IsSupported(oma), "fora do Windows (ou num Windows novo) não bloqueia");
 
+        // ---------- inventário e Wake-on-LAN (1.6.0) ----------
+        Check(Inventory.NormalizeMac("a4-bb-6d-12-34-56") == "A4:BB:6D:12:34:56" && Inventory.NormalizeMac("A4BB6D123456") == "A4:BB:6D:12:34:56", "MAC normalizado");
+        Check(Inventory.NormalizeMac("000000000000") == "" && Inventory.NormalizeMac("FFFFFFFFFFFF") == "" && Inventory.NormalizeMac("01005E000001") == "" && Inventory.NormalizeMac("A4BB6D") == "", "MAC zerado, todo F, multicast ou curto: recusado");
+        Check(Inventory.OsName("Windows 10 Pro", 22631) == "Windows 11 Pro" && Inventory.OsName("Windows 10 Pro", 19045) == "Windows 10 Pro", "Windows 11 pelo build");
+        var progs = Inventory.CleanPrograms(new[] {
+            new InvProgram { Name = "Sistema PDV", Version = "4.2" }, new InvProgram { Name = "anydesk", Version = "8" },
+            new InvProgram { Name = "AnyDesk", Version = "7" }, new InvProgram { Name = " " }, null,
+            new InvProgram { Name = "Update for Windows (KB123)" }, new InvProgram { Name = "Ábaco" } });
+        Check(string.Join("|", progs.Select(x => x.Name)) == "Ábaco|anydesk|Sistema PDV", "programas: sem vazio, repetido ou atualização, em ordem: " + string.Join("|", progs.Select(x => x.Name)));
+        Check(Inventory.CleanPrograms(Enumerable.Range(0, 900).Select(i => new InvProgram { Name = "P" + i })).Count == Inventory.MaxPrograms, "no máximo 400 programas");
+        var invTeste = new MachineInventory { Os = "Windows 11 Pro", RamMb = 8192 };
+        invTeste.Nics.Add(new InvNic { Mac = "A4:BB:6D:12:34:56", LanIp = "192.168.0.20", Name = "Realtek" });
+        var payload = Json.Parse(Json.Serialize(invTeste.ToPayload()));
+        Check(Json.Str(payload, "os") == "Windows 11 Pro" && Json.Long(payload, "ramMb") == 8192, "inventário vira o JSON que o painel espera");
+        Check(Json.Serialize(invTeste.ToPayload()).Contains("\"mac\":\"A4:BB:6D:12:34:56\""), "MAC no JSON");
+        var coletado = Inventory.Collect();
+        Check(coletado != null && coletado.Cores > 0 && coletado.Nics.All(n => n.Mac.Length == 17), "coleta não falha fora do Windows");
+
+        var pkt = WakeOnLan.MagicPacket("a4-bb-6d-12-34-56");
+        Check(pkt != null && pkt.Length == 102 && pkt.Take(6).All(b => b == 0xFF), "pacote mágico: 6 bytes FF + 96");
+        Check(pkt[6] == 0xA4 && pkt[11] == 0x56 && pkt[96] == 0xA4 && pkt[101] == 0x56, "MAC repetido 16 vezes");
+        Check(WakeOnLan.MagicPacket("lixo") == null, "MAC inválido: sem pacote");
+        Check(WakeOnLan.DirectedBroadcast("192.168.0.0/24") == "192.168.0.255" && WakeOnLan.DirectedBroadcast("10.1.0.0/16") == "10.1.255.255"
+            && WakeOnLan.DirectedBroadcast("172.16.4.0/22") == "172.16.7.255", "broadcast da faixa");
+        Check(WakeOnLan.DirectedBroadcast("x") == null && WakeOnLan.DirectedBroadcast("192.168.0.0/33") == null && WakeOnLan.DirectedBroadcast("fd7a::/64") == null, "faixa inválida");
+        Check(string.Join(",", WakeOnLan.Targets(new[] { "192.168.0.0/24", "192.168.0.0/24", "lixo" })) == "255.255.255.255,192.168.0.255", "destinos sem repetir");
+        Check(WakeOnLan.Send(new[] { "lixo" }, new[] { "127.0.0.1" }) == 0, "nada a mandar com MAC inválido");
+        // manda de verdade para uma porta local e confere o que chegou
+        using (var rx = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
+        {
+            var port = ((System.Net.IPEndPoint)rx.Client.LocalEndPoint).Port;
+            var tx = new System.Net.Sockets.UdpClient();
+            tx.Send(pkt, pkt.Length, new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port));
+            tx.Close();
+            rx.Client.ReceiveTimeout = 2000;
+            System.Net.IPEndPoint from = null;
+            var got = rx.Receive(ref from);
+            Check(got.SequenceEqual(pkt), "pacote chega inteiro pela rede");
+        }
+        Check(WakeOnLan.Send(new[] { "A4:BB:6D:12:34:56" }, new[] { "127.0.0.1" }) == 3, "três envios por MAC e destino");
+        var ordens = PanelApi.ParseWake(Json.Parse("{\"ok\":true,\"wake\":[{\"id\":7,\"macs\":[\"a4-bb-6d-12-34-56\",\"00:00:00:00:00:00\"]},{\"id\":8,\"macs\":[]},{\"id\":0,\"macs\":[\"A4BB6D123456\"]},\"lixo\"]}"));
+        Check(ordens.Count == 1 && ordens[0].Id == 7 && ordens[0].Macs.Count == 1 && ordens[0].Macs[0] == "A4:BB:6D:12:34:56", "pedidos de ligar lidos: só os válidos");
+        Check(PanelApi.ParseWake(Json.Parse("{\"ok\":true}")).Count == 0 && PanelApi.ParseWake(null).Count == 0, "sem pedidos");
+
         Console.WriteLine(fails == 0 ? "TODOS OS TESTES PASSARAM" : fails + " FALHA(S)");
         return fails == 0 ? 0 : 1;
     }

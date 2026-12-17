@@ -13,6 +13,7 @@ import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname } from './service.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
+import { createInventory } from './inventory.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
 } from './auth.js';
@@ -51,6 +52,8 @@ export function createApp(opts = {}) {
   const monitor = createMonitor({ hs, db, notifier: alerts, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
   // registro de quando cada máquina ficou online (roda sempre, com ou sem Telegram)
   const sessionTracker = createSessionTracker({ db, hs });
+  // inventário das máquinas (informado pelo app) e Wake-on-LAN
+  const inventory = createInventory({ db, hs });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
 
@@ -74,6 +77,9 @@ export function createApp(opts = {}) {
   const apiLimiter = createRateLimiter({ windowMs: 60e3, max: 300 });
   const pollLimiter = createRateLimiter({ windowMs: 60e3, max: 120 });
   const sessionsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 60 });
+  const inventoryLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 120 });
+  // cada app consulta a cada minuto; uma loja inteira pode sair pelo mesmo IP público
+  const wakePollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
   const app = express();
@@ -82,7 +88,9 @@ export function createApp(opts = {}) {
   else if (secureCookie && !opts.quiet) {
     console.warn('Aviso: TRUST_PROXY não definido com PUBLIC_URL https. Atrás de um proxy (Caddy), todos os acessos aparecem com o IP dele e os limites de tentativas viram globais.');
   }
-  app.use(express.json({ limit: '32kb' }));
+  // corpo JSON pequeno em tudo, menos no inventário do app (a lista de programas passa de 32 KB), que tem o próprio limite
+  const smallJson = express.json({ limit: '32kb' });
+  app.use((req, res, next) => (req.path === '/api/app/inventory' ? next() : smallJson(req, res, next)));
   app.use((req, res, next) => {
     res.set('Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -248,6 +256,23 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     await recordPeerSessions(db, hs, req.body || {});
     res.json({ ok: true });
+  }));
+
+  // O app Windows informa o inventário da máquina (a cada 6 horas). Autodeclarado: só exibição e o MAC do Wake-on-LAN.
+  // Responde sempre igual, para não revelar quais IPs da VPN existem.
+  app.post('/api/app/inventory', express.json({ limit: '256kb' }), wrap(async (req, res) => {
+    const lim = inventoryLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, inventory: inv } = req.body || {};
+    await inventory.record(ip, inv);
+    res.json({ ok: true });
+  }));
+
+  // O app pergunta, a cada minuto, se há uma máquina da rede dele para ligar (Wake-on-LAN).
+  app.post('/api/app/wake', wrap(async (req, res) => {
+    const lim = wakePollLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    res.json({ ok: true, wake: await inventory.ordersFor((req.body || {}).ip) });
   }));
 
   // Cliente aguardando aprovação consulta aqui (a cada poucos segundos).
@@ -453,7 +478,27 @@ export function createApp(opts = {}) {
   admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100), { networks: req.scope }))));
   admin.get('/networks/:id/members', wrap(async (req, res) => {
     if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
-    res.json(await svc.members(Number(req.params.id)));
+    res.json((await svc.members(Number(req.params.id))).map((m) => ({ ...m, inventory: inventory.summaryForIp(m.ipv4) })));
+  }));
+  // inventário completo de uma máquina (equipe; contas cliente não)
+  admin.get('/members/:nodeId/inventory', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    const net = (await svc.overview()).find((n) => n.name === node.user?.name);
+    if (!net || !inScope(req, net.id)) throw new UserError('Máquina não encontrada.', 404);
+    const ip = (node.ipAddresses || []).find((x) => /^\d{1,3}(\.\d{1,3}){3}$/.test(x));
+    const inv = inventory.forIp(ip);
+    if (!inv) throw new UserError('Esta máquina ainda não informou o inventário (precisa do app RGConnect 1.6 ou mais novo, ligado).', 404);
+    res.json({ name: node.givenName || node.name, ...inv });
+  }));
+  // Wake-on-LAN: pede às máquinas ligadas da mesma rede que acordem esta (equipe; contas cliente não)
+  admin.post('/members/:nodeId/wake', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    const net = (await svc.overview()).find((n) => n.name === node.user?.name);
+    if (!net || !inScope(req, net.id)) throw new UserError('Máquina não encontrada.', 404);
+    let r;
+    try { r = await inventory.wake(node, req.admin.username); } catch (e) { throw new UserError(e.message, e.status || 400); }
+    log(req, 'member_wake', { node: String(node.id), name: node.givenName || node.name, network: net.name, relays: r.relays.length });
+    res.json(r);
   }));
   admin.patch('/members/:nodeId', adminOnly, wrap(async (req, res) => {
     const m = await svc.renameMember(req.params.nodeId, (req.body || {}).name);
@@ -605,6 +650,7 @@ export function createApp(opts = {}) {
   app.use((err, req, res, next) => {
     if (err instanceof UserError || err instanceof AuthError) return res.status(err.status).json({ error: err.message, ...(err.needTotp ? { needTotp: true } : {}) });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON inválido.' });
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Dados grandes demais.' });
     console.error(err);
     if (err?.message?.startsWith('Headscale:')) {
       return res.status(502).json({ error: `Erro ao falar com o Headscale: ${err.message.replace(/^Headscale:\s*/, '')}` });
@@ -612,7 +658,7 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, inventory };
 }
 
 // Execução direta: node src/server.js

@@ -1016,7 +1016,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   }
 
   return {
-    startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
+    startupSync, syncPolicy, overview, findNode, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
     members, recordAppVersion, renameMember, removeMember, revokeMember, sweepTempAccess, endTempAccess, extendTempAccess, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, listDirectKeys, revokeDirectKey, join, joinPhone, joinRequestStatus, listJoinRequests, decideJoinRequest,
     getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); return policyToString(buildPolicy(allNetworks(), routesFromNodes(nodesNow), linkPairs(nodesNow))); },
