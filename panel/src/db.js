@@ -98,6 +98,10 @@ export function openDb(dataDir) {
   if (!cols.includes('notify_offline')) {
     db.exec('ALTER TABLE networks ADD COLUMN notify_offline INTEGER NOT NULL DEFAULT 0');
   }
+  if (!cols.includes('allowed_ports')) {
+    // regras por porta: '' = todas as portas; senão, lista como "3389,5432,udp:53" (veja normalizePorts em policy.js)
+    db.exec("ALTER TABLE networks ADD COLUMN allowed_ports TEXT NOT NULL DEFAULT ''");
+  }
   const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
   if (!reqCols.includes('auth_id')) {
     // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular

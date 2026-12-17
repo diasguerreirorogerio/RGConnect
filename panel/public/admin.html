@@ -209,6 +209,10 @@
       <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
       <label class="check"><input id="nfNotify" type="checkbox"> Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
+      <label>Portas liberadas nesta rede (vazio = todas)
+        <input id="nfPorts" placeholder="ex.: 3389, 5432, udp:53, 8000-8010" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="muted small">Vale para o que chega às máquinas desta rede vindo da própria rede e das ligações. A rede de suporte continua alcançando tudo, e o ping continua liberado.</p>
       <div id="netFormError" class="error hidden"></div>
       <div class="actions">
         <button type="submit" value="ok">Salvar</button>
