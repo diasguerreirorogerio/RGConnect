@@ -212,11 +212,14 @@
           ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}
           ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}
           ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}
+          ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
           ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
+          ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
+          ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
           ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
           <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
@@ -388,6 +391,43 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#stError'), e); }
   });
 
+  // ---------- inventário (informado pelo app) ----------
+  const fmtMb = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GB` : `${mb} MB`);
+  async function openInventory(nodeId) {
+    let inv;
+    try { inv = await api('GET', `/api/admin/members/${encodeURIComponent(nodeId)}/inventory`); } catch (e) {
+      if (!(await handleAuthError(e))) alert(e.message);
+      return;
+    }
+    $('#invName').textContent = inv.name;
+    $('#invWhen').textContent = `Informado pelo app ${fmtAgo(inv.reportedAt)}. Quem informa é a própria máquina: serve de pista, não de prova.`;
+    const rows = [
+      ['Sistema', [inv.os, inv.osBuild && `build ${inv.osBuild}`].filter(Boolean).join(' · ')],
+      ['Computador', [inv.manufacturer, inv.model].filter(Boolean).join(' ')],
+      ['Processador', [inv.cpu, inv.cores && `${inv.cores} núcleos lógicos`].filter(Boolean).join(' · ')],
+      ['Memória', inv.ramMb ? fmtMb(inv.ramMb) : ''],
+    ].filter((r) => r[1]);
+    $('#invInfo').innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
+    $('#invDisks').innerHTML = inv.disks.map((d) => {
+      const low = d.freeMb / d.totalMb < 0.1;
+      return `<tr><td>${esc(d.name)}</td><td>${esc(fmtMb(d.totalMb))}</td><td>${low ? '<span class="badge warn">' : ''}${esc(fmtMb(d.freeMb))} (${Math.round((d.freeMb / d.totalMb) * 100)}%)${low ? '</span>' : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="3" class="muted">Nenhum disco informado.</td></tr>';
+    $('#invNics').innerHTML = inv.nics.map((n) => `<tr><td>${esc(n.name)}${n.wireless ? ' <span class="badge">Wi-Fi</span>' : ''}</td><td><code>${esc(n.mac)}</code></td><td><code>${esc(n.lanIp)}</code></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhuma placa informada.</td></tr>';
+    show($('#invWifiOnly'), inv.nics.length > 0 && inv.nics.every((n) => n.wireless));
+    $('#invProgCount').textContent = inv.programs.length;
+    $('#invFilter').value = '';
+    const draw = () => {
+      const q = $('#invFilter').value.trim().toLowerCase();
+      const list = inv.programs.filter((p) => !q || p.name.toLowerCase().includes(q));
+      $('#invProgs').innerHTML = list.map((p) => `<tr><td>${esc(p.name)}</td><td class="small">${esc(p.version)}</td></tr>`).join('')
+        || '<tr><td colspan="2" class="muted">Nenhum programa.</td></tr>';
+    };
+    $('#invFilter').oninput = draw;
+    draw();
+    $('#dlgInventory').showModal();
+  }
+
   $('#memberRows').addEventListener('click', async (ev) => {
     const r = ev.target.closest('[data-rename]');
     const d = ev.target.closest('[data-remove]');
@@ -396,8 +436,16 @@
     const te = ev.target.closest('[data-temp-end]');
     const tx = ev.target.closest('[data-temp-extend]');
     const ss = ev.target.closest('[data-sessions]');
+    const iv = ev.target.closest('[data-inventory]');
+    const wk = ev.target.closest('[data-wake]');
     try {
-      if (ss) {
+      if (iv) {
+        openInventory(iv.dataset.inventory);
+      } else if (wk) {
+        if (!confirm(`Ligar "${wk.dataset.name}" pela rede local (Wake-on-LAN)?\nOutra máquina ligada desta rede manda o sinal. Só funciona se a placa de rede e a BIOS estiverem com o Wake-on-LAN ativado e o computador estiver no cabo.`)) return;
+        const r = await api('POST', `/api/admin/members/${wk.dataset.wake}/wake`, {});
+        alert(`Pedido enviado. ${r.relays.join(', ')} vai mandar o sinal no próximo minuto. Se a máquina ligar, ela aparece online em 1 a 3 minutos.`);
+      } else if (ss) {
         openSessions(ss.dataset.sessions, ss.dataset.name);
       } else if (rv) {
         if (!confirm(`Revogar a chave de "${rv.dataset.name}"? Ela para de conectar na hora, as outras máquinas não mudam nada. Para voltar, a máquina precisa entrar de novo (convite ou senha da rede).`)) return;

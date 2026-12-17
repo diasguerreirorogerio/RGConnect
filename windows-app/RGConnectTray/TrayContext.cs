@@ -34,6 +34,11 @@ namespace RGConnectTray
         Dictionary<string, PingResult> latencies = new Dictionary<string, PingResult>();   // IP -> última medida
         DateTime nextPingUtc = DateTime.MinValue;
         DateTime nextSessionsUtc = DateTime.UtcNow.AddMinutes(15);
+        DateTime nextInventoryUtc = DateTime.MinValue;     // inventário: 2 minutos depois de conectar, depois a cada 6 horas
+        DateTime nextWakePollUtc = DateTime.MinValue;      // Wake-on-LAN: pergunta ao painel a cada minuto
+        int inventoryReporting;
+        int wakePolling;
+        readonly HashSet<long> wakeDone = new HashSet<long>();   // pedidos de ligar já atendidos por esta máquina
         int pinging;
         int sessionsReporting;
         int reconnecting;
@@ -187,6 +192,8 @@ namespace RGConnectTray
             var now = DateTime.UtcNow;
             if (st.Connected) connTracker.Update(st.Peers, now); else connTracker.CloseAll(now);
             MaybeReportSessions(st);
+            MaybeReportInventory(st);
+            MaybePollWake(st);
             MaybePing(st);
             MaybeReconnect(st);
             if (st.Connected && !wasConnected) DiagnoseSoon();
@@ -292,6 +299,75 @@ namespace RGConnectTray
                 {
                     if (failed.Count > 0) connTracker.Requeue(failed);
                     Interlocked.Exchange(ref sessionsReporting, 0);
+                }, null);
+            });
+        }
+
+        /// <summary>
+        /// Envia o inventário da máquina: 2 minutos depois de conectar e a cada 6 horas. Se falhar, tenta de novo em 30 minutos.
+        /// A leitura (registro, discos, placas) roda fora da tela.
+        /// </summary>
+        void MaybeReportInventory(Status st)
+        {
+            if (!st.Connected || string.IsNullOrEmpty(st.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl))
+            {
+                if (!st.Connected) nextInventoryUtc = DateTime.MinValue;
+                return;
+            }
+            if (nextInventoryUtc == DateTime.MinValue) { nextInventoryUtc = DateTime.UtcNow.AddMinutes(2); return; }
+            if (DateTime.UtcNow < nextInventoryUtc) return;
+            if (Interlocked.Exchange(ref inventoryReporting, 1) == 1) return;
+            nextInventoryUtc = DateTime.UtcNow.AddMinutes(30);
+            var ip = st.SelfIPv4;
+            var url = cfg.PanelUrl;
+            Task.Run(() =>
+            {
+                var ok = false;
+                try { PanelApi.ReportInventory(url, ip, Inventory.Collect()); ok = true; }
+                catch (Exception) { }
+                ui.Post(_ =>
+                {
+                    if (ok) nextInventoryUtc = DateTime.UtcNow.AddHours(6);
+                    Interlocked.Exchange(ref inventoryReporting, 0);
+                }, null);
+            });
+        }
+
+        /// <summary>
+        /// Wake-on-LAN: com a VPN conectada, pergunta ao painel a cada minuto se há uma máquina desta rede para ligar e, se houver,
+        /// manda o pacote mágico nas redes locais desta máquina. Cada pedido é atendido uma vez só.
+        /// </summary>
+        void MaybePollWake(Status st)
+        {
+            if (!st.Connected || string.IsNullOrEmpty(st.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl)) return;
+            if (DateTime.UtcNow < nextWakePollUtc) return;
+            if (Interlocked.Exchange(ref wakePolling, 1) == 1) return;
+            nextWakePollUtc = DateTime.UtcNow.AddSeconds(60);
+            var ip = st.SelfIPv4;
+            var url = cfg.PanelUrl;
+            var done = new HashSet<long>(wakeDone);
+            Task.Run(() =>
+            {
+                var handled = new List<long>();
+                try
+                {
+                    var orders = PanelApi.PollWake(url, ip).Where(o => !done.Contains(o.Id)).ToList();
+                    if (orders.Count > 0)
+                    {
+                        var targets = WakeOnLan.Targets(LocalLan.Detect().Select(l => l.Cidr));
+                        foreach (var o in orders)
+                        {
+                            WakeOnLan.Send(o.Macs, targets);
+                            handled.Add(o.Id);
+                        }
+                    }
+                }
+                catch (Exception) { }
+                ui.Post(_ =>
+                {
+                    foreach (var id in handled) wakeDone.Add(id);
+                    if (wakeDone.Count > 500) wakeDone.Clear();
+                    Interlocked.Exchange(ref wakePolling, 0);
                 }, null);
             });
         }

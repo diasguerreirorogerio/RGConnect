@@ -131,6 +131,42 @@ namespace RGConnectTray
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/sessions", body);
         }
 
+        /// <summary>Envia o inventário desta máquina (sistema, discos, placas de rede, programas). Autodeclarado: só exibição.</summary>
+        public static void ReportInventory(string panelUrl, string ip, MachineInventory inv)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["inventory"] = inv.ToPayload();
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/inventory", body);
+        }
+
+        /// <summary>Um pedido de Wake-on-LAN: os MACs de uma máquina desta rede que alguém da equipe quer ligar.</summary>
+        public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
+
+        /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar.</summary>
+        public static List<WakeOrder> PollWake(string panelUrl, string ip)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            return ParseWake(Call("POST", panelUrl.TrimEnd('/') + "/api/app/wake", body));
+        }
+
+        public static List<WakeOrder> ParseWake(Dictionary<string, object> d)
+        {
+            var list = new List<WakeOrder>();
+            object v;
+            if (d == null || !d.TryGetValue("wake", out v) || !(v is System.Collections.IEnumerable) || v is string) return list;
+            foreach (var x in (System.Collections.IEnumerable)v)
+            {
+                var o = x as Dictionary<string, object>;
+                if (o == null) continue;
+                var w = new WakeOrder { Id = Json.Long(o, "id") };
+                foreach (var m in Json.StrList(o, "macs")) if (Inventory.NormalizeMac(m).Length > 0) w.Macs.Add(Inventory.NormalizeMac(m));
+                if (w.Id > 0 && w.Macs.Count > 0) list.Add(w);
+            }
+            return list;
+        }
+
         public static string GetLoginServer(string panelUrl)
         {
             return GetInfo(panelUrl).LoginServer;

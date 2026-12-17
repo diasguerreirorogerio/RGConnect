@@ -167,6 +167,27 @@ export function openDb(dataDir) {
       UNIQUE (src_ip, dst_ip, started_at)
     );
     CREATE INDEX IF NOT EXISTS peer_sessions_started ON peer_sessions (started_at);
+
+    -- Inventário que o app Windows informa (sistema, discos, placas de rede, programas). AUTODECLARADO: só exibição e o MAC
+    -- do Wake-on-LAN. Chave: IP da máquina na VPN.
+    CREATE TABLE IF NOT EXISTS app_inventory (
+      ip          TEXT PRIMARY KEY,
+      data        TEXT NOT NULL,
+      reported_at TEXT NOT NULL
+    );
+
+    -- Pedidos de Wake-on-LAN: valem alguns minutos; os apps ligados na mesma rede mandam o pacote mágico enquanto valem.
+    CREATE TABLE IF NOT EXISTS wake_requests (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      network     TEXT NOT NULL,
+      node_id     TEXT NOT NULL,
+      node_name   TEXT NOT NULL DEFAULT '',
+      macs        TEXT NOT NULL,
+      created_by  TEXT NOT NULL DEFAULT '',
+      created_at  TEXT NOT NULL,
+      expires_at  TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS wake_requests_open ON wake_requests (network, expires_at);
   `);
   return db;
 }

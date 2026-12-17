@@ -452,6 +452,30 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgInventory" style="max-width:760px">
+    <h2>Inventário de <span id="invName"></span></h2>
+    <p id="invWhen" class="small muted"></p>
+    <div class="table-wrap"><table><tbody id="invInfo"></tbody></table></div>
+    <h3>Discos</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Disco</th><th>Tamanho</th><th>Livre</th></tr></thead>
+      <tbody id="invDisks"></tbody>
+    </table></div>
+    <h3>Placas de rede</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Placa</th><th>Endereço físico (MAC)</th><th>IP na rede local</th></tr></thead>
+      <tbody id="invNics"></tbody>
+    </table></div>
+    <p id="invWifiOnly" class="small muted hidden">Esta máquina só tem Wi-Fi: o Wake-on-LAN quase nunca funciona sem o cabo de rede.</p>
+    <h3>Programas instalados (<span id="invProgCount"></span>)</h3>
+    <input id="invFilter" placeholder="Procurar programa" autocomplete="off">
+    <div class="table-wrap" style="max-height:34vh;overflow:auto;margin-top:8px"><table>
+      <thead><tr><th>Programa</th><th>Versão</th></tr></thead>
+      <tbody id="invProgs"></tbody>
+    </table></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
   <dialog id="dlgSessions" style="max-width:960px">
     <h2>Registro de sessões <span id="sesFor" class="muted small"></span></h2>
     <div class="row" style="align-items:flex-end">
