@@ -3,7 +3,7 @@
 # Uso: sudo ./scripts/diagnostico.sh
 # Cole a saída inteira quando pedir ajuda.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 ok=0; fail=0; warn=0
 pass() { printf '  \033[32mOK\033[0m     %s\n' "$*"; ok=$((ok + 1)); }
@@ -36,13 +36,13 @@ restarts="$(docker inspect -f '{{.Name}} {{.RestartCount}}' rgconnect-headscale 
 
 section "Portas no VPS"
 for p in 80 443; do
-  ss -ltnH "sport = :$p" | grep -q . && pass "TCP $p ouvindo" || bad "TCP $p não está ouvindo"
+  grep -q . <<<"$(ss -ltnH "sport = :$p")" && pass "TCP $p ouvindo" || bad "TCP $p não está ouvindo"
 done
-ss -lunH "sport = :3478" | grep -q . && pass "UDP 3478 (STUN) ouvindo" || bad "UDP 3478 (STUN) não está ouvindo"
-ss -lunH "sport = :443" | grep -q . && pass "UDP 443 ouvindo" || note "UDP 443 não está ouvindo (HTTP/3 opcional)"
-if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
+grep -q . <<<"$(ss -lunH "sport = :3478")" && pass "UDP 3478 (STUN) ouvindo" || bad "UDP 3478 (STUN) não está ouvindo"
+grep -q . <<<"$(ss -lunH "sport = :443")" && pass "UDP 443 ouvindo" || note "UDP 443 não está ouvindo (HTTP/3 opcional)"
+if command -v ufw >/dev/null && grep -q 'Status: active' <<<"$(ufw status)"; then
   for r in 80/tcp 443/tcp 3478/udp; do
-    ufw status | grep -q "^$r" && pass "ufw libera $r" || bad "ufw não libera $r";
+    grep -q "^$r" <<<"$(ufw status)" && pass "ufw libera $r" || bad "ufw não libera $r";
   done
 fi
 note "o firewall do painel do provedor não dá para conferir daqui: libere 80/tcp, 443/tcp, 443/udp e 3478/udp"
@@ -88,7 +88,7 @@ else bad "painel não alcança o Headscale"; fi
 code="$(docker compose exec -T panel wget -S -qO /dev/null --header "Authorization: Bearer ${HEADSCALE_API_KEY}" http://headscale:8080/api/v1/user 2>&1 | awk '/HTTP\// {print $2; exit}')"
 if [[ "$code" == "200" ]]; then pass "chave de API do painel aceita pelo Headscale"
 else bad "chave de API recusada (HTTP ${code:-?})"; hint "crie outra: docker compose exec headscale headscale apikeys create --expiration 3650d, grave em HEADSCALE_API_KEY no .env e rode docker compose up -d panel"; fi
-if docker compose logs panel 2>/dev/null | grep -q 'sincronizadas com o Headscale'; then pass "painel sincronizou redes e política"
+if grep -q 'sincronizadas com o Headscale' <<<"$(docker compose logs panel 2>/dev/null)"; then pass "painel sincronizou redes e política"
 else note "painel ainda não sincronizou"; hint "docker compose logs --tail=50 panel"; fi
 if docker compose exec -T panel sh -c 'touch /data/.teste && rm /data/.teste' 2>/dev/null; then pass "painel consegue gravar em /data"
 else bad "painel não consegue gravar em /data"; hint "sudo chown -R 1000:1000 data/panel && docker compose restart panel"; fi
@@ -97,7 +97,12 @@ else bad "painel não consegue gravar em /data"; hint "sudo chown -R 1000:1000 d
 section "Recursos"
 echo "  disco livre: $(df -h . | awk 'NR==2 {print $4}')   memória disponível: $(free -h | awk '/Mem:/ {print $7}')"
 last_backup="$(ls -1t backups/rgconnect-*.tar.gz 2>/dev/null | head -n1)"
-[[ -n "$last_backup" ]] && pass "último backup: $last_backup" || note "nenhum backup ainda (sudo ./scripts/backup.sh)"
+if [[ -n "$last_backup" ]]; then
+  bk_h=$(( ($(date +%s) - $(stat -c %Y "$last_backup")) / 3600 ))
+  # o cron roda todo dia às 3h: mais de 36 h sem backup novo quer dizer que o agendamento não está rodando
+  if [[ $bk_h -le 36 ]]; then pass "último backup: $last_backup (há ${bk_h}h)"
+  else bad "último backup local há ${bk_h}h ($last_backup): o backup diário não está rodando"; hint "veja a seção 'Avisos e agendamentos' abaixo e rode sudo ./scripts/backup.sh"; fi
+else note "nenhum backup ainda (sudo ./scripts/backup.sh)"; fi
 if [[ -n "${BACKUP_REMOTE:-}" ]]; then
   if [[ -f backups/.ultimo-externo ]]; then
     age_h=$(( ($(date +%s) - $(cat backups/.ultimo-externo)) / 3600 ))
@@ -119,6 +124,55 @@ if [[ -f backups/.ultimo-ensaio ]]; then
 elif [[ -n "${BACKUP_REMOTE:-}" ]]; then note "a restauração nunca foi ensaiada: só um backup restaurado de verdade prova que funciona"; hint "sudo ./scripts/backup-ensaio.sh (docs/ENSAIO-RESTAURACAO.md)"; fi
 if [[ -n "${HEARTBEAT_URL:-}" ]]; then pass "monitoramento externo configurado (avisa um serviço a cada 5 minutos)"
 else note "sem monitoramento externo: se o VPS inteiro cair, ninguém avisa"; hint "sudo ./scripts/monitor-configurar.sh"; fi
+
+section "Avisos e agendamentos"
+# Canais de aviso do painel (Telegram e WhatsApp). Sem nenhum, ninguém fica sabendo de máquina ou loja offline.
+canais=0
+if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then pass "avisos pelo Telegram configurados"; canais=$((canais + 1))
+elif [[ -n "${TELEGRAM_BOT_TOKEN:-}${TELEGRAM_CHAT_ID:-}" ]]; then bad "Telegram pela metade: precisa de TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID"; fi
+wa_provider="$(printf '%s' "${WHATSAPP_PROVIDER:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+if [[ -n "$wa_provider" ]]; then
+  wa_falta=()
+  [[ "$wa_provider" == callmebot || "$wa_provider" == evolution ]] || wa_falta+=("WHATSAPP_PROVIDER válido (callmebot ou evolution)")
+  [[ "$(printf '%s' "${WHATSAPP_PHONE:-}" | tr -cd '0-9' | wc -c)" -ge 10 ]] || wa_falta+=("WHATSAPP_PHONE com DDI e DDD")
+  [[ -n "${WHATSAPP_API_KEY:-}" ]] || wa_falta+=(WHATSAPP_API_KEY)
+  if [[ "$wa_provider" == evolution ]]; then
+    [[ "${WHATSAPP_API_URL:-}" =~ ^https?:// ]] || wa_falta+=("WHATSAPP_API_URL com http(s)://")
+    [[ -n "${WHATSAPP_INSTANCE:-}" ]] || wa_falta+=(WHATSAPP_INSTANCE)
+  fi
+  if [[ ${#wa_falta[@]} -eq 0 ]]; then pass "avisos pelo WhatsApp configurados ($wa_provider)"; canais=$((canais + 1))
+  else bad "WhatsApp configurado pela metade: falta ${wa_falta[*]}"; hint "veja a seção de avisos pelo WhatsApp no README e rode docker compose up -d panel"; fi
+fi
+if [[ $canais -gt 0 ]]; then
+  echo "         marque 'Avisar quando máquinas desta rede ficarem offline' nas redes que devem avisar; o botão 'Testar aviso' do painel confere o envio"
+else note "nenhum canal de aviso (Telegram ou WhatsApp): máquina ou loja offline não gera aviso"; hint "veja as seções de avisos do README"; fi
+
+# Agendamentos: o backup diário e o heartbeat só existem se o cron estiver rodando e tiver a linha deles.
+CRON_DIR="${CRON_DIR:-/etc/cron.d}"
+agendado() { # agendado NOME_DO_SCRIPT -> 0 se alguma linha ativa (não comentada) do cron chama o script
+  local f re="^[[:space:]]*[^#[:space:]].*scripts/${1//./\\.}"
+  for f in "$CRON_DIR"/*; do
+    [[ -f "$f" ]] && grep -Eq "$re" "$f" 2>/dev/null && return 0
+  done
+  grep -Eq "$re" <<<"$(crontab -l -u root 2>/dev/null)"
+}
+cron_svc=""
+if command -v systemctl >/dev/null; then
+  for u in cron crond; do systemctl cat "$u.service" >/dev/null 2>&1 && { cron_svc="$u"; break; }; done
+fi
+if [[ -n "$cron_svc" ]]; then
+  if systemctl is-active --quiet "$cron_svc"; then pass "serviço $cron_svc rodando"
+  else bad "o serviço $cron_svc está parado: nenhum agendamento roda (nem o backup diário)"; hint "sudo systemctl enable --now $cron_svc"; fi
+fi
+if agendado backup.sh; then pass "backup diário agendado no cron"
+else
+  bad "o backup diário não está agendado no cron"
+  hint "echo '0 3 * * * root $PWD/scripts/backup.sh' | sudo tee /etc/cron.d/rgconnect-backup"
+fi
+if [[ -n "${HEARTBEAT_URL:-}" ]]; then
+  if agendado heartbeat.sh; then pass "heartbeat agendado no cron"
+  else bad "HEARTBEAT_URL configurado, mas o heartbeat não está agendado: o serviço externo vai alertar como se o VPS tivesse caído"; hint "sudo ./scripts/monitor-configurar.sh"; fi
+fi
 
 printf '\nResumo: %d OK, %d atenção, %d falha(s)\n' "$ok" "$warn" "$fail"
 [[ $fail -eq 0 ]]

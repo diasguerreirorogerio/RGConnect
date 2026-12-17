@@ -49,7 +49,16 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_APPROVER_IDS: ${TELEGRAM_APPROVER_IDS:-}
       OFFLINE_ALERT_MINUTES: ${OFFLINE_ALERT_MINUTES:-10}
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-}
+      WHATSAPP_PHONE: ${WHATSAPP_PHONE:-}
+      WHATSAPP_API_KEY: ${WHATSAPP_API_KEY:-}
+      WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
+      WHATSAPP_INSTANCE: ${WHATSAPP_INSTANCE:-}
+      WHATSAPP_AVISOS: ${WHATSAPP_AVISOS:-}
       TRUST_PROXY: "1"
+    # deixa o painel alcançar um serviço do próprio VPS (ex.: Evolution API) em http://host.docker.internal:PORTA
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data/panel:/data
 

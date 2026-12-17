@@ -113,13 +113,14 @@
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
-      show($('#btnTestNotify'), n.telegram && me.role === 'admin');
-      show($('#btnNotices'), n.telegram && me.role === 'admin');
+      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp'].filter(Boolean);
+      show($('#btnTestNotify'), canais.length > 0 && me.role === 'admin');
+      show($('#btnNotices'), canais.length > 0 && me.role === 'admin');
       markNoticeHealth(n.telegramHealth);
-      $('#nfNotify').disabled = !n.telegram;
-      $('#nfNotify').parentElement.title = n.telegram
-        ? `Avisa depois de ${n.offlineMinutes} minutos offline`
-        : 'Configure TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env para ativar';
+      $('#nfNotify').disabled = !canais.length;
+      $('#nfNotify').parentElement.title = canais.length
+        ? `Avisa pelo ${canais.join(' e ')} depois de ${n.offlineMinutes} minutos offline. Se todas as máquinas da rede caírem, chega um aviso só.`
+        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID) ou o WhatsApp (WHATSAPP_PROVIDER etc.) no .env para ativar';
     } catch { /* ignora */ }
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
@@ -750,15 +751,16 @@
     }
   });
 
-  // ---------- histórico dos avisos do Telegram ----------
+  // ---------- histórico dos avisos (Telegram e WhatsApp) ----------
   const noticeKinds = {
     join_request: 'Pedido de entrada', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
+    offline_rede: 'Rede inteira offline', online_rede: 'Rede voltou',
     teste: 'Teste', verificacao: 'Verificação da conexão', aviso: 'Aviso',
   };
   function markNoticeHealth(h) {
     const bad = !!(h && h.failing);
-    $('#btnNotices').textContent = bad ? 'Avisos do Telegram ⚠' : 'Avisos do Telegram';
-    $('#btnNotices').title = bad ? 'A última tentativa de falar com o Telegram FALHOU. Clique para ver o motivo.' : 'Últimos avisos enviados pelo Telegram, e as falhas';
+    $('#btnNotices').textContent = bad ? 'Avisos enviados ⚠' : 'Avisos enviados';
+    $('#btnNotices').title = bad ? 'A última tentativa de mandar um aviso FALHOU. Clique para ver o motivo.' : 'Últimos avisos enviados pelo Telegram e pelo WhatsApp, e as falhas';
   }
   async function loadNotices() {
     try {
@@ -769,7 +771,7 @@
         ? `Último sucesso: ${fmtDate(h.lastOkAt)} (${fmtAgo(h.lastOkAt)}). Falhas nas últimas 24 h: ${h.failures24h}.`
         : `Nenhum aviso entregue ainda. Falhas nas últimas 24 h: ${h.failures24h}.`;
       $('#noticeAlert').textContent = h.failing
-        ? `A última tentativa falhou${h.lastFailAt ? ` (${fmtAgo(h.lastFailAt)})` : ''}. Confira TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env e o erro abaixo. Se o token foi trocado ou revogado, atualize e rode: docker compose up -d panel.`
+        ? `A última tentativa falhou${h.lastFailAt ? ` (${fmtAgo(h.lastFailAt)})` : ''}. Veja o erro abaixo. Mensagens marcadas com [WhatsApp]: confira WHATSAPP_PHONE e WHATSAPP_API_KEY no .env. As outras: confira TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID. Depois de mudar o .env, rode: docker compose up -d panel.`
         : '';
       show($('#noticeAlert'), !!h.failing);
       $('#noticeRows').innerHTML = r.rows.length ? r.rows.map((x) => `
@@ -790,8 +792,9 @@
 
   $('#btnTestNotify').addEventListener('click', async () => {
     try {
-      await api('POST', '/api/admin/notifications/test', {});
-      alert('Mensagem de teste enviada no Telegram.');
+      const r = await api('POST', '/api/admin/notifications/test', {});
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      alert(`Mensagem de teste enviada${foi.length ? ` pelo ${foi.join(' e ')}` : ''}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
 
