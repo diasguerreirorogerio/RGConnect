@@ -50,7 +50,7 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 - dado que vem do app Windows (versão, saúde da máquina) é **autodeclarado**: serve só para exibir, nunca para decidir acesso;
 - nada de segredo (chaves, tokens, `.env`) em código, logs, relatórios, PRs ou capturas.
 
-**Como testar.** Toda mudança de comportamento leva teste. O padrão do painel é o Headscale simulado + `startServer`. Antes de confiar num teste novo, quebre a mudança de propósito (mutação) e veja o teste falhar. Para telas: rode no Chromium (Playwright) em desktop e celular, claro e escuro. Para o app: `windows-app/tests/UiSnapshot.cs` com Xvfb.
+**Como testar.** Toda mudança de comportamento leva teste. O padrão do painel é o Headscale simulado + `startServer`. O `startServer` chama o `createApp` e não passa pela execução direta (`node src/server.js`): mudou o que roda na subida, o `test/subida.test.js` sobe o painel como o contêiner sobe e precisa continuar passando. Antes de confiar num teste novo, quebre a mudança de propósito (mutação) e veja o teste falhar. Para telas: rode no Chromium (Playwright) em desktop e celular, claro e escuro. Para o app: `windows-app/tests/UiSnapshot.cs` com Xvfb.
 
 **Scripts de Bash.** Passam no `shellcheck -S warning`, são idempotentes, fazem cópia do que alteram e voltam atrás sozinhos se algo falhar. Testes com `docker`, `curl`, `caddy` e `systemctl` falsos no `PATH`.
 
