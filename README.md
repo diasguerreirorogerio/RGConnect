@@ -393,7 +393,19 @@ Fica registrado na auditoria quais máquinas saíram.
 ### Atualização sem perguntar (versões assinadas)
 
 O app Windows 1.5.0 instala versões novas sozinho **só** quando a versão vem assinada com a chave cuja parte pública está embutida no app.
-Sem chave (o padrão), ele continua avisando e perguntando. Para ligar, no computador onde você compila o app (não no VPS):
+Sem chave (o padrão), ele continua avisando e perguntando.
+
+**No Windows, com duplo clique** (sem Git Bash nem openssl), pela pasta `ferramentas/assinatura-windows`:
+
+1. `gerar-chave.cmd`, uma vez: cria a chave privada em `%USERPROFILE%\.rgconnect-assinatura` (só a sua conta do Windows acessa) e
+   copia a parte pública. Cole a parte pública no chat; ela entra no `UpdateKey.cs` num PR, com a versão do app aumentada.
+2. `assinar-versao.cmd`, a cada versão nova do app: digite o número do PR (ou Enter para a `main`). Ele baixa do GitHub o exe e a versão
+   daquele PR, confere que o app tem a sua parte pública, assina e copia a assinatura. Cole no chat; ela vira o `RGConnect.sig` do PR.
+
+A chave privada nunca sai do seu computador. A parte pública e a assinatura podem ser mostradas a qualquer um. PRs que vêm de cópias
+(forks) do repositório não são assinados.
+
+**No Linux ou no Git Bash**, no computador onde você compila o app (não no VPS):
 
 ```
 ./scripts/assinar-app.sh gerar      # uma vez: cria a chave fora do repositório e grava a parte pública no app

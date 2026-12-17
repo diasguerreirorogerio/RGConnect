@@ -82,4 +82,5 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 - App 1.6.0 (inventário e Wake-on-LAN): a lógica tem teste (inclusive o pacote mágico enviado por UDP no Linux), mas a leitura do registro, da memória e dos programas instalados e o Wake-on-LAN de verdade não foram exercitados num Windows real.
 - Acesso temporário e revogar chave usam o campo `preAuthKey` da máquina no Headscale (com reserva por nome e horário); isso só foi conferido no Headscale simulado.
 - App 1.7.0 (CPU, memória e tempo ligado; enviar arquivos pela VPN): a lógica e um envio real entre dois processos foram testados no Linux (Mono), mas a leitura dos contadores do Windows, a regra do firewall (`netsh`), a escuta no IP da VPN e a marca "veio de fora" não foram exercitadas num Windows real.
+- Assinatura pelo Windows (`ferramentas/assinatura-windows`): os testes rodam no Windows PowerShell do CI e conferem a assinatura com o próprio app; o duplo clique num PC de verdade, a área de transferência e o download do GitHub fora do CI não foram exercitados.
 - Backlog em aberto: assinatura digital do exe (Authenticode), cliente macOS.
