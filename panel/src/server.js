@@ -11,7 +11,7 @@ import { searchAudit, auditActions, auditCsv } from './audit-search.js';
 import { createNoticeLog } from './notice-log.js';
 import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
-import { createService, UserError } from './service.js';
+import { createService, UserError, normalizeHostname } from './service.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
@@ -109,14 +109,24 @@ export function createApp(opts = {}) {
   // Scripts de entrada (estilo Hamachi) com o endereço do painel já embutido.
   const psTemplate = fs.readFileSync(path.join(ROOT, 'clients', 'windows', 'entrar-rgconnect.ps1'), 'utf8');
   const shTemplate = fs.readFileSync(path.join(ROOT, 'clients', 'linux', 'entrar-rgconnect.sh'), 'utf8');
-  const fillTemplate = (tpl, invite) => tpl
-    .replaceAll('__PANEL_URL__', publicUrl)
-    .replaceAll('__LOGIN_SERVER__', loginServer)
-    .replaceAll('__INVITE__', /^[A-Z0-9]{6,16}$/.test(invite || '') ? invite : '');
+  // Modo silencioso (?silencioso=1, só com convite) e nome da máquina (?nome=caixa-01) para instalar vários caixas sem perguntas.
+  // Tudo que entra no script passa por uma lista fechada de caracteres (o script é executado do jeito que chega).
+  const fillTemplate = (tpl, invite, q = {}) => {
+    const okInvite = /^[A-Z0-9]{6,16}$/.test(invite || '') ? invite : '';
+    const silent = okInvite && ['1', 'sim', 'true'].includes(String(q.silencioso || '').toLowerCase()) ? '1' : '';
+    let host = '';
+    try { host = q.nome ? normalizeHostname(String(q.nome)) : ''; } catch { host = ''; }
+    return tpl
+      .replaceAll('__PANEL_URL__', publicUrl)
+      .replaceAll('__LOGIN_SERVER__', loginServer)
+      .replaceAll('__INVITE__', okInvite)
+      .replaceAll('__SILENT__', silent)
+      .replaceAll('__HOSTNAME__', host);
+  };
   app.get('/entrar.ps1', (req, res) => {
     res.type('text/plain; charset=utf-8')
       .set('Content-Disposition', 'inline; filename="entrar-rgconnect.ps1"')
-      .send(fillTemplate(psTemplate, String(req.query.convite || '').toUpperCase()));
+      .send(fillTemplate(psTemplate, String(req.query.convite || '').toUpperCase(), req.query));
   });
   // App de bandeja do Windows, com o endereço do painel (e o convite, se houver) embutido no final do exe.
   const exePath = path.join(ROOT, 'clients', 'windows', 'RGConnect.exe');
@@ -167,7 +177,7 @@ export function createApp(opts = {}) {
 
   app.get('/entrar.sh', (req, res) => {
     res.type('text/plain; charset=utf-8')
-      .send(fillTemplate(shTemplate, String(req.query.convite || '').toUpperCase()));
+      .send(fillTemplate(shTemplate, String(req.query.convite || '').toUpperCase(), req.query));
   });
 
   // ---------- API pública ----------

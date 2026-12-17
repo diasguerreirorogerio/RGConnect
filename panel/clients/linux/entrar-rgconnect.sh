@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 # RGConnect - entrar em uma rede no Linux.
 # Uso: curl -fsSL "__PANEL_URL__/entrar.sh" | sudo bash
+# Sem perguntas (varias maquinas):  curl -fsSL "__PANEL_URL__/entrar.sh?convite=CODIGO&silencioso=1" | sudo bash
+#   (opcional: &nome=servidor-01). Codigo de saida: 0 entrou, 1 erro, 2 o pedido nao foi aprovado em 30 minutos.
 set -euo pipefail
 
 PANEL_URL='__PANEL_URL__'
 LOGIN_SERVER='__LOGIN_SERVER__'
 INVITE='__INVITE__'
+SILENT='__SILENT__'
+HOST_ARG='__HOSTNAME__'
 
 if [[ $EUID -ne 0 ]]; then
   echo "Rode como root (sudo)." >&2
   exit 1
 fi
 
-# Quando o script vem por pipe, o teclado precisa ser lido do terminal.
-exec 3</dev/tty
+if [[ "$SILENT" == "1" && -z "$INVITE" ]]; then
+  echo "O modo silencioso precisa de um convite valido (?convite=CODIGO&silencioso=1)." >&2
+  exit 1
+fi
+
+# Quando o script vem por pipe, o teclado precisa ser lido do terminal (no modo silencioso nada e perguntado).
+if [[ "$SILENT" != "1" ]]; then
+  exec 3</dev/tty
+fi
 
 if ! command -v tailscale >/dev/null 2>&1; then
   echo "== Instalando o cliente (Tailscale) =="
@@ -32,8 +43,11 @@ else
   read -r -u 3 -s -p "Senha da rede: " pass; echo
   body_base=$(jq -n --arg n "$net" --arg p "$pass" '{network:$n, password:$p}')
 fi
-default_host=$(hostname -s | tr '[:upper:]' '[:lower:]')
-read -r -u 3 -p "Nome desta maquina na rede [$default_host]: " host
+default_host=${HOST_ARG:-$(hostname -s | tr '[:upper:]' '[:lower:]')}
+host=''
+if [[ "$SILENT" != "1" ]]; then
+  read -r -u 3 -p "Nome desta maquina na rede [$default_host]: " host
+fi
 host=${host:-$default_host}
 body=$(jq --arg h "$host" '. + {hostname:$h}' <<<"$body_base")
 
@@ -44,7 +58,12 @@ if [[ "$code" == "202" ]]; then
   req_id=$(jq -r .requestId <<<"$json")
   token=$(jq -r .token <<<"$json")
   echo "Pedido enviado. Aguardando o administrador aprovar a entrada (Ctrl+C para desistir)..."
+  started=$SECONDS
   while :; do
+    if [[ "$SILENT" == "1" ]] && (( SECONDS - started >= 1800 )); then
+      echo "O pedido de entrada nao foi aprovado em 30 minutos." >&2
+      exit 2
+    fi
     sleep 5
     resp=$(curl -sS -H "X-Join-Token: $token" -w $'\n%{http_code}' "$PANEL_URL/api/join/requests/$req_id")
     code=${resp##*$'\n'}

@@ -709,6 +709,7 @@
       $('#siLink').textContent = inv.link;
       $('#siApp').textContent = `${location.origin}/download/RGConnect.exe?convite=${inv.code}`;
       $('#siPs').textContent = `irm ${location.origin}/entrar.ps1?convite=${inv.code} | iex`;
+      $('#siPsSilent').textContent = `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm '${location.origin}/entrar.ps1?convite=${inv.code}&silencioso=1' | iex"`;
       $('#siPhone').textContent = `${location.origin}/celular?convite=${inv.code}`;
       $('#dlgShowInvite').showModal();
       loadInvites();
