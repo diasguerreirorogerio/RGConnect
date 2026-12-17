@@ -250,8 +250,14 @@ O painel pode avisar num chat ou grupo do Telegram quando:
 
 - alguém **pede para entrar** numa rede com aprovação (com o link do painel);
 - uma **máquina nova** entra em qualquer rede;
-- uma máquina de rede marcada com **"Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline"** fica offline
-  por mais de 10 minutos, e quando ela volta.
+- uma máquina de rede marcada com **"Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline, com disco quase
+  cheio ou com problema"** fica offline por mais de 10 minutos, e quando ela volta;
+- numa rede marcada assim, um disco da máquina fica com **menos de 10% livre** (vem do inventário do app, a cada 6 horas) ou a
+  verificação do app encontra um **problema** (Tailscale parado ou ausente, nomes que não resolvem, RDP sem porta ou bloqueado
+  no firewall, aviso do Tailscale). O aviso sai uma vez; se o problema continuar, lembra de novo depois de 7 dias; quando ele
+  some, chega um aviso curto ("o disco C: voltou a ter espaço"). "RDP desligado" e "usa o servidor antigo" não avisam. Essa
+  informação é **autodeclarada** pelo app: serve de pista para o suporte, não decide acesso. Máquinas com app anterior ao 1.6.0
+  não mandam o inventário, então não avisam de disco.
 
 **Loja inteira offline: um aviso só.** Máquinas da mesma rede que caem quase juntas (até 2 minutos de diferença) chegam num
 aviso só, com os nomes ("3 máquinas da rede Loja Centro estão offline há 10 min: caixa01, caixa02 e servidor"). Quando **todas**
@@ -288,7 +294,7 @@ mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o núme
 
 ### 7. Avisos no WhatsApp (opcional)
 
-Os avisos de offline (máquina caiu, rede inteira caiu e a volta) também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
+Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio e de problema na máquina também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
 Escolha um provedor em `WHATSAPP_PROVIDER` no `.env`:
 
 | Provedor | Para quem | O que configurar |
@@ -304,7 +310,7 @@ WHATSAPP_PHONE=5562999998888         # quem recebe: DDI + DDD + número, só nú
 WHATSAPP_API_KEY=...                 # apikey da CallMeBot ou da Evolution API
 WHATSAPP_API_URL=                    # só evolution
 WHATSAPP_INSTANCE=                   # só evolution
-WHATSAPP_AVISOS=                     # vazio = só offline e volta; "todos" = os mesmos avisos do Telegram
+WHATSAPP_AVISOS=                     # vazio = offline, volta, disco e problemas; "todos" = os mesmos avisos do Telegram
 ```
 
 Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou WhatsApp)..."** nas redes que devem avisar e use
