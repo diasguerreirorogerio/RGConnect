@@ -39,6 +39,11 @@ Endereços (o [sslip.io](https://sslip.io) faz o nome apontar para o IP, sem pre
   Atenção: as máquinas ligadas passam a **aparecer** umas para as outras (nome e IP), mesmo quando a conexão
   só pode ser iniciada num sentido. Isso vale também para a rede de suporte. Cada ligação criada ou removida entra
   no registro de atividades e gera aviso no Telegram. O botão **Mapa de acesso** mostra, em frases e numa tabela, quem inicia conexões para quem.
+- **Regras por porta**: em **Configurar** a rede, o campo "Portas liberadas nesta rede" deixa chegar às máquinas dela só
+  o necessário (ex.: `3389, 5432` para Área de Trabalho Remota e PostgreSQL). Aceita números, faixas (`8000-8010`) e `tcp:` ou
+  `udp:` na frente (`udp:53`); sem prefixo vale para TCP e UDP. Vazio = todas as portas (o padrão, igual a antes).
+  A regra vale para quem chega da própria rede e das ligações, e também para as sub-redes da loja. A **rede de suporte continua
+  alcançando todas as portas**, e o ping continua liberado. A mudança vai para o Headscale na hora e aparece como selo na tela da rede.
 - O tráfego de internet das máquinas **não** passa pelo VPN, só o tráfego entre as máquinas da rede.
 - O VPS em si não faz parte das redes, então os serviços dele (PostgreSQL, MCP) não ficam expostos pela VPN.
 

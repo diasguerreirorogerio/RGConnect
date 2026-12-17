@@ -1,4 +1,4 @@
-import { buildPolicy, policyToString, routesFromNodes } from './policy.js';
+import { buildPolicy, policyToString, routesFromNodes, normalizePorts, portList } from './policy.js';
 import { parseIPv4Cidr, toVia, fromVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
 import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
@@ -34,6 +34,10 @@ export function normalizeHostname(name) {
   return h;
 }
 
+function parsePorts(input) {
+  try { return normalizePorts(input); } catch (e) { throw new UserError(e.message); }
+}
+
 function toNetworkDto(n) {
   return {
     id: n.id,
@@ -44,6 +48,8 @@ function toNetworkDto(n) {
     joinEnabled: !!n.join_enabled,
     requireApproval: !!n.require_approval,
     notifyOffline: !!n.notify_offline,
+    // [] = todas as portas
+    allowedPorts: portList(n),
     maxMembers: n.max_members,
     createdAt: n.created_at,
   };
@@ -191,7 +197,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     });
   }
 
-  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false }) {
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false, allowedPorts = '' }) {
     // A rede de suporte alcança todas as outras: por padrão, entrar nela exige aprovação.
     if (requireApproval === undefined) requireApproval = !!isSupport;
     name = String(name || '').trim().toLowerCase();
@@ -203,14 +209,15 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     maxMembers = Number(maxMembers);
     if (!Number.isInteger(maxMembers) || maxMembers < 1 || maxMembers > 1000) throw new UserError('Limite de membros inválido.');
     displayName = String(displayName || name).trim().slice(0, 80);
+    const ports = parsePorts(allowedPorts);
 
     const existing = (await hs.listUsers()).find((u) => u.name === name);
     const user = existing || (await hs.createUser(name, displayName));
     const info = db.prepare(`
-      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline, allowed_ports)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
-      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0);
+      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0, ports);
     await syncPolicy();
     return toNetworkDto(getNetwork(info.lastInsertRowid));
   }
@@ -226,6 +233,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     if (patch.notifyOffline !== undefined) { fields.push('notify_offline = ?'); values.push(patch.notifyOffline ? 1 : 0); }
     if (patch.requireApproval !== undefined) { fields.push('require_approval = ?'); values.push(patch.requireApproval ? 1 : 0); }
     if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
+    const ports = patch.allowedPorts !== undefined ? parsePorts(patch.allowedPorts) : null;
+    if (ports !== null) { fields.push('allowed_ports = ?'); values.push(ports); }
     if (patch.maxMembers !== undefined) {
       const m = Number(patch.maxMembers);
       if (!Number.isInteger(m) || m < 1 || m > 1000) throw new UserError('Limite de membros inválido.');
@@ -236,7 +245,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       fields.push('password_hash = ?'); values.push(hashPassword(String(patch.password)));
     }
     if (fields.length) db.prepare(`UPDATE networks SET ${fields.join(', ')} WHERE id = ?`).run(...values, id);
-    if (patch.isSupport !== undefined && !!patch.isSupport !== !!n.is_support) await syncPolicy();
+    const supportChanged = patch.isSupport !== undefined && !!patch.isSupport !== !!n.is_support;
+    if (supportChanged || (ports !== null && ports !== (n.allowed_ports || ''))) await syncPolicy();
     return toNetworkDto(getNetwork(id));
   }
 
@@ -324,7 +334,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       });
     }
     return {
-      networks: nets.map((n) => ({ ...dto(n), isSupport: !!n.is_support, machineCount: count(n) })),
+      networks: nets.map((n) => ({ ...dto(n), isSupport: !!n.is_support, machineCount: count(n), allowedPorts: portList(n) })),
       edges,
     };
   }
