@@ -607,7 +607,7 @@ export function createApp(opts = {}) {
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, approver, sessionTracker, sweepTemp } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
