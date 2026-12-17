@@ -166,6 +166,20 @@ irm "https://vpn.179.66.139.189.sslip.io/entrar.ps1?convite=CODIGO" | iex
 Também dá para abrir `https://vpn.179.66.139.189.sslip.io/entrar` no navegador da máquina,
 preencher o formulário e copiar os comandos.
 
+**Vários caixas de uma vez, sem nenhuma pergunta.** Crie um convite com usos suficientes (ex.: 10 usos) e rode
+num **PowerShell de administrador** em cada máquina, ou mande a sua ferramenta de implantação rodar (ela costuma
+rodar como SYSTEM, o que também serve). O comando aparece pronto na janela do convite:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm 'https://vpn.179.66.139.189.sslip.io/entrar.ps1?convite=CODIGO&silencioso=1' | iex"
+```
+
+Ele instala o Tailscale se precisar, entra na rede com o nome do computador (ou `&nome=caixa-01` no endereço) e libera
+o ping, sem perguntar nada nem abrir a janela de administrador. O registro fica em `C:\ProgramData\RGConnect\instalacao.log`.
+Termina com código **0** (entrou), **1** (erro) ou **2** (a rede exige aprovação e ninguém aprovou em 30 minutos).
+O modo silencioso só funciona com convite: com senha, o script sempre pergunta. No Linux é igual:
+`curl -fsSL "https://.../entrar.sh?convite=CODIGO&silencioso=1" | sudo bash`.
+
 ### 3. Linux
 
 ```bash
