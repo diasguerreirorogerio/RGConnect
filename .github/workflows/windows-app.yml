@@ -36,6 +36,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y mono-devel
       - name: Testes do núcleo do app
         run: ./windows-app/tests/run.sh
+      - name: Arquivos pela VPN no servidor, conferidos com o FileTransfer.cs do app nos dois sentidos
+        run: ./scripts/testes/arquivos.test.sh
       - name: Compilar com build-linux.sh
         run: ./windows-app/build-linux.sh
       - name: O exe e a versão versionados batem com o código?
