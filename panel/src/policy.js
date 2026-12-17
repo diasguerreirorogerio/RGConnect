@@ -11,12 +11,51 @@
 //    dela), só nesse sentido. Nos dois sentidos são duas ligações. Uma ligação pode valer só para
 //    algumas máquinas da rede de origem (srcIps): só essas iniciam conexões e só elas aparecem na
 //    rede alcançada (o Headscale só mostra uma máquina a quem pode falar com ela ou ouvi-la).
+//  - Regras por porta: uma rede pode liberar só algumas portas (allowed_ports, ex.: "3389,5432,udp:53"). Valem para o que chega
+//    às máquinas e sub-redes dela vindo da própria rede e das ligações. A rede de suporte continua alcançando todas as portas,
+//    e o ping (ICMP) continua liberado, para o "está no ar?" de sempre funcionar.
 //  - Sem redes cadastradas, nada se comunica.
 
 import { isExitRoute, fromVia } from './routes.js';
 
+const PORT_ITEM_RE = /^(?:(tcp|udp):)?(\d{1,5})(?:-(\d{1,5}))?$/;
+export const MAX_PORT_RULES = 30;
+
 /**
- * @param networks lista de redes (name, is_support)
+ * Lê a lista de portas digitada no painel ("3389, 5432 tcp:8000-8010 udp:53") e devolve o texto guardado no banco,
+ * já validado e em ordem ("" = todas as portas). Lança Error com a mensagem para a tela quando algo está errado.
+ */
+export function normalizePorts(input) {
+  const raw = Array.isArray(input) ? input.join(',') : String(input ?? '');
+  const items = raw.toLowerCase().split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  if (items.length === 1 && (items[0] === '*' || items[0] === 'todas')) return '';
+  const out = new Map();
+  for (const it of items) {
+    const m = PORT_ITEM_RE.exec(it);
+    if (!m) throw new Error(`Porta inválida: "${it}". Use números (3389), faixas (8000-8010) ou tcp:/udp: na frente (udp:53).`);
+    const lo = Number(m[2]);
+    const hi = m[3] === undefined ? lo : Number(m[3]);
+    if (lo < 1 || hi > 65535 || lo > hi) throw new Error(`Porta fora do intervalo 1 a 65535: "${it}".`);
+    const spec = `${m[1] ? `${m[1]}:` : ''}${lo === hi ? lo : `${lo}-${hi}`}`;
+    out.set(spec, { spec, lo, proto: m[1] || '' });
+  }
+  if (out.size > MAX_PORT_RULES) throw new Error(`No máximo ${MAX_PORT_RULES} portas ou faixas por rede.`);
+  return [...out.values()].sort((a, b) => a.lo - b.lo || a.proto.localeCompare(b.proto)).map((x) => x.spec).join(',');
+}
+
+/** Portas da rede como lista para a tela ([] = todas). */
+export function portList(n) {
+  return n && n.allowed_ports ? String(n.allowed_ports).split(',').filter(Boolean) : [];
+}
+
+// O campo "ip" das regras: todas as portas, ou as liberadas mais o ping.
+function ipsFor(n) {
+  const ports = portList(n);
+  return ports.length ? [...ports, 'icmp:*'] : ['*'];
+}
+
+/**
+ * @param networks lista de redes (name, is_support, allowed_ports)
  * @param routesByNetwork { [nomeDaRede]: string[] } rotas aprovadas das máquinas de cada rede
  * @param links ligações entre redes: [{ from, to, srcIps? }] (a rede "from" inicia conexões para "to";
  *   com srcIps, só as máquinas com esses IPs; lista vazia = ninguém)
@@ -30,7 +69,7 @@ export function buildPolicy(networks, routesByNetwork = {}, links = []) {
     return [...new Set((routesByNetwork[n.name] || []).filter((r) => !isExitRoute(r) && ownRoute(r)))].sort();
   };
   for (const n of networks) {
-    grants.push({ src: [`${n.name}@`], dst: [`${n.name}@`, ...routesOf(n)], ip: ['*'] });
+    grants.push({ src: [`${n.name}@`], dst: [`${n.name}@`, ...routesOf(n)], ip: ipsFor(n) });
   }
   for (const n of networks.filter((x) => x.is_support)) {
     grants.push({ src: [`${n.name}@`], dst: ['*'], ip: ['*'] });
@@ -44,7 +83,7 @@ export function buildPolicy(networks, routesByNetwork = {}, links = []) {
     if (l.srcIps && !l.srcIps.length) continue;
     seen.add(`${l.from}>${l.to}`);
     const src = l.srcIps ? [...new Set(l.srcIps)].sort() : [`${from.name}@`];
-    grants.push({ src, dst: [`${to.name}@`, ...routesOf(to)], ip: ['*'] });
+    grants.push({ src, dst: [`${to.name}@`, ...routesOf(to)], ip: ipsFor(to) });
   }
   return { grants };
 }
