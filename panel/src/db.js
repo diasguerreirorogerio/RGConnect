@@ -192,6 +192,15 @@ export function openDb(dataDir) {
       expires_at  TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS wake_requests_open ON wake_requests (network, expires_at);
+
+    -- Avisos de problema por máquina (disco quase cheio, verificação do app): o que já foi avisado, para não repetir.
+    CREATE TABLE IF NOT EXISTS machine_alerts (
+      ip          TEXT NOT NULL,
+      cond        TEXT NOT NULL,
+      since       TEXT NOT NULL,
+      notified_at TEXT NOT NULL,
+      PRIMARY KEY (ip, cond)
+    );
   `);
   return db;
 }

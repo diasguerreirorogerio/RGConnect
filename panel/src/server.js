@@ -11,9 +11,10 @@ import { searchAudit, auditActions, auditCsv } from './audit-search.js';
 import { createNoticeLog } from './notice-log.js';
 import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
-import { createService, UserError, normalizeHostname } from './service.js';
+import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import { createInventory } from './inventory.js';
+import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
 } from './auth.js';
@@ -54,6 +55,8 @@ export function createApp(opts = {}) {
   const sessionTracker = createSessionTracker({ db, hs });
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
+  // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
+  const machineAlerts = createMachineAlerts({ db, hs, alerts });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
 
@@ -245,7 +248,10 @@ export function createApp(opts = {}) {
     const lim = reportLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, version, health } = req.body || {};
-    await svc.recordAppVersion(ip, version, health);
+    const known = await svc.recordAppVersion(ip, version, health);
+    const codes = cleanHealth(health);
+    // sem `health` (app antigo) não há o que comparar: nada muda nos avisos
+    if (known && codes) machineAlerts.evaluate(ip, 'saude:', healthProblems(codes)).catch(() => {});
     res.json({ ok: true });
   }));
 
@@ -264,7 +270,7 @@ export function createApp(opts = {}) {
     const lim = inventoryLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, inventory: inv } = req.body || {};
-    await inventory.record(ip, inv);
+    if (await inventory.record(ip, inv)) machineAlerts.evaluate(ip, 'disco:', diskProblems(inventory.forIp(ip))).catch(() => {});
     res.json({ ok: true });
   }));
 
@@ -658,7 +664,7 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, inventory };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, inventory, machineAlerts };
 }
 
 // Execução direta: node src/server.js
