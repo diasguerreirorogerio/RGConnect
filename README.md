@@ -231,8 +231,13 @@ O painel pode avisar num chat ou grupo do Telegram quando:
 
 - alguém **pede para entrar** numa rede com aprovação (com o link do painel);
 - uma **máquina nova** entra em qualquer rede;
-- uma máquina de rede marcada com **"Avisar no Telegram quando máquinas desta rede ficarem offline"** fica offline
+- uma máquina de rede marcada com **"Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline"** fica offline
   por mais de 10 minutos, e quando ela volta.
+
+**Loja inteira offline: um aviso só.** Máquinas da mesma rede que caem quase juntas (até 2 minutos de diferença) chegam num
+aviso só, com os nomes ("3 máquinas da rede Loja Centro estão offline há 10 min: caixa01, caixa02 e servidor"). Quando **todas**
+as máquinas de uma rede com 2 ou mais máquinas estão offline, o aviso diz que a rede inteira caiu (provável queda de internet ou de
+energia no local). A volta também vem num aviso só ("A rede Loja Centro voltou: 3 máquinas estão online de novo").
 
 Para ativar:
 
@@ -243,7 +248,7 @@ Para ativar:
    e rode `sudo docker compose up -d panel`.
 5. No painel, use o botão **Testar aviso** no topo.
 
-**Histórico dos avisos.** O botão **Avisos do Telegram** (só administradores) mostra os últimos avisos enviados e os que **falharam, com o motivo**
+**Histórico dos avisos.** O botão **Avisos enviados** (só administradores) mostra os últimos avisos enviados e os que **falharam, com o motivo**
 (por exemplo `HTTP 401: Unauthorized` quando o token foi revogado). Se a última tentativa falhou, o botão ganha um ⚠ e o diálogo mostra um aviso.
 Como os avisos só saem quando algo acontece, o painel também confere sozinho a conexão com o Telegram a cada 6 horas (`getMe`, sem mandar mensagem), então um
 token revogado aparece mesmo sem eventos. Guarda 90 dias (até 1000 avisos). O token nunca é gravado no histórico.
@@ -262,12 +267,38 @@ mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o núme
   o `getUpdates` falha: remova o webhook do bot.
 - Pedidos expiram em 24 horas; um botão antigo responde que o pedido expirou.
 
-### 7. Área de Trabalho Remota pelo painel
+### 7. Avisos no WhatsApp (opcional)
+
+Os avisos de offline (máquina caiu, rede inteira caiu e a volta) também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
+Escolha um provedor em `WHATSAPP_PROVIDER` no `.env`:
+
+| Provedor | Para quem | O que configurar |
+|---|---|---|
+| `callmebot` | Mais simples e grátis, só para o **seu próprio** número. As mensagens passam pelo servidor da CallMeBot (serviço de terceiros, sem garantia de entrega). | Salve o número da CallMeBot nos contatos e mande para ele `I allow callmebot to send me messages` (o número e o passo a passo estão em [callmebot.com](https://www.callmebot.com/blog/free-api-whatsapp-messages/)). Ele responde com a sua **apikey**. |
+| `evolution` | Quem já tem (ou quer ter) a [Evolution API](https://doc.evolution-api.com) v2, hospedada por você, com um número conectado. Manda para qualquer número e não depende de terceiros. | O endereço da API, a apikey e o nome da instância. No próprio VPS, use `http://host.docker.internal:PORTA` como endereço. |
+
+No `.env`:
+
+```bash
+WHATSAPP_PROVIDER=callmebot          # ou evolution
+WHATSAPP_PHONE=5562999998888         # quem recebe: DDI + DDD + número, só números
+WHATSAPP_API_KEY=...                 # apikey da CallMeBot ou da Evolution API
+WHATSAPP_API_URL=                    # só evolution
+WHATSAPP_INSTANCE=                   # só evolution
+WHATSAPP_AVISOS=                     # vazio = só offline e volta; "todos" = os mesmos avisos do Telegram
+```
+
+Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou WhatsApp)..."** nas redes que devem avisar e use
+**Testar aviso** no topo do painel: ele diz se o Telegram e o WhatsApp aceitaram a mensagem. Os avisos do WhatsApp aparecem em
+**Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
+Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
+
+### 8. Área de Trabalho Remota pelo painel
 
 Na lista de membros, o botão **RDP** baixa um arquivo `.rdp` já apontando para o IP da máquina na VPN.
 Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma rede).
 
-### 8. Contas para a equipe e busca
+### 9. Contas para a equipe e busca
 
 **Usuários** (botão no topo, só para administradores): cada técnico tem seu próprio login, e o registro de atividades
 mostra quem fez cada ação. Os papéis são:
@@ -373,6 +404,10 @@ Backup diário automático às 3h:
 ```bash
 echo '0 3 * * * root /opt/rgconnect/scripts/backup.sh' | sudo tee /etc/cron.d/rgconnect-backup
 ```
+
+O `diagnostico.sh` confere esse agendamento: falha se não há linha ativa do `backup.sh` no cron (`/etc/cron.d` ou o crontab do root),
+se o serviço `cron` está parado ou se o último backup local tem mais de 36 horas. Também confere o agendamento do heartbeat (quando
+`HEARTBEAT_URL` está preenchido) e se os avisos pelo Telegram ou pelo WhatsApp estão configurados por inteiro.
 
 **Guarde os backups fora do VPS.** Eles contêm as chaves do servidor: sem elas, todas as máquinas
 precisariam entrar de novo.

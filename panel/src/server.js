@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, audit } from './db.js';
 import { createNotifier, createMonitor, escHtml } from './notifier.js';
+import { createWhatsApp, createAlerts } from './whatsapp.js';
 import { createApprover, parseApproverIds } from './telegram-approval.js';
 import { searchAudit, auditActions, auditCsv } from './audit-search.js';
 import { createNoticeLog } from './notice-log.js';
@@ -41,8 +42,13 @@ export function createApp(opts = {}) {
   // histórico dos avisos do Telegram (o notifier avisa cada envio, falho ou não)
   const noticeLog = createNoticeLog(db);
   if (notifier.setListener) notifier.setListener((r) => noticeLog.record(r));
+  // WhatsApp (opcional): recebe os avisos de offline, ou todos com WHATSAPP_AVISOS=todos
+  const whatsapp = opts.whatsapp || createWhatsApp({ env });
+  if (whatsapp.setListener) whatsapp.setListener((r) => noticeLog.record(r));
+  // todo aviso passa por aqui e vai para os canais configurados (Telegram e/ou WhatsApp)
+  const alerts = createAlerts({ telegram: notifier, whatsapp });
   const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS) });
-  const monitor = createMonitor({ hs, db, notifier, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
+  const monitor = createMonitor({ hs, db, notifier: alerts, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
   // registro de quando cada máquina ficou online (roda sempre, com ou sem Telegram)
   const sessionTracker = createSessionTracker({ db, hs });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
@@ -54,7 +60,7 @@ export function createApp(opts = {}) {
     const motivo = { expirou: 'o tempo acabou e a máquina foi removida', removida: 'a máquina já tinha sido removida', nao_entrou: 'o convite foi usado mas a máquina não chegou a entrar' };
     for (const e of ended) {
       audit(db, { actor: 'sistema', action: 'temp_access_end', detail: { name: e.name, network: e.network, reason: e.reason } });
-      if (e.reason === 'expirou') notifier.send(`⏱️ Acesso temporário de <b>${escHtml(e.name)}</b> na rede <b>${escHtml(e.network)}</b> terminou: ${motivo[e.reason]}.`, { kind: 'temp_access_end' });
+      if (e.reason === 'expirou') alerts.send(`⏱️ Acesso temporário de <b>${escHtml(e.name)}</b> na rede <b>${escHtml(e.network)}</b> terminou: ${motivo[e.reason]}.`, { kind: 'temp_access_end' });
     }
     return ended;
   }
@@ -200,7 +206,7 @@ export function createApp(opts = {}) {
       });
       if (result.pending) {
         const kb = approver.keyboard(result.networkId, result.requestId);
-        notifier.send(`🔔 ${phone ? '📱 Um celular (<b>' : '<b>'}${escHtml(result.hostname)}</b>${phone ? ')' : ''} pediu para entrar na rede <b>${escHtml(result.network)}</b>.\n` +
+        alerts.send(`🔔 ${phone ? '📱 Um celular (<b>' : '<b>'}${escHtml(result.hostname)}</b>${phone ? ')' : ''} pediu para entrar na rede <b>${escHtml(result.network)}</b>.\n` +
           (kb ? 'Aprove aqui ou em ' : 'Aprove em ') + `${publicUrl}/admin`, { kind: 'join_request', ...(kb ? { replyMarkup: kb } : {}) });
       }
       res.status(result.pending ? 202 : 200).json(result);
@@ -269,7 +275,7 @@ export function createApp(opts = {}) {
     if (who.recoveryLeft !== undefined) {
       // entrou sem o celular: fica no registro e vai para o Telegram (se não foi a própria pessoa, é o aviso que importa)
       audit(db, { actor: who.username, action: 'login_recovery', ip: req.ip, detail: { remaining: who.recoveryLeft } });
-      notifier.send(`🔑 <b>${escHtml(who.username)}</b> entrou no painel com um <b>código de recuperação</b> do 2FA (restam ${who.recoveryLeft}). ` +
+      alerts.send(`🔑 <b>${escHtml(who.username)}</b> entrou no painel com um <b>código de recuperação</b> do 2FA (restam ${who.recoveryLeft}). ` +
         'Se não foi essa pessoa, troque as senhas e o 2FA agora.', { kind: 'login_recovery' });
       Object.assign(body, { recoveryUsed: true, recoveryLeft: who.recoveryLeft });
     }
@@ -352,7 +358,7 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos.' });
     users.confirmTotpSetup(req.admin.username, (req.body || {}).code, req.admin.id);
     log(req, 'totp_enable_self');
-    notifier.send(`🔐 <b>${escHtml(req.admin.username)}</b> ativou (ou trocou) o 2FA da própria conta no painel.`, { kind: 'totp_enable_self' });
+    alerts.send(`🔐 <b>${escHtml(req.admin.username)}</b> ativou (ou trocou) o 2FA da própria conta no painel.`, { kind: 'totp_enable_self' });
     res.json({ ok: true });
   });
   // códigos de recuperação do 2FA (da própria conta)
@@ -423,14 +429,14 @@ export function createApp(opts = {}) {
     const r = await svc.createLinks(req.body || {}, req.admin.username);
     for (const l of r.links) {
       log(req, 'link_create', { from: l.from.name, to: l.to.name, ...(l.machines ? { machines: l.machines.map((m) => m.name) } : {}) });
-      notifier.send(`🔗 ${escHtml(req.admin.username)} liberou ${l.machines ? `só ${l.machines.map((m) => escHtml(m.name)).join(', ')} da rede` : 'a rede'} <b>${escHtml(l.from.displayName)}</b> para iniciar conexões na rede <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_create' });
+      alerts.send(`🔗 ${escHtml(req.admin.username)} liberou ${l.machines ? `só ${l.machines.map((m) => escHtml(m.name)).join(', ')} da rede` : 'a rede'} <b>${escHtml(l.from.displayName)}</b> para iniciar conexões na rede <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_create' });
     }
     res.status(201).json(r);
   }));
   admin.delete('/links/:id', adminOnly, wrap(async (req, res) => {
     const l = await svc.deleteLink(Number(req.params.id));
     log(req, 'link_delete', { from: l.from.name, to: l.to.name });
-    notifier.send(`🔗 ${escHtml(req.admin.username)} removeu a ligação de <b>${escHtml(l.from.displayName)}</b> para <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_delete' });
+    alerts.send(`🔗 ${escHtml(req.admin.username)} removeu a ligação de <b>${escHtml(l.from.displayName)}</b> para <b>${escHtml(l.to.displayName)}</b>.`, { kind: 'link_delete' });
     res.json(l);
   }));
 
@@ -453,7 +459,7 @@ export function createApp(opts = {}) {
   admin.post('/members/:nodeId/revoke', adminOnly, wrap(async (req, res) => {
     const m = await svc.revokeMember(req.params.nodeId);
     log(req, 'member_revoke', { node: req.params.nodeId, name: m.name, network: m.network });
-    notifier.send(`🔒 ${escHtml(req.admin.username)} revogou a chave da máquina <b>${escHtml(m.name)}</b> (rede <b>${escHtml(m.network)}</b>). Ela não conecta mais até entrar de novo.`, { kind: 'member_revoke' });
+    alerts.send(`🔒 ${escHtml(req.admin.username)} revogou a chave da máquina <b>${escHtml(m.name)}</b> (rede <b>${escHtml(m.network)}</b>). Ela não conecta mais até entrar de novo.`, { kind: 'member_revoke' });
     res.json(m);
   }));
   // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
@@ -543,16 +549,23 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   }));
   admin.get('/notifications', (req, res) => res.json({
-    telegram: notifier.enabled, telegramApproval: approver.enabled, telegramHealth: notifier.enabled ? noticeLog.health() : null, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
+    telegram: notifier.enabled, telegramApproval: approver.enabled,
+    whatsapp: !!whatsapp.enabled, whatsappProvider: whatsapp.provider || null, whatsappProblem: whatsapp.problem || null,
+    whatsappAll: !!(whatsapp.enabled && whatsapp.all), alerts: alerts.enabled,
+    telegramHealth: alerts.enabled ? noticeLog.health() : null, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
   }));
   admin.get('/notifications/history', adminOnly, (req, res) => res.json({
-    telegram: notifier.enabled, health: noticeLog.health(), rows: noticeLog.list(req.query.limit),
+    telegram: notifier.enabled, whatsapp: !!whatsapp.enabled, health: noticeLog.health(), rows: noticeLog.list(req.query.limit),
   }));
   admin.post('/notifications/test', adminOnly, wrap(async (req, res) => {
-    if (!notifier.enabled) throw new UserError('Avisos pelo Telegram não configurados no .env.');
-    const ok = await notifier.send(`🧪 Teste de aviso do RGConnect (${escHtml(publicUrl)})`, { kind: 'teste' });
-    if (!ok) throw new UserError('O Telegram recusou a mensagem. Confira o token e o chat id nos logs do painel.', 502);
-    res.json({ ok: true });
+    if (!alerts.enabled) throw new UserError('Nenhum canal de aviso configurado no .env (Telegram ou WhatsApp).');
+    const r = await alerts.sendEach(`🧪 Teste de aviso do RGConnect (${escHtml(publicUrl)})`, { kind: 'teste' });
+    const falhou = [r.telegram === false && 'o Telegram (confira o token e o chat id)', r.whatsapp === false && 'o WhatsApp (confira WHATSAPP_PHONE e WHATSAPP_API_KEY)'].filter(Boolean);
+    if (falhou.length) {
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      throw new UserError(`${foi.length ? `Enviado pelo ${foi.join(' e ')}, mas ` : ''}${falhou.join(' e ')} recusou a mensagem. O motivo está em Avisos enviados.`, 502);
+    }
+    res.json({ ok: true, telegram: r.telegram === true, whatsapp: r.whatsapp === true });
   }));
 
   admin.get('/audit', adminOnly, (req, res) => {
@@ -589,7 +602,7 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, approver, noticeLog, sessionTracker, sweepTemp };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp };
 }
 
 // Execução direta: node src/server.js
@@ -616,9 +629,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const sweep = () => sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
     setTimeout(sweep, 15e3).unref();
     setInterval(sweep, 60e3).unref();
+    if (alerts.enabled) monitor.start(60000);
+    if (whatsapp.enabled) console.log(`Avisos pelo WhatsApp ativados (${whatsapp.provider}, ${whatsapp.all ? 'todos os avisos' : 'só máquinas e redes offline'}).`);
     if (notifier.enabled) {
       console.log('Avisos pelo Telegram ativados.');
-      monitor.start(60000);
       // confere o token e a rede do Telegram de tempos em tempos (sem mandar mensagem), para notar que parou mesmo sem eventos
       setTimeout(() => notifier.check(), 30e3).unref();
       setInterval(() => notifier.check(), 6 * 3600e3).unref();

@@ -35,7 +35,7 @@ cd /opt/rgconnect
 5. **Monitoramento:** crie dois checks num serviço de heartbeat (healthchecks.io, Uptime Kuma...): *VPS e painel* (período 5 min, tolerância 10) e
    *Backup diário* (período 1 dia, tolerância 6 h). Depois `sudo ./scripts/monitor-configurar.sh`.
 6. **Prove que o backup abre:** `sudo ./scripts/backup-verificar.sh` (cole a chave privada quando pedir) e, em seguida, o [ensaio de restauração](ENSAIO-RESTAURACAO.md): `sudo ./scripts/backup-ensaio.sh`.
-7. Telegram (opcional): README, seção 6. Para aprovar pedidos pelos botões, `TELEGRAM_APPROVER_IDS`.
+7. Telegram (opcional): README, seção 6. Para aprovar pedidos pelos botões, `TELEGRAM_APPROVER_IDS`. WhatsApp (opcional): README, seção 7.
 8. No GitHub (Settings > Branches): proteger a `main`, exigindo os checks `test`, `build`, `exe-confere`, `scripts` e `headscale-real`.
 9. `sudo ./scripts/diagnostico.sh` e confira que não há `FALHA`.
 
@@ -170,10 +170,11 @@ Ninguém desativa, rebaixa nem remove a **própria** conta por ali (evita se tra
 
 ## G. Telegram
 
-1. Painel: botão **Avisos do Telegram** (ganha um ⚠ quando a última tentativa falhou) mostra os últimos avisos e **o motivo** de cada falha (`HTTP 401: Unauthorized` = token errado ou revogado; `HTTP 403`/`chat not found` = chat id errado ou o bot foi bloqueado ou removido do grupo). Depois, o botão **Testar aviso**. Se recusar, veja também `sudo docker compose logs --tail=50 panel`.
+1. Painel: botão **Avisos enviados** (ganha um ⚠ quando a última tentativa falhou) mostra os últimos avisos e **o motivo** de cada falha (`HTTP 401: Unauthorized` = token errado ou revogado; `HTTP 403`/`chat not found` = chat id errado ou o bot foi bloqueado ou removido do grupo). Depois, o botão **Testar aviso**. Se recusar, veja também `sudo docker compose logs --tail=50 panel`.
 2. Confira `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` no `.env`.
 3. Botões de aprovar/recusar não respondem: o bot não pode ter um webhook ativo em outro lugar (o painel consulta com `getUpdates`). O log avisa "outro programa ou um webhook já recebe as atualizações".
 4. Depois de mudar o `.env`: `sudo docker compose up -d panel`.
+5. WhatsApp: em **Avisos enviados**, as linhas com `[WhatsApp]` mostram o motivo da falha. Confira `WHATSAPP_PROVIDER`, `WHATSAPP_PHONE` (DDI + DDD) e `WHATSAPP_API_KEY` no `.env` (na Evolution API, também `WHATSAPP_API_URL`, `WHATSAPP_INSTANCE` e se a instância está conectada). O `diagnostico.sh` aponta o que está faltando.
 
 ---
 
