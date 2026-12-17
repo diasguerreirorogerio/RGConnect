@@ -174,6 +174,15 @@ export function openDb(dataDir) {
 
     -- Inventário que o app Windows informa (sistema, discos, placas de rede, programas). AUTODECLARADO: só exibição e o MAC
     -- do Wake-on-LAN. Chave: IP da máquina na VPN.
+    -- CPU, memória e tempo ligado informados pelo app (1.7.0+), a cada 5 minutos. Autodeclarado: só exibição.
+    CREATE TABLE IF NOT EXISTS app_metrics (
+      ip          TEXT PRIMARY KEY,
+      cpu         INTEGER,
+      mem         INTEGER,
+      uptime_s    INTEGER,
+      reported_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,
       data        TEXT NOT NULL,

@@ -40,6 +40,7 @@ namespace RGConnectTray
         public string SelfIPv4 = "";
         public string NetworkName = "";
         public string NetworkDisplay = "";
+        public string SelfUserId = "";                      // rede (usuário do Headscale) desta máquina
         public string Error = "";
         public string ClientVersion = "";                  // versão do cliente Tailscale
         public List<string> Health = new List<string>();   // avisos do próprio Tailscale
@@ -136,6 +137,7 @@ namespace RGConnectTray
                 st.SelfName = ShortName(st.SelfDns, st.SelfHost);
                 st.SelfIPv4 = Json.StrList(self, "TailscaleIPs").FirstOrDefault(ip => ip.Contains(".")) ?? "";
                 selfUserId = Json.Str(self, "UserID");
+                st.SelfUserId = selfUserId;
             }
 
             var users = Json.Obj(d, "User");

@@ -140,6 +140,15 @@ namespace RGConnectTray
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/inventory", body);
         }
 
+        /// <summary>Envia o uso do processador, da memória e o tempo ligado (a cada 5 minutos). Autodeclarado: só exibição.</summary>
+        public static void ReportMetrics(string panelUrl, string ip, MachineMetrics m)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["metrics"] = m.ToPayload();
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/metrics", body);
+        }
+
         /// <summary>Um pedido de Wake-on-LAN: os MACs de uma máquina desta rede que alguém da equipe quer ligar.</summary>
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 

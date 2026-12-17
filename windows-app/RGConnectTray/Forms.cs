@@ -169,6 +169,7 @@ namespace RGConnectTray
         public readonly CheckBox Startup = new CheckBox { Text = "Iniciar o RGConnect junto com o Windows", AutoSize = true, Font = UI.Base };
         public readonly CheckBox AutoReconnect = new CheckBox { Text = "Religar sozinho se a VPN ficar desligada sem eu pedir", AutoSize = true, Font = UI.Base };
         public readonly CheckBox AutoUpdate = new CheckBox { Text = "Instalar versões novas sem perguntar (só versões assinadas)", AutoSize = true, Font = UI.Base };
+        public readonly CheckBox ReceiveFiles = new CheckBox { Text = "Receber arquivos do suporte pela VPN", AutoSize = true, Font = UI.Base };
 
         public SettingsForm(AppConfig cfg, bool startup)
         {
@@ -184,10 +185,18 @@ namespace RGConnectTray
             Startup.Checked = startup;
             AutoReconnect.Checked = cfg.AutoReconnect;
             AutoUpdate.Checked = cfg.AutoUpdate;
+            ReceiveFiles.Checked = cfg.ReceiveFiles;
             flow.Controls.Add(Notify);
             flow.Controls.Add(Startup);
             flow.Controls.Add(AutoReconnect);
             flow.Controls.Add(AutoUpdate);
+            flow.Controls.Add(ReceiveFiles);
+            flow.Controls.Add(new Label
+            {
+                Text = "Os arquivos chegam em Documentos\\Arquivos RGConnect. Só a equipe de suporte consegue mandar. " +
+                       "Ao ligar, o Windows pede permissão de administrador uma vez, para liberar o firewall.",
+                AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = SystemColors.GrayText, Font = UI.Small,
+            });
             var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 360, Margin = new Padding(0, 14, 0, 0) };
             var ok = UI.Button("Salvar", DialogResult.OK);
             var cancel = UI.Button("Cancelar", DialogResult.Cancel);

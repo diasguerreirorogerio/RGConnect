@@ -427,6 +427,30 @@ com o app 1.6.0 ou mais novo, que mande o "pacote mágico" na rede local. Cada a
 O pedido de ligar chega a qualquer app que informe um IP de máquina online da rede, então quem souber o IP de uma máquina na VPN pode
 ver o MAC de outra que alguém mandou ligar. O MAC não dá acesso a nada; é o mesmo que qualquer um na rede local da loja já vê.
 
+### CPU, memória e tempo ligado
+
+A partir do app 1.7.0, cada máquina Windows informa a cada 5 minutos o uso do processador (média dos últimos 5 minutos), da
+memória e há quanto tempo o Windows está ligado. Na lista de **Membros**, a máquina online mostra um selo como
+`CPU 12% · memória 48% · ligada há 3 dias`. Ele fica destacado com CPU ou memória a partir de 90% ou com a máquina ligada há
+30 dias ou mais (reiniciar costuma resolver lentidão e atualizações pendentes). Número com mais de 15 minutos não aparece. É
+**autodeclarado**: só exibição, nunca decide acesso.
+
+### Enviar arquivos para uma máquina
+
+A partir do app 1.7.0, o técnico manda um arquivo direto pela VPN, sem passar pelo painel: no app, clique com o botão direito na
+máquina (ou na bandeja, **Máquinas** > máquina) e escolha **Enviar arquivo...**. Na máquina que recebe:
+
+- o recebimento fica **desligado** até alguém ligar em **Configurações > Receber arquivos do suporte pela VPN** (uma vez por
+  máquina; o Windows pede administrador para liberar a porta TCP 41680 no firewall, só para a faixa da VPN e só para o RGConnect);
+- o arquivo vai para **Documentos\Arquivos RGConnect**, nunca substitui outro (`nome (2).ext`) e aparece um aviso na bandeja;
+- só aceita quem é de **outra rede** (a de suporte, ou uma rede ligada a esta no painel); máquinas da mesma loja não mandam
+  arquivos umas para as outras. A VPN garante de qual máquina veio a conexão;
+- o arquivo é conferido (SHA-256) antes de ganhar o nome final, fica marcado como "veio de fora" (o Windows avisa antes de abrir um
+  programa recebido) e tem limite de 4 GB.
+
+Se a ligação entre redes tiver **regras por porta**, a porta 41680 precisa estar na lista para quem chega por ela. A rede de suporte
+alcança todas as portas.
+
 ## Manutenção
 
 ```bash
