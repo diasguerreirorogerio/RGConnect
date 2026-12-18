@@ -37,6 +37,7 @@
     show($('#need2faBanner'), false); $('#need2faBanner').style.display = 'none';
     show($('#btnSessions'), false);
     show($('#btnAvail'), false);
+    show($('#btnHelp'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     $('#lUser').focus();
@@ -106,6 +107,8 @@
     }
     show($('#btnSessions'), true);
     show($('#btnAvail'), true);
+    show($('#btnHelp'), me.role !== 'cliente');
+    loadHelpCount();
     show($('#btnUsers'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
@@ -128,6 +131,7 @@
     refreshTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadNetworks(true);
+        loadHelpCount();
         if (searching()) runSearch(); else if (current) loadMembers();
       }
     }, 15000);
@@ -219,6 +223,65 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
   });
 
+  // ---------- mensagem para a tela da máquina ----------
+  let msgNode = null;
+  async function openMsg(nodeId, name) {
+    msgNode = nodeId;
+    $('#msgName').textContent = name;
+    $('#msgText').value = '';
+    $('#msgHist').innerHTML = '';
+    showErr($('#msgError'), null);
+    $('#dlgMsg').showModal();
+    $('#msgText').focus();
+    loadMsgHist();
+  }
+  async function loadMsgHist() {
+    try {
+      const list = await api('GET', `/api/admin/members/${encodeURIComponent(msgNode)}/messages`);
+      $('#msgHist').innerHTML = list.length ? `<p class="muted">Últimas mensagens:</p><ul>${list.map((m) => `<li>${esc(m.text)}
+        <span class="muted">(${esc(m.by)}, ${esc(fmtAgo(m.at))}, ${m.deliveredAt ? 'entregue' : 'esperando a máquina'})</span></li>`).join('')}</ul>` : '';
+    } catch { /* ignora */ }
+  }
+  $('#msgForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', `/api/admin/members/${encodeURIComponent(msgNode)}/message`, { text: $('#msgText').value });
+      $('#msgText').value = '';
+      showErr($('#msgError'), null);
+      loadMsgHist();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#msgError'), e); }
+  });
+
+  // ---------- pedidos de ajuda ----------
+  async function loadHelpCount() {
+    if (!me || me.role === 'cliente') return;
+    try {
+      const r = await api('GET', '/api/admin/help');
+      $('#helpCount').textContent = r.open ? String(r.open) : '';
+      show($('#helpCount'), r.open > 0);
+      return r;
+    } catch { return null; }
+  }
+  async function loadHelp() {
+    const r = await loadHelpCount();
+    if (!r) { showErr($('#helpError'), new Error('Não foi possível carregar os pedidos.')); return; }
+    showErr($('#helpError'), null);
+    $('#helpRows').innerHTML = r.requests.length ? r.requests.map((h) => `
+      <div class="card ${h.handledAt ? 'muted' : ''}" style="margin-bottom:8px">
+        <div><b>${esc(h.name)}</b> <span class="small muted">(${esc(h.network)}, <code>${esc(h.ip)}</code>, ${esc(fmtAgo(h.at))})</span></div>
+        <div class="help-text">${esc(h.text)}</div>
+        <div class="small">${h.handledAt ? `Resolvido por ${esc(h.handledBy || '')}, ${esc(fmtAgo(h.handledAt))}`
+          : `<button class="small" data-help-done="${esc(h.id)}">Marcar como resolvido</button>`}</div>
+      </div>`).join('') : '<p class="muted">Nenhum pedido de ajuda ainda.</p>';
+  }
+  $('#btnHelp').addEventListener('click', () => { $('#dlgHelp').showModal(); loadHelp(); });
+  $('#helpRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-help-done]');
+    if (!b) return;
+    try { await api('POST', `/api/admin/help/${encodeURIComponent(b.dataset.helpDone)}/done`); loadHelp(); }
+    catch (e) { if (!(await handleAuthError(e))) showErr($('#helpError'), e); }
+  });
+
   async function loadMembers() {
     if (!current) return;
     const id = current.id;
@@ -247,6 +310,7 @@
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
+          ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
@@ -474,8 +538,11 @@
     const ex = ev.target.closest('[data-exit]');
     const xo = ev.target.closest('[data-exit-off]');
     const nt = ev.target.closest('[data-note]');
+    const mg = ev.target.closest('[data-msg]');
     try {
-      if (nt) {
+      if (mg) {
+        openMsg(mg.dataset.msg, mg.dataset.name);
+      } else if (nt) {
         openNote(nt.dataset.note, nt.dataset.name, lastMembers.find((m) => String(m.id) === nt.dataset.note));
       } else if (ex) {
         openExit(ex.dataset.exit, ex.dataset.name);
@@ -1312,7 +1379,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_note: 'Anotação da máquina alterada', weekly_summary_send: 'Resumo semanal enviado', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', availability_export: 'Disponibilidade exportada', exit_node_on: 'Internet da loja liberada', exit_node_off: 'Internet da loja desligada', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
+    member_rename: 'Máquina renomeada', member_note: 'Anotação da máquina alterada', weekly_summary_send: 'Resumo semanal enviado', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', availability_export: 'Disponibilidade exportada', help_done: 'Pedido de ajuda resolvido', machine_message: 'Mensagem enviada para a máquina', exit_node_on: 'Internet da loja liberada', exit_node_off: 'Internet da loja desligada', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',

@@ -212,6 +212,35 @@ export function openDb(dataDir) {
       enabled_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- Pedidos de ajuda que a loja fez pelo app (informados pelo app; só avisam a equipe).
+    CREATE TABLE IF NOT EXISTS help_requests (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      ip          TEXT NOT NULL,
+      node_id     TEXT NOT NULL DEFAULT '',
+      node_name   TEXT NOT NULL DEFAULT '',
+      network     TEXT NOT NULL DEFAULT '',
+      text        TEXT NOT NULL,
+      created_at  TEXT NOT NULL,
+      handled_at  TEXT,
+      handled_by  TEXT
+    );
+    -- Último pedido de ajuda por IP informado (um a cada 5 minutos).
+    CREATE TABLE IF NOT EXISTS help_cooldown (
+      ip  TEXT PRIMARY KEY,
+      at  TEXT NOT NULL
+    );
+    -- Mensagens do suporte para a tela de uma máquina (entregues uma vez, valem 24 horas).
+    CREATE TABLE IF NOT EXISTS machine_messages (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id       TEXT NOT NULL,
+      ip            TEXT NOT NULL,
+      text          TEXT NOT NULL,
+      sent_by       TEXT NOT NULL DEFAULT '',
+      created_at    TEXT NOT NULL,
+      delivered_at  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS machine_messages_open ON machine_messages (ip, delivered_at);
+
     -- Avisos de problema por máquina (disco quase cheio, verificação do app): o que já foi avisado, para não repetir.
     CREATE TABLE IF NOT EXISTS machine_alerts (
       ip          TEXT NOT NULL,

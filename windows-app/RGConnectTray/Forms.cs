@@ -209,6 +209,66 @@ namespace RGConnectTray
         }
     }
 
+    /// <summary>Pedido de ajuda: uma frase curta que chega ao suporte no Telegram e no WhatsApp.</summary>
+    public class HelpRequestForm : Form
+    {
+        public readonly TextBox Message = new TextBox { Multiline = true, Font = UI.Base, Width = 360, Height = 90, MaxLength = HelpDesk.MaxChars, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true };
+        readonly Label error = new Label { AutoSize = true, ForeColor = Color.Firebrick, Font = UI.Small, Visible = false, MaximumSize = new Size(360, 0) };
+        readonly Label counter = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Font = UI.Small };
+
+        public HelpRequestForm(string machine)
+        {
+            UI.Dialog(this, "Pedir ajuda ao suporte");
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = "O que está acontecendo?", AutoSize = true, Font = UI.Bold, Margin = new Padding(0, 0, 0, 2) });
+            flow.Controls.Add(new Label { Text = "O suporte recebe o pedido na hora, com o nome desta máquina (" + machine + ").", AutoSize = true, MaximumSize = new Size(360, 0), Font = UI.Small, ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, 6) });
+            flow.Controls.Add(Message);
+            counter.Text = "0 de " + HelpDesk.MaxChars;
+            Message.TextChanged += (s, e) => { counter.Text = Message.TextLength + " de " + HelpDesk.MaxChars; error.Visible = false; };
+            flow.Controls.Add(counter);
+            flow.Controls.Add(new Label { Text = "Não escreva senhas aqui.", AutoSize = true, ForeColor = SystemColors.GrayText, Font = UI.Small });
+            flow.Controls.Add(error);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 360, Margin = new Padding(0, 14, 0, 0) };
+            var ok = UI.Button("Enviar pedido", DialogResult.OK);
+            var cancel = UI.Button("Cancelar", DialogResult.Cancel);
+            ok.Click += (s, e) =>
+            {
+                var err = HelpDesk.Validate(Message.Text);
+                if (err == null) return;
+                error.Text = err;
+                error.Visible = true;
+                DialogResult = DialogResult.None;
+            };
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(ok);
+            flow.Controls.Add(buttons);
+            CancelButton = cancel;
+            UI.Fill(this, flow);
+        }
+    }
+
+    /// <summary>Mensagem do suporte mostrada na tela da loja. Fica por cima das outras janelas até a pessoa fechar.</summary>
+    public class SupportMessageForm : Form
+    {
+        public SupportMessageForm(SupportMessage m)
+        {
+            UI.Dialog(this, "Mensagem do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = HelpDesk.Header(m), AutoSize = true, ForeColor = SystemColors.GrayText, Font = UI.Small });
+            flow.Controls.Add(new Label { Text = m.Text, AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false, Margin = new Padding(0, 6, 0, 0) });
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 380, Margin = new Padding(0, 16, 0, 0) };
+            var ok = UI.Button("Entendi", DialogResult.OK);
+            buttons.Controls.Add(ok);
+            flow.Controls.Add(buttons);
+            AcceptButton = ok;
+            CancelButton = ok;
+            UI.Fill(this, flow);
+        }
+    }
+
     /// <summary>Escolha das redes locais que esta máquina vai oferecer como sub-rede.</summary>
     public class ShareLanForm : Form
     {
