@@ -16,6 +16,7 @@ import { createSessionTracker, recordPeerSessions, listSessions } from './sessio
 import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
+import { createNotes } from './notes.js';
 import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
@@ -57,6 +58,7 @@ export function createApp(opts = {}) {
   const sessionTracker = createSessionTracker({ db, hs });
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
+  const notes = createNotes(db);
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
@@ -496,10 +498,26 @@ export function createApp(opts = {}) {
     res.json(l);
   }));
 
-  admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100), { networks: req.scope }))));
+  // anotações: só a equipe (contas cliente têm req.scope) vê e busca por elas
+  admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100),
+    { networks: req.scope, notes: req.scope ? null : notes.all() }))));
   admin.get('/networks/:id/members', wrap(async (req, res) => {
     if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
-    res.json((await svc.members(Number(req.params.id))).map((m) => ({ ...m, inventory: inventory.summaryForIp(m.ipv4), metrics: metrics.forIp(m.ipv4) })));
+    const all = req.scope ? null : notes.all();
+    res.json((await svc.members(Number(req.params.id))).map((m) => ({
+      ...m, inventory: inventory.summaryForIp(m.ipv4), metrics: metrics.forIp(m.ipv4),
+      ...(all ? { note: all.get(String(m.id))?.note || '', noteBy: all.get(String(m.id))?.noteBy || '', noteAt: all.get(String(m.id))?.noteAt || null } : {}),
+    })));
+  }));
+  // anotação livre da equipe sobre a máquina (administradores e técnicos; contas cliente não chegam aqui)
+  admin.put('/members/:nodeId/note', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    const net = (await svc.overview()).find((n) => n.name === node.user?.name);
+    if (!net) throw new UserError('Máquina não encontrada.', 404);
+    let saved;
+    try { saved = notes.set(node.id, (req.body || {}).note, req.admin.username); } catch (e) { throw new UserError(e.message, e.status || 400); }
+    log(req, 'member_note', { node: String(node.id), name: node.givenName || node.name, network: net.name, chars: saved ? [...saved.note].length : 0 });
+    res.json(saved || { note: '', noteBy: '', noteAt: null });
   }));
   // inventário completo de uma máquina (equipe; contas cliente não)
   admin.get('/members/:nodeId/inventory', wrap(async (req, res) => {
@@ -528,6 +546,7 @@ export function createApp(opts = {}) {
   }));
   admin.delete('/members/:nodeId', adminOnly, wrap(async (req, res) => {
     const m = await svc.removeMember(req.params.nodeId);
+    notes.remove(req.params.nodeId);
     log(req, 'member_remove', { node: req.params.nodeId, name: m.name, network: m.network });
     res.json(m);
   }));
@@ -563,6 +582,7 @@ export function createApp(opts = {}) {
   admin.post('/networks/:id/stale/remove', adminOnly, wrap(async (req, res) => {
     const { days, ids } = req.body || {};
     const r = await svc.cleanupStale(Number(req.params.id), days, ids);
+    for (const m of r.removed) notes.remove(m.id);
     log(req, 'stale_cleanup', { network: req.params.id, days, removed: r.removed.map((m) => m.name), skipped: r.skipped.length });
     res.json(r);
   }));

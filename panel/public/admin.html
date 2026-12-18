@@ -512,6 +512,22 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgNote">
+    <form id="noteForm" method="dialog">
+      <h2>Anotação: <span id="ntName"></span></h2>
+      <label for="ntText">O que a equipe precisa saber desta máquina</label>
+      <textarea id="ntText" rows="5" maxlength="500" placeholder="Ex.: caixa 2, impressora fiscal no USB, fica ligado direto"></textarea>
+      <p class="muted small">Até 500 caracteres. Aparece para administradores e técnicos e entra na busca. Clientes não veem.
+        Não guarde senhas aqui. Para apagar, deixe em branco e salve.</p>
+      <p id="ntInfo" class="muted small"></p>
+      <div id="noteError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Salvar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgMyPass">
     <form id="myPassForm" method="dialog">
       <h2>Trocar minha senha</h2>

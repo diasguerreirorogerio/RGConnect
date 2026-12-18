@@ -159,3 +159,6 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 /* prévia do resumo semanal */
 .weekly-text { white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: inherit; font-size: 13px; }
+/* anotação da equipe na lista de máquinas */
+.machine-note { white-space: pre-wrap; word-break: break-word; margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--brand);
+  background: rgba(127, 127, 127, 0.08); border-radius: 4px; max-width: 420px; }

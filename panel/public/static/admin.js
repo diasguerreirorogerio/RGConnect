@@ -195,6 +195,28 @@
     ].join(' ');
   }
 
+  // ---------- anotações da equipe ----------
+  let lastMembers = [];
+  let noteNode = null;
+  function openNote(nodeId, name, member) {
+    noteNode = nodeId;
+    $('#ntName').textContent = name;
+    $('#ntText').value = (member && member.note) || '';
+    $('#ntInfo').textContent = member && member.note ? `Última alteração: ${member.noteBy || 'alguém da equipe'}, ${fmtAgo(member.noteAt)}.` : '';
+    showErr($('#noteError'), null);
+    $('#dlgNote').showModal();
+    $('#ntText').focus();
+  }
+  $('#noteForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('PUT', `/api/admin/members/${encodeURIComponent(noteNode)}/note`, { note: $('#ntText').value });
+      $('#dlgNote').close();
+      loadMembers();
+      if (searching()) runSearch();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
+  });
+
   async function loadMembers() {
     if (!current) return;
     const id = current.id;
@@ -205,6 +227,7 @@
       return;
     }
     if (!current || current.id !== id) return;
+    lastMembers = list;
     $('#memberRows').innerHTML = list.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
@@ -216,10 +239,12 @@
           ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
           ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
-          ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}</td>
+          ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
+          ${m.note ? `<div class="machine-note small" title="Anotação de ${esc(m.noteBy || 'alguém da equipe')}, ${esc(fmtAgo(m.noteAt))}">${esc(m.note)}</div>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
+          <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
@@ -440,8 +465,11 @@
     const ss = ev.target.closest('[data-sessions]');
     const iv = ev.target.closest('[data-inventory]');
     const wk = ev.target.closest('[data-wake]');
+    const nt = ev.target.closest('[data-note]');
     try {
-      if (iv) {
+      if (nt) {
+        openNote(nt.dataset.note, nt.dataset.name, lastMembers.find((m) => String(m.id) === nt.dataset.note));
+      } else if (iv) {
         openInventory(iv.dataset.inventory);
       } else if (wk) {
         if (!confirm(`Ligar "${wk.dataset.name}" pela rede local (Wake-on-LAN)?\nOutra máquina ligada desta rede manda o sinal. Só funciona se a placa de rede e a BIOS estiverem com o Wake-on-LAN ativado e o computador estiver no cabo.`)) return;
@@ -505,7 +533,8 @@
     $('#searchRows').innerHTML = r.results.length ? r.results.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
-          ${m.routes.filter((x) => x.approved).map((x) => `<br><span class="badge">${esc(x.cidr)}</span>`).join('')}</td>
+          ${m.routes.filter((x) => x.approved).map((x) => `<br><span class="badge">${esc(x.cidr)}</span>`).join('')}
+          ${m.note ? `<div class="machine-note small">${esc(m.note)}</div>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td><a href="#" data-goto-net="${m.networkId}">${esc(m.networkDisplay)}</a></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
@@ -1204,7 +1233,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', weekly_summary_send: 'Resumo semanal enviado', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
+    member_rename: 'Máquina renomeada', member_note: 'Anotação da máquina alterada', weekly_summary_send: 'Resumo semanal enviado', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',
