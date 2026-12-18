@@ -9,6 +9,7 @@
   --ok: #1a7f37;
   --off: #8c959f;
   --danger: #cf222e;
+  --warn: #9a6700;
   --warn-bg: #fff8c5;
   --radius: 10px;
   --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
@@ -16,7 +17,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f141b; --card: #171d26; --text: #e6edf3; --muted: #9aa6b2; --line: #2a3340;
-    --brand: #4c8dff; --brand-dark: #3a78e8; --ok: #3fb950; --off: #6e7681; --danger: #f85149; --warn-bg: #3b3000;
+    --brand: #4c8dff; --brand-dark: #3a78e8; --ok: #3fb950; --off: #6e7681; --danger: #f85149; --warn-bg: #3b3000; --warn: #d29922;
   }
 }
 * { box-sizing: border-box; }
@@ -158,3 +159,13 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 
 /* navegar pela internet de uma loja */
 .warn-text { background: var(--warn-bg); border-left: 3px solid #bf8700; padding: 6px 10px; border-radius: 6px; }
+/* disponibilidade por loja */
+.av-ok { color: var(--ok); font-weight: 600; }
+.av-warn { color: var(--warn); font-weight: 600; }
+.av-bad { color: var(--danger); font-weight: 600; }
+/* prévia do resumo semanal */
+.weekly-text { white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: inherit; font-size: 13px; }
+/* anotação da equipe na lista de máquinas */
+.machine-note { white-space: pre-wrap; word-break: break-word; margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--brand);
+  background: rgba(127, 127, 127, 0.08); border-radius: 4px; max-width: 420px; }

@@ -14,8 +14,11 @@ import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-nodes.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
+import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from './availability.js';
 import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
+import { createWeeklySummary } from './weekly-summary.js';
+import { createNotes } from './notes.js';
 import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
@@ -57,12 +60,14 @@ export function createApp(opts = {}) {
   const sessionTracker = createSessionTracker({ db, hs });
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
+  const notes = createNotes(db);
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
   const machineAlerts = createMachineAlerts({ db, hs, alerts });
   // navegar pela internet de uma loja (exit node): só administrador liga, desliga sozinho
   const exitNodes = createExitNodes({ db, hs, now: opts.now });
+  const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
 
@@ -391,7 +396,7 @@ export function createApp(opts = {}) {
   const CLIENT_ROUTES = [
     ...NO_2FA_ROUTES, ['GET', '/me/recovery-codes'], ['POST', '/me/recovery-codes'],
     ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/],
-    ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'],
+    ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'], ['GET', '/availability'], ['GET', '/availability.csv'],
   ];
   const inScope = (req, networkId) => !req.scope || req.scope.includes(Number(networkId));
 
@@ -511,14 +516,28 @@ export function createApp(opts = {}) {
     res.json(l);
   }));
 
-  admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100), { networks: req.scope }))));
+  // anotações: só a equipe (contas cliente têm req.scope) vê e busca por elas
+  admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100),
+    { networks: req.scope, notes: req.scope ? null : notes.all() }))));
   admin.get('/networks/:id/members', wrap(async (req, res) => {
     if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
+    const all = req.scope ? null : notes.all();
     const exits = req.scope ? new Map() : exitNodes.all();
     res.json((await svc.members(Number(req.params.id))).map((m) => ({
       ...m, inventory: inventory.summaryForIp(m.ipv4), metrics: metrics.forIp(m.ipv4),
+      ...(all ? { note: all.get(String(m.id))?.note || '', noteBy: all.get(String(m.id))?.noteBy || '', noteAt: all.get(String(m.id))?.noteAt || null } : {}),
       ...(req.scope ? {} : { exitUntil: exits.get(String(m.id))?.until || null, exitBy: exits.get(String(m.id))?.by || null }),
     })));
+  }));
+  // anotação livre da equipe sobre a máquina (administradores e técnicos; contas cliente não chegam aqui)
+  admin.put('/members/:nodeId/note', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    const net = (await svc.overview()).find((n) => n.name === node.user?.name);
+    if (!net) throw new UserError('Máquina não encontrada.', 404);
+    let saved;
+    try { saved = notes.set(node.id, (req.body || {}).note, req.admin.username); } catch (e) { throw new UserError(e.message, e.status || 400); }
+    log(req, 'member_note', { node: String(node.id), name: node.givenName || node.name, network: net.name, chars: saved ? [...saved.note].length : 0 });
+    res.json(saved || { note: '', noteBy: '', noteAt: null });
   }));
   // inventário completo de uma máquina (equipe; contas cliente não)
   admin.get('/members/:nodeId/inventory', wrap(async (req, res) => {
@@ -547,6 +566,7 @@ export function createApp(opts = {}) {
   }));
   admin.delete('/members/:nodeId', adminOnly, wrap(async (req, res) => {
     const m = await svc.removeMember(req.params.nodeId);
+    notes.remove(req.params.nodeId);
     log(req, 'member_remove', { node: req.params.nodeId, name: m.name, network: m.network });
     res.json(m);
   }));
@@ -591,6 +611,28 @@ export function createApp(opts = {}) {
     res.json(listSessions(db, { days: req.query.days, networks: names, node: req.query.node ? String(req.query.node).slice(0, 40) : null }));
   });
 
+  // disponibilidade por loja (mês no horário de Brasília); contas cliente veem só as redes delas
+  const availabilityFor = async (req) => {
+    const t = Date.now();
+    const month = req.query.month ? String(req.query.month).slice(0, 7) : currentMonth(t);
+    let nets = (await svc.overview()).filter((n) => inScope(req, n.id));
+    if (req.query.network) {
+      nets = nets.filter((n) => String(n.id) === String(req.query.network));
+      if (!nets.length) throw new UserError('Rede não encontrada.', 404);
+    }
+    try {
+      return availabilityReport(db, { networks: nets, nodes: await hs.listNodes(), month, nowMs: t });
+    } catch (e) { if (e.status) throw new UserError(e.message, e.status); throw e; }
+  };
+  admin.get('/availability', wrap(async (req, res) => res.json({ ...(await availabilityFor(req)), months: monthOptions(Date.now()) })));
+  admin.get('/availability.csv', wrap(async (req, res) => {
+    const r = await availabilityFor(req);
+    log(req, 'availability_export', { month: r.month, networks: r.networks.map((n) => n.name) });
+    res.type('text/csv; charset=utf-8')
+      .set('Content-Disposition', `attachment; filename="disponibilidade-${r.month}.csv"`)
+      .send(availabilityCsv(r));
+  }));
+
   // limpeza de máquinas offline há muito tempo (primeiro lista, depois o administrador escolhe o que remover)
   admin.get('/networks/:id/stale', adminOnly, wrap(async (req, res) => {
     res.json(await svc.staleMembers(Number(req.params.id), req.query.days));
@@ -598,6 +640,7 @@ export function createApp(opts = {}) {
   admin.post('/networks/:id/stale/remove', adminOnly, wrap(async (req, res) => {
     const { days, ids } = req.body || {};
     const r = await svc.cleanupStale(Number(req.params.id), days, ids);
+    for (const m of r.removed) notes.remove(m.id);
     log(req, 'stale_cleanup', { network: req.params.id, days, removed: r.removed.map((m) => m.name), skipped: r.skipped.length });
     res.json(r);
   }));
@@ -679,6 +722,19 @@ export function createApp(opts = {}) {
     res.json({ ok: true, telegram: r.telegram === true, whatsapp: r.whatsapp === true });
   }));
 
+  // resumo semanal: ver como está agora e mandar na hora (o envio automático é no horário de RESUMO_SEMANAL)
+  admin.get('/weekly-summary', adminOnly, wrap(async (req, res) => {
+    const s = await weekly.build();
+    res.json({ html: s.html, attention: s.attention, schedule: weekly.describe(), enabled: !!weekly.schedule, channels: alerts.enabled });
+  }));
+  admin.post('/weekly-summary/send', adminOnly, wrap(async (req, res) => {
+    if (!alerts.enabled) throw new UserError('Nenhum canal de aviso configurado no .env (Telegram ou WhatsApp).');
+    const r = await weekly.sendNow();
+    log(req, 'weekly_summary_send', { attention: r.attention, telegram: r.sent.telegram, whatsapp: r.sent.whatsapp });
+    if (r.sent.telegram !== true && r.sent.whatsapp !== true) throw new UserError('O resumo não foi aceito por nenhum canal. O motivo está em Avisos enviados.', 502);
+    res.json({ ok: true, telegram: r.sent.telegram === true, whatsapp: r.sent.whatsapp === true });
+  }));
+
   admin.get('/audit', adminOnly, (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
@@ -714,12 +770,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, exitNodes, inventory, machineAlerts };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, exitNodes, inventory, machineAlerts, weekly };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -745,6 +801,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     setTimeout(sweep, 15e3).unref();
     setInterval(sweep, 60e3).unref();
     if (alerts.enabled) monitor.start(60000);
+    if (alerts.enabled && weekly.schedule) {
+      console.log(`Resumo semanal ativado: ${weekly.describe()} (horário de Brasília).`);
+      const tick = () => weekly.tick().catch((e) => console.error(`Resumo semanal: ${e.message}`));
+      setTimeout(tick, 60e3).unref();
+      setInterval(tick, 5 * 60e3).unref();
+    }
     if (whatsapp.enabled) console.log(`Avisos pelo WhatsApp ativados (${whatsapp.provider}, ${whatsapp.all ? 'todos os avisos' : 'só máquinas e redes offline'}).`);
     if (notifier.enabled) {
       console.log('Avisos pelo Telegram ativados.');

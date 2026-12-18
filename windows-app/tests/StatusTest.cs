@@ -499,14 +499,22 @@ static class StatusTest
                 var resp = FileTransfer.ReadLine(ns);
                 Check(resp != null && resp.StartsWith("NO "), "pedido de outra coisa: recusado");
             }
-            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
-            using (var ns = c.GetStream())
+            // o recebedor responde antes de liberar a vaga da conexão anterior; se as duas vagas ainda estão ocupadas
+            // pelas conexões acima, espera um pouco e tenta de novo (senão o teste falha de vez em quando no CI)
+            string respGrande = null;
+            for (int tentativa = 0; tentativa < 20; tentativa++)
             {
-                var hb = System.Text.Encoding.UTF8.GetBytes(FileTransfer.BuildHeader(new TransferHeader { Name = "g.iso", Size = FileTransfer.MaxBytes + 1, Sha256 = new string('0', 64) }));
-                ns.Write(hb, 0, hb.Length);
-                var resp = FileTransfer.ReadLine(ns);
-                Check(resp != null && resp.Contains("4 GB"), "acima de 4 GB: recusado antes de receber");
+                using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+                using (var ns = c.GetStream())
+                {
+                    var hb = System.Text.Encoding.UTF8.GetBytes(FileTransfer.BuildHeader(new TransferHeader { Name = "g.iso", Size = FileTransfer.MaxBytes + 1, Sha256 = new string('0', 64) }));
+                    ns.Write(hb, 0, hb.Length);
+                    respGrande = FileTransfer.ReadLine(ns);
+                }
+                if (respGrande == null || !respGrande.Contains("já está recebendo")) break;
+                Thread.Sleep(100);
             }
+            Check(respGrande != null && respGrande.Contains("4 GB"), "acima de 4 GB: recusado antes de receber");
             Thread.Sleep(300);
             var sobras = Directory.GetFiles(recebidos).Select(Path.GetFileName).OrderBy(x => x).ToList();
             Check(string.Join(",", sobras) == "relatório de vendas (2).xlsx,relatório de vendas.xlsx,vazio.txt", "só os arquivos certos ficam na pasta (sem parciais): " + string.Join(",", sobras));

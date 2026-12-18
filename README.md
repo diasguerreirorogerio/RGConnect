@@ -294,7 +294,7 @@ mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o núme
 
 ### 7. Avisos no WhatsApp (opcional)
 
-Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio e de problema na máquina também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
+Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio, de problema na máquina e o resumo semanal também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
 Escolha um provedor em `WHATSAPP_PROVIDER` no `.env`:
 
 | Provedor | Para quem | O que configurar |
@@ -310,13 +310,34 @@ WHATSAPP_PHONE=5562999998888         # quem recebe: DDI + DDD + número, só nú
 WHATSAPP_API_KEY=...                 # apikey da CallMeBot ou da Evolution API
 WHATSAPP_API_URL=                    # só evolution
 WHATSAPP_INSTANCE=                   # só evolution
-WHATSAPP_AVISOS=                     # vazio = offline, volta, disco e problemas; "todos" = os mesmos avisos do Telegram
+WHATSAPP_AVISOS=                     # vazio = offline, volta, disco, problemas e resumo semanal; "todos" = os mesmos avisos do Telegram
 ```
 
 Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou WhatsApp)..."** nas redes que devem avisar e use
 **Testar aviso** no topo do painel: ele diz se o Telegram e o WhatsApp aceitaram a mensagem. Os avisos do WhatsApp aparecem em
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
+
+### Resumo semanal
+
+Com o Telegram ou o WhatsApp configurado, chega uma mensagem por semana (padrão: **segunda às 8h**, horário de Brasília) com o que
+pede atenção em **todas** as redes:
+
+- máquinas **offline há mais de 3 dias** (com quantos dias);
+- **disco quase cheio** e **problemas** que o app informou;
+- máquinas com o **app desatualizado** e qual é a versão atual;
+- o **último backup** do VPS e se a cópia externa saiu. Se o backup tiver mais de 2 dias, ou a cópia externa falhou, a linha vem com 🔴.
+
+Cada seção mostra até 10 máquinas ("e mais N"). Se nada pede atenção, a mensagem diz isso. Disco, versão e problemas vêm do próprio app
+(autodeclarado): servem de pista, não de prova.
+
+Para mudar o dia e a hora, use `RESUMO_SEMANAL` no `.env` (`sex 17:00`, por exemplo; `0` desliga) e rode `sudo docker compose up -d panel`.
+Se o painel estiver fora do ar na hora marcada, o resumo sai quando ele voltar, até 24 horas depois; passado isso, fica para a semana seguinte.
+Em **Avisos enviados**, o botão **Ver resumo semanal** mostra como ele sairia agora e deixa **enviar na hora** (só administradores; fica na auditoria).
+
+O painel não enxerga o cron do VPS: quem conta quando foi o último backup é o próprio `scripts/backup.sh`, que grava
+`data/panel/backup-status.json` (só a data e se a cópia externa saiu, sem nenhum segredo). Até o primeiro backup depois de atualizar,
+o resumo diz que ainda não tem notícia do backup.
 
 ### 8. Área de Trabalho Remota pelo painel
 
@@ -354,7 +375,13 @@ português; datas em UTC). Texto que começaria uma fórmula na planilha (`=`, `
 quem não tem login (nome de máquina em pedido de entrada). Exportar também fica registrado. O registro guarda 180 dias.
 
 **Busca**: o campo acima da lista de redes procura em todas as redes ao mesmo tempo, por nome da máquina, IP,
-nome da rede ou sub-rede (sem diferenciar acentos e maiúsculas). Cada resultado tem RDP e o atalho para a rede.
+nome da rede, sub-rede ou anotação (sem diferenciar acentos e maiúsculas). Cada resultado tem RDP e o atalho para a rede.
+
+**Anotações**: na lista de máquinas, o botão **Anotação** guarda um texto livre de até 500 caracteres sobre a máquina, por exemplo
+"caixa 2, impressora fiscal no USB". A anotação aparece embaixo do nome, mostra quem alterou por último e entra na busca.
+Administradores e técnicos leem e escrevem; contas cliente não veem. Para apagar, deixe em branco e salve. Cada alteração vai para o
+registro de atividades (quem, qual máquina e o tamanho do texto, nunca o texto). Remover a máquina apaga a anotação dela.
+Não guarde senhas nas anotações.
 
 ### Convites e chaves
 
@@ -406,6 +433,15 @@ Para acessar um site como se estivesse na loja (por exemplo, um portal que só a
 
 Tudo o que você acessar por esse caminho sai com o endereço da loja e usa a internet dela. Quem decide é a aprovação da saída no
 servidor de controle, feita pelo painel; o app só anuncia e mostra o aviso.
+
+### Disponibilidade por loja
+
+**Disponibilidade** (topo do painel): para cada rede, quanto do mês cada máquina ficou online, quantas vezes caiu e o maior tempo seguido
+offline, com a pior máquina primeiro. Escolha o mês (horário de Brasília, até 6 meses para trás) e, se quiser, uma rede só.
+**Baixar planilha** gera um CSV (abre no Excel) com uma linha por máquina; o download fica na auditoria.
+A conta vem dos períodos online que o painel lê do servidor de controle a cada minuto, não do app. Quando a máquina entrou depois do
+início do mês, ou o painel começou a registrar no meio dele, a medição vale só a partir daí ("medido desde"). Máquinas já removidas não
+aparecem. Uma **queda** é cada vez que a máquina saiu da VPN, mesmo que por poucos minutos. Contas cliente veem só as redes delas.
 
 ### Atualização sem perguntar (versões assinadas)
 

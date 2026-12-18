@@ -36,6 +36,7 @@
     show($('#recoveryBanner'), false);
     show($('#need2faBanner'), false); $('#need2faBanner').style.display = 'none';
     show($('#btnSessions'), false);
+    show($('#btnAvail'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     $('#lUser').focus();
@@ -104,6 +105,7 @@
       return;
     }
     show($('#btnSessions'), true);
+    show($('#btnAvail'), true);
     show($('#btnUsers'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
@@ -195,6 +197,28 @@
     ].join(' ');
   }
 
+  // ---------- anotações da equipe ----------
+  let lastMembers = [];
+  let noteNode = null;
+  function openNote(nodeId, name, member) {
+    noteNode = nodeId;
+    $('#ntName').textContent = name;
+    $('#ntText').value = (member && member.note) || '';
+    $('#ntInfo').textContent = member && member.note ? `Última alteração: ${member.noteBy || 'alguém da equipe'}, ${fmtAgo(member.noteAt)}.` : '';
+    showErr($('#noteError'), null);
+    $('#dlgNote').showModal();
+    $('#ntText').focus();
+  }
+  $('#noteForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('PUT', `/api/admin/members/${encodeURIComponent(noteNode)}/note`, { note: $('#ntText').value });
+      $('#dlgNote').close();
+      loadMembers();
+      if (searching()) runSearch();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
+  });
+
   async function loadMembers() {
     if (!current) return;
     const id = current.id;
@@ -205,6 +229,7 @@
       return;
     }
     if (!current || current.id !== id) return;
+    lastMembers = list;
     $('#memberRows').innerHTML = list.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
@@ -217,10 +242,12 @@
           ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
           ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
+          ${m.note ? `<div class="machine-note small" title="Anotação de ${esc(m.noteBy || 'alguém da equipe')}, ${esc(fmtAgo(m.noteAt))}">${esc(m.note)}</div>` : ''}
           ${m.exitUntil ? `<br><span class="badge warn" title="Liberado por ${esc(m.exitBy || '')}. Desliga sozinho no fim.">🌐 suporte navega pela internet desta máquina até ${esc(fmtDate(m.exitUntil))}</span>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
+          <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
@@ -446,8 +473,11 @@
     const wk = ev.target.closest('[data-wake]');
     const ex = ev.target.closest('[data-exit]');
     const xo = ev.target.closest('[data-exit-off]');
+    const nt = ev.target.closest('[data-note]');
     try {
-      if (ex) {
+      if (nt) {
+        openNote(nt.dataset.note, nt.dataset.name, lastMembers.find((m) => String(m.id) === nt.dataset.note));
+      } else if (ex) {
         openExit(ex.dataset.exit, ex.dataset.name);
       } else if (xo) {
         if (!confirm(`Desligar agora a navegação pela internet de "${xo.dataset.name}"? Quem estiver usando volta para a própria internet.`)) return;
@@ -536,7 +566,8 @@
     $('#searchRows').innerHTML = r.results.length ? r.results.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
-          ${m.routes.filter((x) => x.approved).map((x) => `<br><span class="badge">${esc(x.cidr)}</span>`).join('')}</td>
+          ${m.routes.filter((x) => x.approved).map((x) => `<br><span class="badge">${esc(x.cidr)}</span>`).join('')}
+          ${m.note ? `<div class="machine-note small">${esc(m.note)}</div>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td><a href="#" data-goto-net="${m.networkId}">${esc(m.networkDisplay)}</a></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
@@ -837,7 +868,7 @@
 
   // ---------- histórico dos avisos (Telegram e WhatsApp) ----------
   const noticeKinds = {
-    join_request: 'Pedido de entrada', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
+    join_request: 'Pedido de entrada', resumo_semanal: 'Resumo semanal', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
     offline_rede: 'Rede inteira offline', online_rede: 'Rede voltou',
     teste: 'Teste', verificacao: 'Verificação da conexão', aviso: 'Aviso',
   };
@@ -871,6 +902,27 @@
   $('#btnNotices').addEventListener('click', async () => { $('#dlgNotices').showModal(); await loadNotices(); });
   $('#noticeTest').addEventListener('click', async () => {
     try { await api('POST', '/api/admin/notifications/test', {}); } catch (e) { if (await handleAuthError(e)) return; }
+    loadNotices();
+  });
+
+  // resumo semanal: mostra como sairia agora e deixa mandar na hora
+  const htmlToText = (html) => new DOMParser().parseFromString(html, 'text/html').body.textContent;
+  $('#weeklyPreview').addEventListener('click', async () => {
+    try {
+      const r = await api('GET', '/api/admin/weekly-summary');
+      $('#weeklyText').textContent = htmlToText(r.html);
+      $('#weeklyWhen').textContent = r.enabled && r.channels ? `(sai sozinho: ${r.schedule}, horário de Brasília)`
+        : r.channels ? '(envio automático desligado no .env)' : '(configure o Telegram ou o WhatsApp no .env para receber)';
+      $('#weeklySend').disabled = !r.channels;
+      show($('#weeklyBox'), true);
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+  $('#weeklySend').addEventListener('click', async () => {
+    try {
+      const r = await api('POST', '/api/admin/weekly-summary/send', {});
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      alert(`Resumo enviado pelo ${foi.join(' e ')}.`);
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
     loadNotices();
   });
 
@@ -1107,6 +1159,52 @@
   $('#sesAll').addEventListener('click', () => openSessions(null));
   $('#sesDays').addEventListener('change', loadSessions);
 
+  // ---------- disponibilidade por loja ----------
+  const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const nomeMes = (m) => { const [y, mo] = m.split('-'); return `${MESES[Number(mo) - 1]} de ${y}`; };
+  const fmtPct = (p) => (p === null ? 'sem medição' : `${p.toLocaleString('pt-BR')}%`);
+  const pctClass = (p) => (p === null ? 'muted' : p >= 99 ? 'av-ok' : p >= 95 ? 'av-warn' : 'av-bad');
+  const fmtHoras = (ms) => fmtDur(Math.round(ms / 1000));
+  function avQuery() {
+    const q = new URLSearchParams();
+    if ($('#avMonth').value) q.set('month', $('#avMonth').value);
+    if ($('#avNet').value) q.set('network', $('#avNet').value);
+    return q.toString();
+  }
+  async function loadAvail() {
+    showErr($('#avError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/availability?${avQuery()}`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#avError'), e); return; }
+    if (!$('#avMonth').options.length) {
+      $('#avMonth').innerHTML = r.months.map((m) => `<option value="${esc(m)}">${esc(nomeMes(m))}</option>`).join('');
+      $('#avNet').innerHTML = '<option value="">Todas</option>' + r.networks.map((n) => `<option value="${esc(n.id)}">${esc(n.displayName || n.name)}</option>`).join('');
+    }
+    $('#avMonth').value = r.month;
+    $('#avExport').href = `/api/admin/availability.csv?${avQuery()}`;
+    const notas = [];
+    if (!r.complete) notas.push(`Mês em andamento: a conta vai até agora (${fmtDate(r.to)}).`);
+    if (r.historyStart && Date.parse(r.historyStart) > Date.parse(r.from)) notas.push(`O histórico do painel começa em ${fmtDate(r.historyStart)}; antes disso não há medição.`);
+    if (!r.historyStart) notas.push('O painel ainda não registrou nenhum período online.');
+    $('#avNote').textContent = notas.join(' ');
+    $('#avNets').innerHTML = r.networks.length ? r.networks.map((n) => `
+      <h3>${esc(n.displayName || n.name)} <span class="${pctClass(n.pct)} small">${esc(fmtPct(n.pct))}</span>
+        <span class="muted small">${n.drops === 1 ? '1 queda' : `${esc(n.drops)} quedas`}</span></h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Online</th><th>Quedas</th><th>Maior tempo offline</th></tr></thead>
+        <tbody>${n.machines.length ? n.machines.map((m) => `
+          <tr><td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b><br><code class="muted small">${esc(m.ip)}</code>
+            ${m.partial && m.pct !== null ? `<div class="small muted">medido desde ${esc(fmtDate(m.measuredFrom))}</div>` : ''}</td>
+            <td class="${pctClass(m.pct)}">${esc(fmtPct(m.pct))}</td>
+            <td>${m.pct === null ? '' : esc(m.drops)}</td>
+            <td class="small">${m.pct === null ? '' : esc(fmtHoras(m.longestOffline))}</td></tr>`).join('')
+          : '<tr><td colspan="4" class="muted small">Nenhuma máquina nesta rede.</td></tr>'}</tbody>
+      </table></div>`).join('')
+      : '<p class="muted small">Nenhuma rede.</p>';
+  }
+  $('#btnAvail').addEventListener('click', () => { $('#avMonth').innerHTML = ''; $('#avNet').value = ''; $('#dlgAvail').showModal(); loadAvail(); });
+  $('#avMonth').addEventListener('change', loadAvail);
+  $('#avNet').addEventListener('change', loadAvail);
+
   // ---------- minha senha ----------
   $('#btnMyPass').addEventListener('click', () => {
     $('#mpCurrent').value = ''; $('#mpNew').value = ''; $('#mpNew2').value = '';
@@ -1214,7 +1312,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', exit_node_on: 'Internet da loja liberada', exit_node_off: 'Internet da loja desligada', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
+    member_rename: 'Máquina renomeada', member_note: 'Anotação da máquina alterada', weekly_summary_send: 'Resumo semanal enviado', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', availability_export: 'Disponibilidade exportada', exit_node_on: 'Internet da loja liberada', exit_node_off: 'Internet da loja desligada', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',
