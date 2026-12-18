@@ -132,7 +132,7 @@
       if (document.visibilityState === 'visible') {
         loadNetworks(true);
         loadHelpCount();
-        if (searching()) runSearch(); else if (current) loadMembers();
+        if (searching()) runSearch(); else if (current) { loadMembers(); loadDevices(); }
       }
     }, 15000);
   }
@@ -182,7 +182,7 @@
     $$('#netList li').forEach((li) => li.classList.toggle('active', current && Number(li.dataset.id) === current.id));
     if (searching()) { $('#search').value = ''; }
     updateDetailVisibility();
-    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); loadLinks(); }
+    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); loadLinks(); loadDevices(); }
   }
 
   function renderDetailHeader() {
@@ -346,7 +346,7 @@
     show($('#healthNotice'), sick.length > 0);
   }
 
-  $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); });
+  $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); loadDevices(); });
 
   // ---------- ligações entre redes ----------
   async function loadLinks() {
@@ -377,6 +377,58 @@
     if (!b) return;
     if (!confirm(`Remover a ligação ${b.dataset.desc}?\nAs duas redes voltam a ficar isoladas nesse sentido.`)) return;
     try { await api('DELETE', `/api/admin/links/${encodeURIComponent(b.dataset.unlink)}`); loadLinks(); } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+  // ---------- aparelhos da rede local ----------
+  const DEV_STATE = {
+    ok: ['respondendo', 'ok'],
+    falhando: ['falhou no último teste', 'warn'],
+    sem_resposta: ['sem resposta', 'bad'],
+    fora_da_rede: ['fora da rede local da máquina que testa', 'warn'],
+    sem_verificacao: ['sem verificação (nenhuma máquina com o app 1.10 ligada)', ''],
+  };
+  async function loadDevices() {
+    if (!current || me.role === 'cliente') return;
+    const id = current.id;
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${id}/devices`); } catch (e) {
+      if (await handleAuthError(e)) return;
+      $('#devRows').innerHTML = `<tr><td colspan="4" class="error">${esc(e.message)}</td></tr>`;
+      return;
+    }
+    if (!current || current.id !== id) return;
+    $('#devRows').innerHTML = list.map((d) => {
+      const [txt, cls] = DEV_STATE[d.state] || [d.state, ''];
+      const quando = d.lastOkAt ? `respondeu ${esc(fmtAgo(d.lastOkAt))}` : 'ainda não respondeu';
+      return `
+      <tr>
+        <td>${esc(d.name)}</td>
+        <td><code>${esc(d.ip)}:${esc(String(d.port))}</code></td>
+        <td><span class="badge ${cls}">${esc(txt)}</span><br><span class="muted small">${quando}</span></td>
+        <td><div class="row-actions"><button class="small danger admin-only" data-dev-del="${esc(String(d.id))}" data-name="${esc(d.name)}">Remover</button></div></td>
+      </tr>`;
+    }).join('');
+    show($('#noDevs'), list.length === 0);
+  }
+  $('#btnDevAdd').addEventListener('click', () => {
+    $('#devForm').reset();
+    showErr($('#devError'), null);
+    $('#dlgDev').showModal();
+    $('#devName').focus();
+  });
+  $('#devForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', `/api/admin/networks/${current.id}/devices`, { name: $('#devName').value, ip: $('#devIp').value, port: Number($('#devPort').value) });
+      $('#dlgDev').close();
+      loadDevices();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#devError'), e); }
+  });
+  $('#devRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-dev-del]');
+    if (!b) return;
+    if (!confirm(`Parar de vigiar ${b.dataset.name}?`)) return;
+    try { await api('DELETE', `/api/admin/networks/${current.id}/devices/${encodeURIComponent(b.dataset.devDel)}`); loadDevices(); }
+    catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
   // máquinas da rede de origem: só para ligação de um sentido
   async function loadLinkMachines() {

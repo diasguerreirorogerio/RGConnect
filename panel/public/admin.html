@@ -137,6 +137,24 @@
             <p id="noLinks" class="muted small hidden">Nenhuma ligação: esta rede está isolada.</p>
           </div>
 
+          <div id="devCard" class="card staff-only">
+            <div class="row" style="align-items:center">
+              <h2 style="margin:0">Aparelhos da rede local</h2>
+              <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnDevAdd" class="secondary small admin-only">Vigiar aparelho</button>
+              </div>
+            </div>
+            <p class="small muted">Uma máquina desta loja com o app RGConnect 1.10 ou mais novo testa cada aparelho a cada minuto (só tenta abrir a porta).
+              O resultado é informado pelo app. Se a rede avisa quando fica offline, o aviso sai depois de 3 testes sem resposta e quando volta.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Aparelho</th><th>Endereço</th><th>Situação</th><th></th></tr></thead>
+                <tbody id="devRows"></tbody>
+              </table>
+            </div>
+            <p id="noDevs" class="muted small hidden">Nenhum aparelho vigiado nesta rede.</p>
+          </div>
+
           <div class="card">
             <div class="row" style="align-items:center">
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
@@ -560,6 +578,25 @@
     <div id="helpRows"></div>
     <div id="helpError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgDev">
+    <form id="devForm" method="dialog">
+      <h2>Vigiar aparelho da rede local</h2>
+      <label for="devName">Nome</label>
+      <input id="devName" maxlength="60" placeholder="Ex.: impressora fiscal" required>
+      <div class="row">
+        <div style="flex:2 1 160px"><label for="devIp">Endereço na rede da loja</label><input id="devIp" placeholder="192.168.0.50" inputmode="decimal" required></div>
+        <div style="flex:1 1 90px"><label for="devPort">Porta</label><input id="devPort" type="number" min="1" max="65535" placeholder="9100" required></div>
+      </div>
+      <p class="muted small">Só endereços da rede local (10.x, 172.16 a 172.31, 192.168.x). Portas comuns: 9100 impressora de rede,
+        554 câmera (RTSP), 1433 SQL Server, 5432 PostgreSQL, 3389 área de trabalho remota.</p>
+      <div id="devError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Vigiar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlgMsg">

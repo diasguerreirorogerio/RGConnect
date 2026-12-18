@@ -14,6 +14,7 @@ import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-nodes.js';
 import { createHelpDesk, HelpError } from './help-desk.js';
+import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from './availability.js';
 import { createMetrics } from './metrics.js';
@@ -70,6 +71,8 @@ export function createApp(opts = {}) {
   const exitNodes = createExitNodes({ db, hs, now: opts.now, isClosed: (name) => svc.isNetworkClosed(name) });
   // pedido de ajuda pelo app e mensagem do suporte para a tela da loja
   const helpDesk = createHelpDesk({ db, hs, alerts, now: opts.now });
+  // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
+  const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -120,7 +123,8 @@ export function createApp(opts = {}) {
   const metricsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 600 });
   // cada app consulta a cada minuto; uma loja inteira pode sair pelo mesmo IP público
   const wakePollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });
-  const helpLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 30 });   // pedidos de ajuda, por endereço de origem
+  const helpLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 30 });
+  const checksLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // resultado dos testes dos aparelhos, por endereço de origem   // pedidos de ajuda, por endereço de origem
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
   const app = express();
@@ -328,7 +332,20 @@ export function createApp(opts = {}) {
     const ip = (req.body || {}).ip;
     // exitUntil: até quando o suporte pode usar a internet desta máquina (o app anuncia a saída e mostra na bandeja)
     // messages: mensagens do suporte para a tela desta máquina (entregues uma vez)
-    res.json({ ok: true, wake: await inventory.ordersFor(ip), exitUntil: await exitNodes.forIp(ip), messages: helpDesk.takeMessages(ip) });
+    // checks: aparelhos da rede local que esta máquina deve testar (só a máquina escolhida da loja recebe)
+    res.json({
+      ok: true, wake: await inventory.ordersFor(ip), exitUntil: await exitNodes.forIp(ip), messages: helpDesk.takeMessages(ip),
+      checks: await lanDevices.checksFor(ip),
+    });
+  }));
+
+  // Resultado dos testes dos aparelhos da rede local. Autodeclarado: só exibe e avisa. Responde sempre igual.
+  app.post('/api/app/checks', wrap(async (req, res) => {
+    const lim = checksLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, results } = req.body || {};
+    await lanDevices.report(ip, results);
+    res.json({ ok: true });
   }));
 
   // A loja pede ajuda pelo app. Informado pelo app: só avisa a equipe (Telegram, WhatsApp e o painel), nunca decide nada.
@@ -537,6 +554,7 @@ export function createApp(opts = {}) {
   }));
   admin.delete('/networks/:id', adminOnly, wrap(async (req, res) => {
     const r = await svc.deleteNetwork(Number(req.params.id));
+    lanDevices.removeAllFor(Number(req.params.id));
     log(req, 'network_delete', { id: req.params.id, ...r });
     res.json(r);
   }));
@@ -635,6 +653,31 @@ export function createApp(opts = {}) {
     log(req, 'exit_node_off', { node: r.id, name: r.name, network: r.network, reason: 'desligado' });
     alerts.send(`🌐 ${escHtml(req.admin.username)} desligou a navegação pela internet de <b>${escHtml(r.name)}</b> (rede <b>${escHtml(r.network)}</b>).`, { kind: 'saida_internet' });
     res.json(r);
+  }));
+  // aparelhos da rede local vigiados pelo app da loja: a equipe vê, só administrador cadastra e remove
+  const lanErr = (e) => { if (e instanceof LanDeviceError) throw new UserError(e.message, e.status); throw e; };
+  const netOr404 = async (id) => {
+    const net = (await svc.overview()).find((n) => n.id === Number(id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    return net;
+  };
+  admin.get('/networks/:id/devices', wrap(async (req, res) => {
+    await netOr404(req.params.id);
+    res.json(lanDevices.list(Number(req.params.id)));
+  }));
+  admin.post('/networks/:id/devices', adminOnly, wrap(async (req, res) => {
+    await netOr404(req.params.id);
+    let r;
+    try { r = lanDevices.add(Number(req.params.id), req.body || {}, req.admin.username); } catch (e) { lanErr(e); }
+    log(req, 'lan_device_add', r);
+    res.status(201).json(r);
+  }));
+  admin.delete('/networks/:id/devices/:devId', adminOnly, wrap(async (req, res) => {
+    const net = await netOr404(req.params.id);
+    let r;
+    try { r = lanDevices.remove(Number(req.params.id), req.params.devId); } catch (e) { lanErr(e); }
+    log(req, 'lan_device_remove', { ...r, network: net.name });
+    res.json({ ok: true });
   }));
   // pedidos de ajuda que as lojas fizeram pelo app (equipe; contas cliente não)
   const helpErr = (e) => { if (e instanceof HelpError) throw new UserError(e.message, e.status); throw e; };
