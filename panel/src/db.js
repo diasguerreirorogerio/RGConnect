@@ -202,6 +202,16 @@ export function openDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS wake_requests_open ON wake_requests (network, expires_at);
 
+    -- Máquinas de loja liberadas como saída para a internet do suporte (exit node), até "until" (UTC). Sem linha = desligado.
+    CREATE TABLE IF NOT EXISTS exit_nodes (
+      node_id    TEXT PRIMARY KEY,
+      node_name  TEXT NOT NULL DEFAULT '',
+      network    TEXT NOT NULL DEFAULT '',
+      until      TEXT NOT NULL,
+      enabled_by TEXT NOT NULL DEFAULT '',
+      enabled_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     -- Avisos de problema por máquina (disco quase cheio, verificação do app): o que já foi avisado, para não repetir.
     CREATE TABLE IF NOT EXISTS machine_alerts (
       ip          TEXT NOT NULL,

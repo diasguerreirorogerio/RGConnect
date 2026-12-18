@@ -157,6 +157,8 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
   dialog[open]::backdrop { display: none; }
 }
 
+/* navegar pela internet de uma loja */
+.warn-text { background: var(--warn-bg); border-left: 3px solid #bf8700; padding: 6px 10px; border-radius: 6px; }
 /* disponibilidade por loja */
 .av-ok { color: var(--ok); font-weight: 600; }
 .av-warn { color: var(--warn); font-weight: 600; }

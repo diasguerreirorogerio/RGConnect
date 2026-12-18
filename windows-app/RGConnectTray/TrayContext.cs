@@ -30,6 +30,15 @@ namespace RGConnectTray
         bool balloonIsDiag;
         Action balloonAction;                  // ação de um aviso da bandeja (religar, consertar o serviço)
         readonly ToolStripMenuItem miPeers = new ToolStripMenuItem("Máquinas") { Visible = false };
+        // navegar pela internet de uma loja: aviso na loja e menu no suporte
+        readonly ToolStripMenuItem miExitStore = new ToolStripMenuItem("") { Visible = false };
+        readonly ToolStripMenuItem miExitUse = new ToolStripMenuItem("Navegar pela internet de uma loja") { Visible = false };
+        DateTime? exitUntil;                 // até quando o suporte pode usar a internet desta máquina (o painel diz a cada minuto)
+        bool exitAdvertising;                // este app ligou o anúncio de saída
+        bool exitCleanupDone;                // ao abrir, desliga um anúncio que tenha ficado de antes (uma vez)
+        DateTime? exitPromptFor;             // liberação para a qual já pedimos o clique (para não repetir o aviso)
+        int exitBusy;
+        DateTime nextExitClearUtc = DateTime.MinValue;
         readonly ConnTracker connTracker = new ConnTracker();
         readonly ReconnectPolicy reconnect = new ReconnectPolicy();
         Dictionary<string, PingResult> latencies = new Dictionary<string, PingResult>();   // IP -> última medida
@@ -89,10 +98,13 @@ namespace RGConnectTray
 
             var menu = new ContextMenuStrip { Font = UI.Base };
             menu.Items.Add(miState);
+            menu.Items.Add(miExitStore);
+            miExitStore.Click += (s, e) => { if (!exitAdvertising) AllowExitElevated(); };
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Abrir o RGConnect", null, (s, e) => ShowMain()) { Font = UI.Bold });
             menu.Items.Add(miToggle);
             menu.Items.Add(miPeers);
+            menu.Items.Add(miExitUse);
             menu.Opening += (s, e) => BuildPeersMenu();
             dotOn = Icons.Dot(Icons.StateColor(IconState.On), 16);
             dotOff = Icons.Dot(Icons.StateColor(IconState.Off), 16);
@@ -190,6 +202,8 @@ namespace RGConnectTray
             else if (st.Connected) title = (st.NetworkDisplay.Length > 0 ? st.NetworkDisplay : "Conectado") + " · " + st.SelfIPv4;
             else if (st.LoggedIn) title = "Desligado";
             else title = "Fora de uma rede";
+            var exitCur = ExitNode.Current(st);
+            if (st.Connected && exitCur != null) title += " · internet por " + exitCur.Name;
             tray.Text = Latency.TrayTip(st, title);
             miState.Text = title;
             miToggle.Text = st.Connected ? "Desligar" : "Ligar";
@@ -203,6 +217,7 @@ namespace RGConnectTray
             MaybeReportInventory(st);
             MaybeReportMetrics(st);
             MaybePollWake(st);
+            MaybeClearExit(st);
             UpdateReceiver(st);
             MaybePing(st);
             MaybeReconnect(st);
@@ -446,9 +461,14 @@ namespace RGConnectTray
             Task.Run(() =>
             {
                 var handled = new List<long>();
+                bool answered = false;
+                DateTime? until = null;
                 try
                 {
-                    var orders = PanelApi.PollWake(url, ip).Where(o => !done.Contains(o.Id)).ToList();
+                    var poll = PanelApi.PollWake(url, ip);
+                    answered = true;
+                    until = poll.ExitUntil;
+                    var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     if (orders.Count > 0)
                     {
                         var targets = WakeOnLan.Targets(LocalLan.Detect().Select(l => l.Cidr));
@@ -465,6 +485,9 @@ namespace RGConnectTray
                     foreach (var id in handled) wakeDone.Add(id);
                     if (wakeDone.Count > 500) wakeDone.Clear();
                     Interlocked.Exchange(ref wakePolling, 0);
+                    // painel fora do ar: vale o que ele disse por último (o fim continua contando)
+                    if (answered) exitUntil = until;
+                    ApplyExitStore();
                 }, null);
             });
         }
@@ -542,6 +565,7 @@ namespace RGConnectTray
         {
             miPeers.DropDownItems.Clear();
             var st = current;
+            BuildExitMenu(st);
             miPeers.Visible = st.Connected && st.Peers.Count > 0;
             if (!miPeers.Visible) return;
             int online = st.Peers.Count(p => p.Online);
@@ -566,6 +590,142 @@ namespace RGConnectTray
             }
             if (st.Peers.Count > 30)
                 miPeers.DropDownItems.Add(new ToolStripMenuItem("e mais " + (st.Peers.Count - 30) + " (abra o RGConnect)", null, (s, e) => ShowMain()));
+        }
+
+        // ---------- navegar pela internet de uma loja ----------
+
+        /// <summary>Na loja: liga ou desliga o anúncio de saída conforme o painel e mostra na bandeja enquanto estiver liberado.</summary>
+        void ApplyExitStore()
+        {
+            var now = DateTime.UtcNow;
+            bool allowed = exitUntil.HasValue && exitUntil.Value > now;
+            miExitStore.Visible = allowed;
+            if (allowed) miExitStore.Text = ExitNode.StoreLabel(exitUntil.Value) + (exitAdvertising ? "" : " (clique para permitir)");
+            var action = ExitNode.Decide(exitUntil, now, exitAdvertising);
+            if (action == ExitNode.StoreAction.None && !allowed && !exitCleanupDone)
+            {
+                // ao abrir: se ficou um anúncio de antes (app fechado no meio), desliga em silêncio
+                exitCleanupDone = true;
+                Task.Run(() => TailscaleClient.AdvertiseExitNode(false, false));
+                return;
+            }
+            if (action == ExitNode.StoreAction.None) return;
+            if (Interlocked.Exchange(ref exitBusy, 1) == 1) return;
+            exitCleanupDone = true;
+            var until = exitUntil;
+            Task.Run(() =>
+            {
+                var r = TailscaleClient.AdvertiseExitNode(action == ExitNode.StoreAction.Advertise, false);
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref exitBusy, 0);
+                    if (action == ExitNode.StoreAction.Stop)
+                    {
+                        exitAdvertising = false;
+                        exitPromptFor = null;
+                        miExitStore.Visible = false;
+                        tray.ShowBalloonTip(6000, "RGConnect", "O suporte não usa mais a internet desta máquina.", ToolTipIcon.Info);
+                        return;
+                    }
+                    if (r.Ok)
+                    {
+                        exitAdvertising = true;
+                        miExitStore.Text = ExitNode.StoreLabel(until.Value);
+                        tray.ShowBalloonTip(10000, "RGConnect", ExitNode.StoreLabel(until.Value) + ". Desliga sozinho no fim.", ToolTipIcon.Info);
+                    }
+                    else if (exitPromptFor != until)
+                    {
+                        // o Windows não deixou sem administrador: pede um clique de quem está na máquina
+                        exitPromptFor = until;
+                        balloonIsUpdate = false; balloonIsDiag = false; balloonAction = AllowExitElevated;
+                        tray.ShowBalloonTip(15000, "RGConnect", ExitNode.StoreLabel(until.Value) +
+                            ". Clique aqui para permitir (o Windows vai pedir confirmação).", ToolTipIcon.Info);
+                    }
+                }, null);
+            });
+        }
+
+        /// <summary>Na loja: a pessoa clicou para permitir; liga o anúncio como administrador.</summary>
+        void AllowExitElevated()
+        {
+            var until = exitUntil;
+            if (!until.HasValue || until.Value <= DateTime.UtcNow) return;
+            if (Interlocked.Exchange(ref exitBusy, 1) == 1) return;
+            Task.Run(() =>
+            {
+                var r = TailscaleClient.AdvertiseExitNode(true, true);
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref exitBusy, 0);
+                    if (r.Ok)
+                    {
+                        exitAdvertising = true;
+                        miExitStore.Text = ExitNode.StoreLabel(until.Value);
+                        tray.ShowBalloonTip(8000, "RGConnect", ExitNode.StoreLabel(until.Value) + ". Desliga sozinho no fim.", ToolTipIcon.Info);
+                    }
+                    else if (!r.Cancelled) Error("Não foi possível liberar a internet desta máquina: " + r.Output.Trim());
+                }, null);
+            });
+        }
+
+        /// <summary>No suporte: monta o menu com as lojas que liberaram a internet (só aparecem para quem pode usar).</summary>
+        void BuildExitMenu(Status st)
+        {
+            miExitUse.DropDownItems.Clear();
+            var options = ExitNode.Options(st);
+            var cur = ExitNode.Current(st);
+            miExitUse.Visible = st.Connected && (options.Count > 0 || cur != null);
+            if (!miExitUse.Visible) return;
+            miExitUse.Text = cur != null ? "Internet saindo por " + cur.Name : "Navegar pela internet de uma loja";
+            if (cur != null)
+                miExitUse.DropDownItems.Add(new ToolStripMenuItem("Voltar a usar a internet deste computador", null, (s, e) => UseExit(null)) { Font = UI.Bold });
+            foreach (var p in options)
+            {
+                if (cur != null && p.Id == cur.Id) continue;
+                var peer = p;
+                miExitUse.DropDownItems.Add(new ToolStripMenuItem("Usar a internet de " + p.Name, null, (s, e) => UseExit(peer)));
+            }
+        }
+
+        /// <summary>No suporte: faz a internet deste computador sair pela loja escolhida (ou volta ao normal com null).</summary>
+        void UseExit(Peer peer)
+        {
+            if (peer != null && MessageBox.Show("A internet deste computador vai sair pela máquina \"" + peer.Name + "\": os sites vão ver o endereço da loja " +
+                "e o tráfego usa a internet dela. A rede local deste computador continua direta.\n\nContinuar?", "RGConnect",
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+            var ip = peer == null ? "" : peer.IPv4;
+            Task.Run(() =>
+            {
+                var r = TailscaleClient.UseExitNode(ip, false);
+                if (!r.Ok) r = TailscaleClient.UseExitNode(ip, true);
+                ui.Post(_ =>
+                {
+                    if (r.Ok)
+                        tray.ShowBalloonTip(6000, "RGConnect", peer == null ? "A internet voltou a sair por este computador."
+                            : "A internet deste computador agora sai por " + peer.Name + ". Para voltar, use o menu da bandeja.", ToolTipIcon.Info);
+                    else if (!r.Cancelled) Error("Não foi possível trocar a saída para a internet: " + r.Output.Trim());
+                    Refresh();
+                }, null);
+            });
+        }
+
+        /// <summary>No suporte: a liberação da loja acabou enquanto este computador a usava; volta à própria internet.</summary>
+        void MaybeClearExit(Status st)
+        {
+            var stale = ExitNode.StaleSelection(st);
+            if (stale == null || DateTime.UtcNow < nextExitClearUtc) return;
+            if (Interlocked.Exchange(ref exitBusy, 1) == 1) return;
+            nextExitClearUtc = DateTime.UtcNow.AddMinutes(1);
+            Task.Run(() =>
+            {
+                var r = TailscaleClient.UseExitNode("", false);
+                if (!r.Ok) r = TailscaleClient.UseExitNode("", true);
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref exitBusy, 0);
+                    if (r.Ok) tray.ShowBalloonTip(8000, "RGConnect", "A liberação da internet de " + stale + " acabou. A internet deste computador voltou ao normal.", ToolTipIcon.Info);
+                }, null);
+            });
         }
 
         // ---------- verificar esta máquina ----------

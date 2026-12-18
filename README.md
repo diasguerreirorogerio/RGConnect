@@ -417,6 +417,23 @@ Guarda 180 dias. Baixar o `.rdp` pelo painel também fica registrado na auditori
 Nada vem marcado, máquinas que servem uma sub-rede são sinalizadas, e quem voltou ao ar entre a busca e a remoção é preservado.
 Fica registrado na auditoria quais máquinas saíram.
 
+### Navegar pela internet de uma loja
+
+Para acessar um site como se estivesse na loja (por exemplo, um portal que só aceita o endereço dela), um administrador abre
+**Membros** da loja e clica em **Navegar pela internet** na máquina escolhida, com o tempo (1 a 24 horas; 4 por padrão).
+- **Quem usa:** só quem está na rede de suporte. Nenhuma loja usa a internet de outra, nem a da própria máquina liberada.
+- **No suporte:** o menu da bandeja do app ganha **Navegar pela internet de uma loja**, com as máquinas liberadas. Escolhida uma,
+  a internet do computador sai pela loja (a rede local continua direta) até você clicar em **Voltar a usar a internet deste computador**.
+  Quando a liberação acaba, o app volta sozinho para a internet do próprio computador.
+- **Na loja:** a máquina precisa do app 1.8.0 ou mais novo, ligado. Enquanto estiver liberado, a bandeja mostra
+  "O suporte pode usar a internet desta máquina até HH:MM". Se o Windows não deixar o app ligar isso sozinho, aparece um aviso
+  para quem está na máquina clicar e confirmar.
+- **Fim:** desliga sozinho no horário, ou antes em **Desligar internet**. Quem ligou e quem desligou vai para o registro de atividades
+  e para o Telegram e o WhatsApp.
+
+Tudo o que você acessar por esse caminho sai com o endereço da loja e usa a internet dela. Quem decide é a aprovação da saída no
+servidor de controle, feita pelo painel; o app só anuncia e mostra o aviso.
+
 ### Disponibilidade por loja
 
 **Disponibilidade** (topo do painel): para cada rede, quanto do mês cada máquina ficou online, quantas vezes caiu e o maior tempo seguido

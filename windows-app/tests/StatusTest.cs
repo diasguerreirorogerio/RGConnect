@@ -348,6 +348,42 @@ static class StatusTest
         Check(ordens.Count == 1 && ordens[0].Id == 7 && ordens[0].Macs.Count == 1 && ordens[0].Macs[0] == "A4:BB:6D:12:34:56", "pedidos de ligar lidos: só os válidos");
         Check(PanelApi.ParseWake(Json.Parse("{\"ok\":true}")).Count == 0 && PanelApi.ParseWake(null).Count == 0, "sem pedidos");
 
+        // ---------- navegar pela internet de uma loja ----------
+        {
+            var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));
+            Check(ate.HasValue && ate.Value == new DateTime(2026, 12, 18, 16, 0, 0, DateTimeKind.Utc) && ate.Value.Kind == DateTimeKind.Utc, "fim da liberação lido em UTC");
+            Check(!ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"exitUntil\":null}")).HasValue && !ExitNode.ParseUntil(Json.Parse("{\"ok\":true}")).HasValue
+                && !ExitNode.ParseUntil(null).HasValue && !ExitNode.ParseUntil(Json.Parse("{\"exitUntil\":\"lixo\"}")).HasValue, "sem liberação (painel antigo, nulo ou lixo)");
+            var agora = new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+            Check(ExitNode.Decide(ate, agora, false) == ExitNode.StoreAction.Advertise, "liberado e sem anunciar: anuncia");
+            Check(ExitNode.Decide(ate, agora, true) == ExitNode.StoreAction.None, "liberado e anunciando: nada");
+            Check(ExitNode.Decide(ate, ate.Value, true) == ExitNode.StoreAction.Stop, "chegou a hora: para, mesmo sem o painel responder");
+            Check(ExitNode.Decide(null, agora, true) == ExitNode.StoreAction.Stop, "desligado no painel: para");
+            Check(ExitNode.Decide(null, agora, false) == ExitNode.StoreAction.None, "nunca liberado: nada");
+            Check(ExitNode.StoreLabel(ate.Value).StartsWith("O suporte pode usar a internet desta máquina até ") && ExitNode.StoreLabel(ate.Value).EndsWith(ate.Value.ToLocalTime().ToString("HH:mm")), "texto da bandeja com a hora local");
+
+            Func<string, Status> stDe = (peers) => TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"Self\":{\"HostName\":\"tec\",\"DNSName\":\"tec.rgc.\",\"TailscaleIPs\":[\"100.64.0.9\"],\"UserID\":1},\"Peer\":{" + peers + "}}");
+            const string caixa = "\"k1\":{\"ID\":\"n1\",\"HostName\":\"caixa\",\"DNSName\":\"caixa.rgc.\",\"TailscaleIPs\":[\"100.64.0.2\"],\"Online\":true,\"ExitNodeOption\":true,\"PrimaryRoutes\":[\"0.0.0.0/0\",\"::/0\"]}";
+            const string pdv = "\"k2\":{\"ID\":\"n2\",\"HostName\":\"pdv\",\"DNSName\":\"pdv.rgc.\",\"TailscaleIPs\":[\"100.64.0.3\"],\"Online\":false,\"ExitNodeOption\":true}";
+            const string serv = "\"k3\":{\"ID\":\"n3\",\"HostName\":\"serv\",\"DNSName\":\"serv.rgc.\",\"TailscaleIPs\":[\"100.64.0.4\"],\"Online\":true}";
+            var s1 = stDe(caixa + "," + pdv + "," + serv);
+            var op = ExitNode.Options(s1);
+            Check(op.Count == 1 && op[0].Name == "caixa", "menu do suporte: só quem oferece saída e está ligado");
+            Check(s1.Peers.First(p => p.Name == "caixa").Routes.Count == 0, "a saída não aparece como sub-rede");
+            Check(ExitNode.Current(s1) == null && ExitNode.StaleSelection(s1) == null, "sem saída em uso: nada a limpar");
+            Check(ExitNode.Options(stDe("")).Count == 0, "loja: ninguém oferece saída, o menu some");
+
+            var usando = TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"ExitNodeStatus\":{\"ID\":\"n1\",\"Online\":true,\"TailscaleIPs\":[\"100.64.0.2/32\"]},\"Peer\":{" + caixa.Replace("\"ExitNodeOption\":true", "\"ExitNodeOption\":true,\"ExitNode\":true") + "}}");
+            Check(usando.ExitNodeId == "n1" && usando.ExitNodeIPv4 == "100.64.0.2", "saída em uso lida do status");
+            Check(ExitNode.Current(usando) != null && ExitNode.Current(usando).Name == "caixa" && ExitNode.StaleSelection(usando) == null, "usando e ainda liberada: continua");
+            var acabou = TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"ExitNodeStatus\":{\"ID\":\"n1\",\"Online\":true,\"TailscaleIPs\":[\"100.64.0.2/32\"]},\"Peer\":{" + caixa.Replace("\"ExitNodeOption\":true", "\"ExitNodeOption\":false,\"ExitNode\":true") + "}}");
+            Check(ExitNode.StaleSelection(acabou) == "caixa", "liberação acabou durante o uso: volta à própria internet");
+            var sumiu = TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"ExitNodeStatus\":{\"ID\":\"n9\",\"TailscaleIPs\":[\"100.64.0.7/32\"]},\"Peer\":{}}");
+            Check(ExitNode.StaleSelection(sumiu) == "100.64.0.7", "a máquina de saída nem aparece mais: volta à própria internet");
+            var desligado = TailscaleClient.ParseStatus("{\"BackendState\":\"Stopped\",\"ExitNodeStatus\":{\"ID\":\"n9\"},\"Peer\":{}}");
+            Check(ExitNode.StaleSelection(desligado) == null, "VPN desligada: não mexe");
+        }
+
         // ---------- CPU, memória e tempo ligado ----------
         Check(Metrics.CpuPercent(new CpuSample(100, 1000, 500), new CpuSample(500, 1800, 700)) == 60, "CPU: 600 de 1000 ocupados = 60% (o kernel inclui o ocioso)");
         Check(Metrics.CpuPercent(new CpuSample(0, 0, 0), new CpuSample(1000, 1000, 0)) == 0, "CPU parada = 0%");

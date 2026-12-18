@@ -513,6 +513,24 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgExit">
+    <form id="exitForm" method="dialog">
+      <h2>Navegar pela internet de <span id="exName"></span></h2>
+      <p class="small">Quem está na <b>rede de suporte</b> poderá escolher esta máquina no app RGConnect (menu da bandeja) e acessar sites
+        como se estivesse na loja. Nenhuma outra loja usa esta internet.</p>
+      <p class="small warn-text">Tudo o que for acessado por esse caminho sai com o endereço da loja e usa a internet dela.</p>
+      <label for="exHours">Por quanto tempo</label>
+      <select id="exHours">
+        <option value="1">1 hora</option><option value="2">2 horas</option><option value="4" selected>4 horas</option>
+        <option value="8">8 horas</option><option value="12">12 horas</option><option value="24">24 horas</option>
+      </select>
+      <p class="small muted">Desliga sozinho no fim. A máquina precisa do app RGConnect 1.8 ou mais novo, ligado; o app avisa na bandeja enquanto
+        estiver liberado. Fica no registro de atividades e vai para o Telegram e o WhatsApp.</p>
+      <div id="exitError" class="error hidden"></div>
+      <div class="actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Liberar</button></div>
+    </form>
+  </dialog>
+
   <dialog id="dlgAvail" style="max-width:960px">
     <h2>Disponibilidade por loja</h2>
     <div class="row" style="align-items:flex-end">

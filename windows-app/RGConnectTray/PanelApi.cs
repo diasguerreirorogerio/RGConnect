@@ -152,12 +152,16 @@ namespace RGConnectTray
         /// <summary>Um pedido de Wake-on-LAN: os MACs de uma máquina desta rede que alguém da equipe quer ligar.</summary>
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
-        /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar.</summary>
-        public static List<WakeOrder> PollWake(string panelUrl, string ip)
+        /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; }
+
+        /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
+        public static AppOrders PollWake(string panelUrl, string ip)
         {
             var body = new Dictionary<string, object>();
             body["ip"] = ip;
-            return ParseWake(Call("POST", panelUrl.TrimEnd('/') + "/api/app/wake", body));
+            var d = Call("POST", panelUrl.TrimEnd('/') + "/api/app/wake", body);
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d) };
         }
 
         public static List<WakeOrder> ParseWake(Dictionary<string, object> d)
