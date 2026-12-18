@@ -148,7 +148,7 @@
     const ul = $('#netList');
     ul.innerHTML = networks.map((n) => `
       <li data-id="${n.id}" class="${current && current.id === n.id ? 'active' : ''}">
-        <span><b>${esc(n.displayName)}</b>${n.isSupport ? ' <span class="badge support">suporte</span>' : ''}<br>
+        <span><b>${esc(n.displayName)}</b>${n.isSupport ? ' <span class="badge support">suporte</span>' : ''}${n.accessOpen === false ? ' <span class="badge warn" title="fora do horário de acesso">fechada</span>' : ''}<br>
           <span class="muted small">${esc(n.name)}</span></span>
         <span>${n.pendingCount ? `<span class="badge support" title="pedidos de entrada">${n.pendingCount} pedido(s)</span> ` : ''}<span class="badge" title="online / total">${n.onlineCount}/${n.memberCount}</span></span>
       </li>`).join('');
@@ -196,6 +196,11 @@
       current.notifyOffline ? '<span class="badge">avisa quando fica offline</span>' : '',
       (current.allowedPorts || []).length ? `<span class="badge" title="só estas portas chegam às máquinas da rede (o suporte alcança todas)">portas: ${esc(current.allowedPorts.join(', '))}</span>` : '',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
+      current.schedule ? `<span class="badge" title="fora deste horário (Brasília), ninguém de fora alcança esta loja">horário: ${esc(current.scheduleText)}</span>` : '',
+      current.schedule && current.openUntil ? `<span class="badge warn">aberta fora do horário até ${esc(fmtDate(current.openUntil))}</span>
+        <button class="small secondary admin-only" data-sched-close>Encerrar exceção</button>` : '',
+      current.schedule && !current.accessOpen ? `<span class="badge warn">fora do horário: ninguém de fora alcança</span>
+        <button class="small secondary admin-only" data-sched-open>Abrir fora do horário</button>` : '',
       `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
       current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
     ].join(' ');
@@ -823,11 +828,35 @@
     $('#nfNotify').checked = net ? net.notifyOffline : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
     $('#nfPorts').value = net ? (net.allowedPorts || []).join(', ') : '';
+    // horário de acesso: só ao configurar uma rede que já existe
+    const sched = net && net.schedule;
+    show($('#nfSchedBox'), !!net);
+    $('#nfSchedOn').checked = !!sched;
+    show($('#nfSchedWrap'), !!sched);
+    $$('#nfSchedDays input').forEach((c) => { c.checked = sched ? sched.days.includes(Number(c.value)) : Number(c.value) >= 1 && Number(c.value) <= 6; });
+    $('#nfSchedStart').value = sched ? sched.start : '08:00';
+    $('#nfSchedEnd').value = sched ? sched.end : '18:00';
     showErr($('#netFormError'), null);
     $('#dlgNet').showModal();
   }
 
+  $('#nfSchedOn').addEventListener('change', () => show($('#nfSchedWrap'), $('#nfSchedOn').checked));
   $('#btnNewNet').addEventListener('click', () => openNetForm(null));
+  $('#dFlags').addEventListener('click', async (ev) => {
+    if (!current) return;
+    try {
+      if (ev.target.closest('[data-sched-open]')) {
+        const h = prompt(`Abrir "${current.displayName}" fora do horário por quantas horas? (1 a 24)\nO suporte e as redes ligadas voltam a alcançar a loja. Vai para o registro e para o Telegram e o WhatsApp.`, '4');
+        if (h === null) return;
+        await api('POST', `/api/admin/networks/${current.id}/open`, { hours: Number(h) });
+        await loadNetworks();
+      } else if (ev.target.closest('[data-sched-close]')) {
+        if (!confirm(`Encerrar agora o acesso fora do horário de "${current.displayName}"? Quem estiver conectado de fora perde o acesso em cerca de 1 minuto.`)) return;
+        await api('DELETE', `/api/admin/networks/${current.id}/open`);
+        await loadNetworks();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
   $('#btnEditNet').addEventListener('click', () => openNetForm(current));
 
   $('#netForm').addEventListener('submit', async (ev) => {
@@ -843,6 +872,12 @@
       allowedPorts: $('#nfPorts').value,
     };
     if ($('#nfPass').value) body.password = $('#nfPass').value;
+    if (editing) {
+      body.schedule = $('#nfSchedOn').checked ? {
+        days: $$('#nfSchedDays input').filter((c) => c.checked).map((c) => Number(c.value)),
+        start: $('#nfSchedStart').value, end: $('#nfSchedEnd').value,
+      } : null;
+    }
     try {
       let saved;
       if (editing) {

@@ -10,7 +10,7 @@ import { plainText } from './notifier.js';
 export const WHATSAPP_PROVIDERS = ['callmebot', 'evolution'];
 
 /** Avisos que vão para o WhatsApp com WHATSAPP_AVISOS=offline (o padrão). */
-export const WHATSAPP_OFFLINE_KINDS = new Set(['offline', 'online', 'offline_rede', 'online_rede', 'teste', 'disco_cheio', 'problema_maquina', 'resumo_semanal', 'saida_internet', 'pedido_ajuda', 'aparelho_local']);
+export const WHATSAPP_OFFLINE_KINDS = new Set(['offline', 'online', 'offline_rede', 'online_rede', 'teste', 'disco_cheio', 'problema_maquina', 'resumo_semanal', 'saida_internet', 'horario_acesso', 'pedido_ajuda', 'aparelho_local']);
 
 /** Texto do WhatsApp a partir do HTML do Telegram: <b> vira *negrito*, o resto vira texto puro. */
 export const toWhatsAppText = (html) => plainText(String(html ?? '').replace(/<\/?b>/g, '*'));
