@@ -55,6 +55,8 @@ namespace RGConnectTray
         int sendingFiles;
         int wakePolling;
         readonly HashSet<long> wakeDone = new HashSet<long>();   // pedidos de ligar já atendidos por esta máquina
+        readonly HashSet<long> messagesShown = new HashSet<long>();   // mensagens do suporte já mostradas
+        int helpSending;
         int pinging;
         int sessionsReporting;
         int reconnecting;
@@ -110,6 +112,7 @@ namespace RGConnectTray
             dotOff = Icons.Dot(Icons.StateColor(IconState.Off), 16);
             menu.Items.Add(new ToolStripMenuItem("Entrar em uma rede...", null, (s, e) => Join(null)));
             menu.Items.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => OpenPanel()));
+            menu.Items.Add(new ToolStripMenuItem("Pedir ajuda ao suporte...", null, (s, e) => AskHelp()));
             menu.Items.Add(new ToolStripMenuItem("Verificar esta máquina...", null, (s, e) => ShowDiagnostics()));
             menu.Items.Add(miUpdate);
             miUpdate.Click += (s, e) => ApplyUpdate();
@@ -463,11 +466,13 @@ namespace RGConnectTray
                 var handled = new List<long>();
                 bool answered = false;
                 DateTime? until = null;
+                var messages = new List<SupportMessage>();
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
                     answered = true;
                     until = poll.ExitUntil;
+                    messages = poll.Messages;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     if (orders.Count > 0)
                     {
@@ -488,6 +493,52 @@ namespace RGConnectTray
                     // painel fora do ar: vale o que ele disse por último (o fim continua contando)
                     if (answered) exitUntil = until;
                     ApplyExitStore();
+                    foreach (var m in messages) ShowSupportMessage(m);
+                }, null);
+            });
+        }
+
+        /// <summary>Mostra uma mensagem do suporte numa janela por cima das outras (uma vez só por mensagem).</summary>
+        void ShowSupportMessage(SupportMessage m)
+        {
+            if (!messagesShown.Add(m.Id)) return;
+            if (messagesShown.Count > 500) { messagesShown.Clear(); messagesShown.Add(m.Id); }
+            var f = new SupportMessageForm(m);
+            f.FormClosed += (s, e) => f.Dispose();
+            f.Show();
+            f.Activate();
+        }
+
+        /// <summary>Pedir ajuda: a pessoa escreve uma frase e o painel avisa o suporte no Telegram e no WhatsApp.</summary>
+        void AskHelp()
+        {
+            if (!current.Connected || string.IsNullOrEmpty(current.SelfIPv4))
+            {
+                Error("Ligue a VPN antes de pedir ajuda. Sem a VPN o pedido não chega ao suporte.\n\nSe a VPN não liga, avise o suporte por telefone.");
+                return;
+            }
+            if (string.IsNullOrEmpty(cfg.PanelUrl)) { Error("Falta o endereço do painel nas Configurações."); return; }
+            if (Interlocked.CompareExchange(ref helpSending, 0, 0) == 1) return;
+            string text;
+            using (var f = new HelpRequestForm(string.IsNullOrEmpty(current.SelfName) ? Environment.MachineName : current.SelfName))
+            {
+                if (f.ShowDialog(main.Visible ? main : null) != DialogResult.OK) return;
+                text = HelpDesk.Clean(f.Message.Text, HelpDesk.MaxChars);
+            }
+            var url = cfg.PanelUrl;
+            var ip = current.SelfIPv4;
+            Interlocked.Exchange(ref helpSending, 1);
+            Task.Run(() =>
+            {
+                string err = null;
+                try { PanelApi.RequestHelp(url, ip, text); }
+                catch (Exception e) { err = e.Message; }
+                ui.Post(_ =>
+                {
+                    Interlocked.Exchange(ref helpSending, 0);
+                    balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null;
+                    if (err != null) Error("O pedido de ajuda não foi enviado:\n" + err);
+                    else tray.ShowBalloonTip(6000, "RGConnect", "Pedido de ajuda enviado. O suporte já foi avisado.", ToolTipIcon.Info);
                 }, null);
             });
         }

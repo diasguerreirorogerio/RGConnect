@@ -153,7 +153,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -161,7 +161,19 @@ namespace RGConnectTray
             var body = new Dictionary<string, object>();
             body["ip"] = ip;
             var d = Call("POST", panelUrl.TrimEnd('/') + "/api/app/wake", body);
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d) };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d) };
+        }
+
+        /// <summary>
+        /// Pede ajuda ao suporte: o painel avisa no Telegram e no WhatsApp com o nome desta máquina.
+        /// Erro do painel (por exemplo, pedido repetido em menos de 5 minutos) vem como PanelException com a explicação.
+        /// </summary>
+        public static void RequestHelp(string panelUrl, string ip, string text)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["text"] = HelpDesk.Clean(text, HelpDesk.MaxChars);
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/help", body);
         }
 
         public static List<WakeOrder> ParseWake(Dictionary<string, object> d)

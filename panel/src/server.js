@@ -13,6 +13,7 @@ import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-nodes.js';
+import { createHelpDesk, HelpError } from './help-desk.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from './availability.js';
 import { createMetrics } from './metrics.js';
@@ -67,6 +68,8 @@ export function createApp(opts = {}) {
   const machineAlerts = createMachineAlerts({ db, hs, alerts });
   // navegar pela internet de uma loja (exit node): só administrador liga, desliga sozinho
   const exitNodes = createExitNodes({ db, hs, now: opts.now, isClosed: (name) => svc.isNetworkClosed(name) });
+  // pedido de ajuda pelo app e mensagem do suporte para a tela da loja
+  const helpDesk = createHelpDesk({ db, hs, alerts, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -117,6 +120,7 @@ export function createApp(opts = {}) {
   const metricsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 600 });
   // cada app consulta a cada minuto; uma loja inteira pode sair pelo mesmo IP público
   const wakePollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });
+  const helpLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 30 });   // pedidos de ajuda, por endereço de origem
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
   const app = express();
@@ -323,7 +327,22 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const ip = (req.body || {}).ip;
     // exitUntil: até quando o suporte pode usar a internet desta máquina (o app anuncia a saída e mostra na bandeja)
-    res.json({ ok: true, wake: await inventory.ordersFor(ip), exitUntil: await exitNodes.forIp(ip) });
+    // messages: mensagens do suporte para a tela desta máquina (entregues uma vez)
+    res.json({ ok: true, wake: await inventory.ordersFor(ip), exitUntil: await exitNodes.forIp(ip), messages: helpDesk.takeMessages(ip) });
+  }));
+
+  // A loja pede ajuda pelo app. Informado pelo app: só avisa a equipe (Telegram, WhatsApp e o painel), nunca decide nada.
+  app.post('/api/app/help', wrap(async (req, res) => {
+    const lim = helpLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitos pedidos. Aguarde um pouco.' });
+    const { ip, text } = req.body || {};
+    try {
+      res.json(await helpDesk.request(ip, text).then(() => ({ ok: true })));
+    } catch (e) {
+      if (!(e instanceof HelpError)) throw e;
+      if (e.retryAfterSec) res.set('Retry-After', String(e.retryAfterSec));
+      res.status(e.status).json({ error: e.message });
+    }
   }));
 
   // Cliente aguardando aprovação consulta aqui (a cada poucos segundos).
@@ -617,6 +636,26 @@ export function createApp(opts = {}) {
     alerts.send(`🌐 ${escHtml(req.admin.username)} desligou a navegação pela internet de <b>${escHtml(r.name)}</b> (rede <b>${escHtml(r.network)}</b>).`, { kind: 'saida_internet' });
     res.json(r);
   }));
+  // pedidos de ajuda que as lojas fizeram pelo app (equipe; contas cliente não)
+  const helpErr = (e) => { if (e instanceof HelpError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/help', wrap(async (req, res) => res.json({ open: helpDesk.openCount(), requests: helpDesk.list() })));
+  admin.post('/help/:id/done', wrap(async (req, res) => {
+    let r;
+    try { r = helpDesk.markDone(req.params.id, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'help_done', { id: r.id, name: r.name, network: r.network });
+    res.json({ ok: true, open: helpDesk.openCount() });
+  }));
+  // mensagem do suporte para a tela de uma máquina (equipe; contas cliente não)
+  admin.get('/members/:nodeId/messages', wrap(async (req, res) => res.json(helpDesk.messagesFor(String(req.params.nodeId)))));
+  admin.post('/members/:nodeId/message', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    const net = (await svc.overview()).find((n) => n.name === node.user?.name);
+    if (!net) throw new UserError('Máquina não encontrada.', 404);
+    let r;
+    try { r = helpDesk.sendMessage(node, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'machine_message', { node: String(node.id), name: node.givenName || node.name, network: net.name, chars: [...r.text].length });
+    res.json(r);
+  }));
   // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
   admin.post('/members/:nodeId/temp/end', wrap(async (req, res) => {
     const m = await svc.endTempAccess(req.params.nodeId, req.admin.username);
@@ -794,7 +833,7 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, exitNodes, inventory, machineAlerts, weekly };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js

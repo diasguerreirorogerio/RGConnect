@@ -453,6 +453,19 @@ do horário fica no registro (`network_opened`, `network_closed`).
 Enquanto alguma loja está fechada, a regra da rede de suporte deixa de ser "tudo" e vira a lista das redes abertas mais
 `autogroup:internet`. Uma máquina que esteja na VPN fora de qualquer rede do painel deixa de ser alcançada pelo suporte nesse período.
 
+### Pedir ajuda e mensagem para a tela da loja
+
+**Pedir ajuda** (app 1.9.0 ou mais novo): no menu da bandeja, **Pedir ajuda ao suporte...** abre uma caixa para escrever em poucas
+palavras o que está acontecendo (até 300 caracteres). O pedido chega no Telegram e no WhatsApp com o nome da máquina e a rede, e fica em
+**Pedidos de ajuda** (topo do painel, com o número dos que estão em aberto), onde a equipe marca como resolvido. Cada máquina pode pedir uma
+vez a cada 5 minutos. A VPN precisa estar ligada. O painel não tem como provar que o pedido veio daquela máquina (o app informa o próprio IP),
+então o pedido aparece como **informado pelo app** e nunca decide acesso. Links no texto são trocados por "[link removido]".
+
+**Mensagem para a tela**: em **Membros**, o botão **Mensagem** (administrador e técnico; só em máquina online) manda um aviso de até 300
+caracteres, como "vou acessar seu computador agora". Em até um minuto ele aparece numa janela por cima das outras na máquina, com quem
+mandou e a hora, e vale por 24 horas se a máquina estiver desligada. O diálogo mostra as últimas mensagens e se já foram entregues; cada envio
+vai para o registro de atividades. Não mande senhas nem dados sigilosos por aqui.
+
 ### Disponibilidade por loja
 
 **Disponibilidade** (topo do painel): para cada rede, quanto do mês cada máquina ficou online, quantas vezes caiu e o maior tempo seguido
