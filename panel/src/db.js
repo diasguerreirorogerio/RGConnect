@@ -241,6 +241,25 @@ export function openDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS machine_messages_open ON machine_messages (ip, delivered_at);
 
+    -- Aparelhos da rede local de uma loja que o app vigia (impressora fiscal, servidor do ERP, câmeras).
+    -- O estado vem do app da loja (autodeclarado): só exibe e avisa.
+    CREATE TABLE IF NOT EXISTS lan_devices (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      network_id    INTEGER NOT NULL,
+      name          TEXT NOT NULL,
+      ip            TEXT NOT NULL,
+      port          INTEGER NOT NULL,
+      created_by    TEXT NOT NULL DEFAULT '',
+      created_at    TEXT NOT NULL,
+      fails         INTEGER NOT NULL DEFAULT 0,
+      down_alerted  INTEGER NOT NULL DEFAULT 0,
+      outside       INTEGER NOT NULL DEFAULT 0,
+      last_ok_at    TEXT,
+      last_check_at TEXT,
+      checker_ip    TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS lan_devices_net ON lan_devices (network_id);
+
     -- Avisos de problema por máquina (disco quase cheio, verificação do app): o que já foi avisado, para não repetir.
     CREATE TABLE IF NOT EXISTS machine_alerts (
       ip          TEXT NOT NULL,

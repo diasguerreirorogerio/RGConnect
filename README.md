@@ -447,6 +447,23 @@ caracteres, como "vou acessar seu computador agora". Em até um minuto ele apare
 mandou e a hora, e vale por 24 horas se a máquina estiver desligada. O diálogo mostra as últimas mensagens e se já foram entregues; cada envio
 vai para o registro de atividades. Não mande senhas nem dados sigilosos por aqui.
 
+### Vigiar aparelhos da rede local
+
+No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais
+você cadastrar, com a situação de cada um. A equipe vê; só administrador cadastra (**Vigiar aparelho**) e remove. Contas cliente não veem.
+- **Cadastro**: nome, endereço na rede da loja e porta (ex.: impressora fiscal, 192.168.0.50, porta 9100). Só endereços de rede local
+  (10.x, 172.16 a 172.31, 192.168.x); endereço da internet é recusado. No máximo 20 por rede. Cadastrar e remover vão para o registro.
+- **Quem testa**: uma máquina da loja com o app 1.10 ou mais novo. Entre as que estão ligadas e perguntaram ao painel nos últimos
+  150 segundos, o painel escolhe a de menor IP da VPN; só ela recebe a lista. Se ela desligar, a próxima assume sozinha.
+- **O teste**: a cada minuto, junto com a consulta do Wake-on-LAN, o app só tenta abrir a conexão naquela porta (no máximo 3 segundos),
+  sem mandar nenhum dado, e só se o endereço estiver numa rede local da própria máquina. Nunca testa pela VPN.
+- **Situação**: respondendo, falhou no último teste, sem resposta (3 falhas seguidas), fora da rede local da máquina que testa, ou sem
+  verificação (nenhum teste há mais de 3 minutos, por exemplo porque nenhuma máquina com o app novo está ligada).
+- **Aviso**: depois de 3 testes seguidos sem resposta, e de novo quando o aparelho volta, no Telegram e no WhatsApp, só nas redes
+  marcadas com **Avisar quando ficar offline**. Não repete enquanto continuar fora.
+
+O resultado é informado pelo app da loja: serve para mostrar e avisar, nunca para decidir acesso.
+
 ### Disponibilidade por loja
 
 **Disponibilidade** (topo do painel): para cada rede, quanto do mês cada máquina ficou online, quantas vezes caiu e o maior tempo seguido

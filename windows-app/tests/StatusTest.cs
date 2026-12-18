@@ -406,6 +406,98 @@ static class StatusTest
             http.Stop();
         }
 
+        // ---------- vigiar aparelhos da rede local ----------
+        {
+            var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"
+                + "{\"id\":3,\"ip\":\"10.0.0.5\",\"port\":0},{\"id\":1,\"ip\":\"192.168.0.51\",\"port\":80},{\"id\":4,\"ip\":\"192.168.01.5\",\"port\":80},"
+                + "{\"id\":5,\"ip\":\"172.16.3.4\",\"port\":554},{\"ip\":\"10.0.0.9\",\"port\":80}]}"));
+            Check(itens.Count == 2 && itens[0].Id == 1 && itens[0].Ip == "192.168.0.50" && itens[0].Port == 9100 && itens[1].Id == 5,
+                "lista do painel: só rede local, porta válida, sem repetir id (" + itens.Count + ")");
+            Check(LanCheck.Parse(Json.Parse("{\"ok\":true}")).Count == 0 && LanCheck.Parse(null).Count == 0 && LanCheck.Parse(Json.Parse("{\"checks\":\"x\"}")).Count == 0, "painel antigo ou lixo: nada a testar");
+            var muitos = "{\"checks\":[" + string.Join(",", Enumerable.Range(1, 30).Select(i => "{\"id\":" + i + ",\"ip\":\"10.0.0." + i + "\",\"port\":80}")) + "]}";
+            Check(LanCheck.Parse(Json.Parse(muitos)).Count == 20, "no máximo 20");
+
+            var lans = new[] { "192.168.0.0/24", "10.10.0.0/16" };
+            Check(LanCheck.InLocalLan("192.168.0.50", lans) && LanCheck.InLocalLan("10.10.200.1", lans), "dentro das redes locais");
+            Check(!LanCheck.InLocalLan("192.168.1.50", lans) && !LanCheck.InLocalLan("10.11.0.1", lans) && !LanCheck.InLocalLan("lixo", lans)
+                && !LanCheck.InLocalLan("192.168.0.50", new string[0]) && !LanCheck.InLocalLan("192.168.0.50", new[] { "lixo", "192.168.0.0/40" }), "fora das redes locais");
+
+            var testados = new List<string>();
+            var res = LanCheck.Run(new List<LanCheckItem> {
+                new LanCheckItem { Id = 1, Ip = "192.168.0.50", Port = 9100 },
+                new LanCheckItem { Id = 2, Ip = "192.168.1.50", Port = 9100 },
+                new LanCheckItem { Id = 3, Ip = "10.10.0.7", Port = 5432 } }, lans,
+                (h, p) => { lock (testados) testados.Add(h + ":" + p); if (h == "10.10.0.7") throw new Exception("boom"); return true; });
+            Check(res.Count == 3 && res[0].Ok && !res[0].Outside && res[1].Outside && !res[1].Ok && !res[2].Ok && !res[2].Outside, "resultado: ok, fora da rede e falha");
+            Check(testados.Count == 2 && !testados.Contains("192.168.1.50:9100"), "endereço fora das redes locais não é testado");
+            var corpo = Json.Serialize(LanCheck.ToJson(res));
+            Check(corpo == "[{\"id\":1,\"ok\":true},{\"id\":2,\"outside\":true},{\"id\":3,\"ok\":false}]", "corpo para o painel: " + corpo);
+
+            // teste de verdade: porta aberta responde, porta fechada não, e nenhum dado é enviado
+            var aberto = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            aberto.Start();
+            int portaAberta = ((System.Net.IPEndPoint)aberto.LocalEndpoint).Port;
+            int lidos = -1;
+            var aceita = new Thread(() =>
+            {
+                try
+                {
+                    using (var c = aberto.AcceptTcpClient())
+                    {
+                        c.ReceiveTimeout = 2000;
+                        var buf = new byte[16];
+                        try { lidos = c.GetStream().Read(buf, 0, buf.Length); } catch { lidos = -2; }
+                    }
+                }
+                catch { }
+            });
+            aceita.Start();
+            Check(LanCheck.Probe("127.0.0.1", portaAberta, 2000), "porta aberta responde");
+            aceita.Join(4000);
+            Check(lidos == 0, "nenhum dado enviado ao aparelho (lidos " + lidos + ")");
+            aberto.Stop();
+            var fechado = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            fechado.Start();
+            int portaFechada = ((System.Net.IPEndPoint)fechado.LocalEndpoint).Port;
+            fechado.Stop();
+            Check(!LanCheck.Probe("127.0.0.1", portaFechada, 2000), "porta fechada não responde");
+            Check(!LanCheck.Probe("lixo", 80, 500), "endereço inválido não quebra");
+
+            // conversa com um painel simulado: a lista vem na consulta e o resultado volta em /api/app/checks
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            string recebido = null;
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 2; k++)
+                {
+                    var c = http.GetContext();
+                    string resp = "{\"ok\":true}";
+                    if (c.Request.Url.AbsolutePath == "/api/app/wake")
+                        resp = "{\"ok\":true,\"wake\":[],\"exitUntil\":null,\"messages\":[],\"checks\":[{\"id\":7,\"ip\":\"192.168.0.50\",\"port\":9100}]}";
+                    else using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) recebido = c.Request.Url.AbsolutePath + " " + sr.ReadToEnd();
+                    var b = System.Text.Encoding.UTF8.GetBytes(resp);
+                    c.Response.ContentType = "application/json";
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            var aTestar = PanelApi.PollWake("http://127.0.0.1:" + porta, "100.64.0.5");
+            Check(aTestar.Checks.Count == 1 && aTestar.Checks[0].Id == 7 && aTestar.Checks[0].Port == 9100, "consulta ao painel traz o que testar");
+            PanelApi.ReportChecks("http://127.0.0.1:" + porta + "/", "100.64.0.5", new List<LanCheckResult> { new LanCheckResult { Id = 7, Ok = false } });
+            Check(recebido == "/api/app/checks {\"ip\":\"100.64.0.5\",\"results\":[{\"id\":7,\"ok\":false}]}", "resultado chega ao painel: " + recebido);
+            t.Join(2000);
+            http.Stop();
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));

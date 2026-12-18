@@ -474,14 +474,21 @@ namespace RGConnectTray
                     until = poll.ExitUntil;
                     messages = poll.Messages;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
+                    var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
                     {
-                        var targets = WakeOnLan.Targets(LocalLan.Detect().Select(l => l.Cidr));
+                        var targets = WakeOnLan.Targets(lans);
                         foreach (var o in orders)
                         {
                             WakeOnLan.Send(o.Macs, targets);
                             handled.Add(o.Id);
                         }
+                    }
+                    // vigiar aparelhos da rede local: só esta máquina recebe a lista (o painel escolhe uma por loja)
+                    if (poll.Checks.Count > 0)
+                    {
+                        var results = LanCheck.Run(poll.Checks, lans, (h, p) => LanCheck.Probe(h, p, LanCheck.TimeoutMs));
+                        try { PanelApi.ReportChecks(url, ip, results); } catch (Exception) { }
                     }
                 }
                 catch (Exception) { }
