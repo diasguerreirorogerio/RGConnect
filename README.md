@@ -417,6 +417,15 @@ Guarda 180 dias. Baixar o `.rdp` pelo painel também fica registrado na auditori
 Nada vem marcado, máquinas que servem uma sub-rede são sinalizadas, e quem voltou ao ar entre a busca e a remoção é preservado.
 Fica registrado na auditoria quais máquinas saíram.
 
+### Disponibilidade por loja
+
+**Disponibilidade** (topo do painel): para cada rede, quanto do mês cada máquina ficou online, quantas vezes caiu e o maior tempo seguido
+offline, com a pior máquina primeiro. Escolha o mês (horário de Brasília, até 6 meses para trás) e, se quiser, uma rede só.
+**Baixar planilha** gera um CSV (abre no Excel) com uma linha por máquina; o download fica na auditoria.
+A conta vem dos períodos online que o painel lê do servidor de controle a cada minuto, não do app. Quando a máquina entrou depois do
+início do mês, ou o painel começou a registrar no meio dele, a medição vale só a partir daí ("medido desde"). Máquinas já removidas não
+aparecem. Uma **queda** é cada vez que a máquina saiu da VPN, mesmo que por poucos minutos. Contas cliente veem só as redes delas.
+
 ### Atualização sem perguntar (versões assinadas)
 
 O app Windows 1.5.0 instala versões novas sozinho **só** quando a versão vem assinada com a chave cuja parte pública está embutida no app.
