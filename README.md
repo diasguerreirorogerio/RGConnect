@@ -354,7 +354,13 @@ português; datas em UTC). Texto que começaria uma fórmula na planilha (`=`, `
 quem não tem login (nome de máquina em pedido de entrada). Exportar também fica registrado. O registro guarda 180 dias.
 
 **Busca**: o campo acima da lista de redes procura em todas as redes ao mesmo tempo, por nome da máquina, IP,
-nome da rede ou sub-rede (sem diferenciar acentos e maiúsculas). Cada resultado tem RDP e o atalho para a rede.
+nome da rede, sub-rede ou anotação (sem diferenciar acentos e maiúsculas). Cada resultado tem RDP e o atalho para a rede.
+
+**Anotações**: na lista de máquinas, o botão **Anotação** guarda um texto livre de até 500 caracteres sobre a máquina, por exemplo
+"caixa 2, impressora fiscal no USB". A anotação aparece embaixo do nome, mostra quem alterou por último e entra na busca.
+Administradores e técnicos leem e escrevem; contas cliente não veem. Para apagar, deixe em branco e salve. Cada alteração vai para o
+registro de atividades (quem, qual máquina e o tamanho do texto, nunca o texto). Remover a máquina apaga a anotação dela.
+Não guarde senhas nas anotações.
 
 ### Convites e chaves
 
