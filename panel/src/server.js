@@ -43,7 +43,7 @@ export function createApp(opts = {}) {
 
   const db = opts.db || openDb(env.DATA_DIR || './data');
   const hs = opts.hs || createHeadscale({ baseUrl: env.HEADSCALE_URL, apiKey: env.HEADSCALE_API_KEY });
-  const svc = createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion: () => (appInfo() || {}).version || null });
+  const svc = createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion: () => (appInfo() || {}).version || null, now: opts.now });
   const sessions = createSessionStore(db, env.SESSION_SECRET);
   const users = createUserStore(db, { ownerUser: adminUser, ownerPassword: env.ADMIN_PASSWORD, ownerTotp: totpSecret });
   const notifier = opts.notifier || createNotifier({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID });
@@ -67,7 +67,7 @@ export function createApp(opts = {}) {
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
   const machineAlerts = createMachineAlerts({ db, hs, alerts });
   // navegar pela internet de uma loja (exit node): só administrador liga, desliga sozinho
-  const exitNodes = createExitNodes({ db, hs, now: opts.now });
+  const exitNodes = createExitNodes({ db, hs, now: opts.now, isClosed: (name) => svc.isNetworkClosed(name) });
   // pedido de ajuda pelo app e mensagem do suporte para a tela da loja
   const helpDesk = createHelpDesk({ db, hs, alerts, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
@@ -93,8 +93,18 @@ export function createApp(opts = {}) {
       if (e.reason === 'expirou') {
         alerts.send(`🌐 Acabou o tempo: o suporte não usa mais a internet de <b>${escHtml(e.name)}</b> (rede <b>${escHtml(e.network)}</b>).`, { kind: 'saida_internet' });
       }
+      if (e.reason === 'fora_do_horario') {
+        alerts.send(`🌐 A loja <b>${escHtml(e.network)}</b> saiu do horário de acesso: o suporte não usa mais a internet de <b>${escHtml(e.name)}</b>.`, { kind: 'saida_internet' });
+      }
     }
     return ended;
+  }
+
+  /** Horário de acesso: refaz a política quando uma rede entra ou sai do horário. Roda a cada minuto, antes das saídas. */
+  async function sweepSchedule() {
+    const changes = await svc.sweepSchedules();
+    for (const c of changes) audit(db, { actor: 'sistema', action: c.closed ? 'network_closed' : 'network_opened', detail: { network: c.name } });
+    return changes;
   }
 
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
@@ -511,6 +521,20 @@ export function createApp(opts = {}) {
     log(req, 'network_update', { name: n.name, ...rest, passwordChanged: !!password });
     res.json(n);
   }));
+  // horário de acesso: abrir fora do horário por 1 a 24 horas, ou encerrar a exceção
+  const brasilia = (iso) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  admin.post('/networks/:id/open', adminOnly, wrap(async (req, res) => {
+    const n = await svc.openNetwork(Number(req.params.id), (req.body || {}).hours);
+    log(req, 'network_open_override', { network: n.name, hours: n.hours, until: n.until });
+    alerts.send(`🔓 <b>${escHtml(req.admin.username)}</b> abriu a loja <b>${escHtml(n.displayName)}</b> fora do horário de acesso até ${escHtml(brasilia(n.until))} (Brasília).`, { kind: 'horario_acesso' });
+    res.json(n);
+  }));
+  admin.delete('/networks/:id/open', adminOnly, wrap(async (req, res) => {
+    const n = await svc.closeNetworkOverride(Number(req.params.id));
+    log(req, 'network_open_override_end', { network: n.name });
+    alerts.send(`🔒 <b>${escHtml(req.admin.username)}</b> encerrou o acesso fora do horário da loja <b>${escHtml(n.displayName)}</b>.`, { kind: 'horario_acesso' });
+    res.json(n);
+  }));
   admin.delete('/networks/:id', adminOnly, wrap(async (req, res) => {
     const r = await svc.deleteNetwork(Number(req.params.id));
     log(req, 'network_delete', { id: req.params.id, ...r });
@@ -809,7 +833,7 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
@@ -835,7 +859,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     sessionTracker.start(60000);
     const sweep = () => {
       sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
-      sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`));
+      sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
+        .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     };
     setTimeout(sweep, 15e3).unref();
     setInterval(sweep, 60e3).unref();

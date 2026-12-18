@@ -102,6 +102,14 @@ export function openDb(dataDir) {
     // regras por porta: '' = todas as portas; senão, lista como "3389,5432,udp:53" (veja normalizePorts em policy.js)
     db.exec("ALTER TABLE networks ADD COLUMN allowed_ports TEXT NOT NULL DEFAULT ''");
   }
+  if (!cols.includes('access_schedule')) {
+    // horário de acesso: '' = sem restrição; senão JSON {days, start, end} em horário de Brasília (veja schedule.js)
+    db.exec("ALTER TABLE networks ADD COLUMN access_schedule TEXT NOT NULL DEFAULT ''");
+  }
+  if (!cols.includes('open_until')) {
+    // aberta fora do horário por um administrador até esta hora (UTC, 'YYYY-MM-DD HH:MM:SS'); '' = sem exceção
+    db.exec("ALTER TABLE networks ADD COLUMN open_until TEXT NOT NULL DEFAULT ''");
+  }
   const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
   if (!reqCols.includes('auth_id')) {
     // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular

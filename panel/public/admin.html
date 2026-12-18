@@ -215,6 +215,27 @@
         <input id="nfPorts" placeholder="ex.: 3389, 5432, udp:53, 8000-8010" autocomplete="off" spellcheck="false">
       </label>
       <p class="muted small">Vale para o que chega às máquinas desta rede vindo da própria rede e das ligações. A rede de suporte continua alcançando tudo, e o ping continua liberado.</p>
+      <div id="nfSchedBox">
+        <label class="check"><input id="nfSchedOn" type="checkbox"> Horário de acesso: fora dele, ninguém de fora alcança esta loja (nem o suporte)</label>
+        <div id="nfSchedWrap" class="hidden">
+          <div id="nfSchedDays" class="actions">
+            <label class="check"><input type="checkbox" value="1"> seg</label>
+            <label class="check"><input type="checkbox" value="2"> ter</label>
+            <label class="check"><input type="checkbox" value="3"> qua</label>
+            <label class="check"><input type="checkbox" value="4"> qui</label>
+            <label class="check"><input type="checkbox" value="5"> sex</label>
+            <label class="check"><input type="checkbox" value="6"> sáb</label>
+            <label class="check"><input type="checkbox" value="0"> dom</label>
+          </div>
+          <div class="row">
+            <div><label for="nfSchedStart">Das (Brasília)</label><input id="nfSchedStart" type="time" value="08:00"></div>
+            <div><label for="nfSchedEnd">Às</label><input id="nfSchedEnd" type="time" value="18:00"></div>
+          </div>
+          <p class="muted small">Dentro da loja as máquinas continuam se enxergando. Quem estiver conectado de fora perde o acesso em cerca de 1 minuto
+            quando o horário acaba. Horário que passa da meia-noite (22:00 às 06:00) vale a partir do dia marcado; o mesmo horário nos dois campos
+            libera o dia inteiro. Fora do horário, um administrador pode abrir por 1 a 24 horas no topo da rede.</p>
+        </div>
+      </div>
       <div id="netFormError" class="error hidden"></div>
       <div class="actions">
         <button type="submit" value="ok">Salvar</button>
