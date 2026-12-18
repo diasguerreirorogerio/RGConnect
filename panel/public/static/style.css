@@ -155,3 +155,6 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
   dialog[open] button, dialog[open] form, dialog[open] .actions, dialog[open] .notice { display: none !important; }
   dialog[open]::backdrop { display: none; }
 }
+
+/* navegar pela internet de uma loja */
+.warn-text { background: var(--warn-bg); border-left: 3px solid #bf8700; padding: 6px 10px; border-radius: 6px; }

@@ -14,6 +14,8 @@
 //  - Regras por porta: uma rede pode liberar só algumas portas (allowed_ports, ex.: "3389,5432,udp:53"). Valem para o que chega
 //    às máquinas e sub-redes dela vindo da própria rede e das ligações. A rede de suporte continua alcançando todas as portas,
 //    e o ping (ICMP) continua liberado, para o "está no ar?" de sempre funcionar.
+//  - Saída para a internet (exit node, "navegar pela internet de uma loja"): as rotas 0.0.0.0/0 e ::/0 aprovadas numa máquina
+//    de loja nunca entram nas regras das lojas (isExitRoute). Só a rede de suporte, que alcança "*", usa essa saída.
 //  - Sem redes cadastradas, nada se comunica.
 
 import { isExitRoute, fromVia } from './routes.js';

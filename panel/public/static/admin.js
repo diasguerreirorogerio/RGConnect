@@ -216,7 +216,8 @@
           ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
           ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
-          ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}</td>
+          ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
+          ${m.exitUntil ? `<br><span class="badge warn" title="Liberado por ${esc(m.exitBy || '')}. Desliga sozinho no fim.">🌐 suporte navega pela internet desta máquina até ${esc(fmtDate(m.exitUntil))}</span>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
@@ -228,6 +229,9 @@
           ${m.expired ? '' : `<button class="small secondary admin-only" data-revoke="${esc(m.id)}" data-name="${esc(m.name)}" title="Computador perdido ou roubado: só esta máquina para de conectar">Revogar chave</button>`}
           <a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp"
              download title="Baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</a>
+          ${current.isSupport ? '' : m.exitUntil
+            ? `<button class="small secondary admin-only" data-exit-off="${esc(m.id)}" data-name="${esc(m.name)}">Desligar internet</button>`
+            : `<button class="small secondary admin-only" data-exit="${esc(m.id)}" data-name="${esc(m.name)}" title="Deixa a rede de suporte acessar sites pela internet desta máquina, por algumas horas">Navegar pela internet</button>`}
           <button class="small secondary admin-only" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
           <button class="small secondary admin-only" data-rename="${esc(m.id)}" data-name="${esc(m.name)}">Renomear</button>
           <button class="small danger admin-only" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remover</button>
@@ -440,8 +444,16 @@
     const ss = ev.target.closest('[data-sessions]');
     const iv = ev.target.closest('[data-inventory]');
     const wk = ev.target.closest('[data-wake]');
+    const ex = ev.target.closest('[data-exit]');
+    const xo = ev.target.closest('[data-exit-off]');
     try {
-      if (iv) {
+      if (ex) {
+        openExit(ex.dataset.exit, ex.dataset.name);
+      } else if (xo) {
+        if (!confirm(`Desligar agora a navegação pela internet de "${xo.dataset.name}"? Quem estiver usando volta para a própria internet.`)) return;
+        await api('DELETE', `/api/admin/members/${xo.dataset.exitOff}/exit`);
+        loadMembers();
+      } else if (iv) {
         openInventory(iv.dataset.inventory);
       } else if (wk) {
         if (!confirm(`Ligar "${wk.dataset.name}" pela rede local (Wake-on-LAN)?\nOutra máquina ligada desta rede manda o sinal. Só funciona se a placa de rede e a BIOS estiverem com o Wake-on-LAN ativado e o computador estiver no cabo.`)) return;
@@ -475,6 +487,25 @@
         loadMembers(); loadNetworks(true);
       }
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+
+  // ---------- navegar pela internet de uma loja ----------
+  let exitNode = null;
+  function openExit(id, name) {
+    exitNode = id;
+    $('#exName').textContent = name;
+    $('#exHours').value = '4';
+    showErr($('#exitError'), null);
+    $('#dlgExit').showModal();
+  }
+  $('#exitForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showErr($('#exitError'), null);
+    try {
+      await api('POST', `/api/admin/members/${exitNode}/exit`, { hours: Number($('#exHours').value) });
+      $('#dlgExit').close();
+      loadMembers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#exitError'), e); }
   });
 
   // ---------- busca em todas as redes ----------
@@ -1183,7 +1214,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
+    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', exit_node_on: 'Internet da loja liberada', exit_node_off: 'Internet da loja desligada', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',

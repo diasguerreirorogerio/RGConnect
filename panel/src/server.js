@@ -12,6 +12,7 @@ import { createNoticeLog } from './notice-log.js';
 import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
+import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-nodes.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
@@ -60,6 +61,8 @@ export function createApp(opts = {}) {
   const metrics = createMetrics({ db, hs });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
   const machineAlerts = createMachineAlerts({ db, hs, alerts });
+  // navegar pela internet de uma loja (exit node): só administrador liga, desliga sozinho
+  const exitNodes = createExitNodes({ db, hs, now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
 
@@ -70,6 +73,18 @@ export function createApp(opts = {}) {
     for (const e of ended) {
       audit(db, { actor: 'sistema', action: 'temp_access_end', detail: { name: e.name, network: e.network, reason: e.reason } });
       if (e.reason === 'expirou') alerts.send(`⏱️ Acesso temporário de <b>${escHtml(e.name)}</b> na rede <b>${escHtml(e.network)}</b> terminou: ${motivo[e.reason]}.`, { kind: 'temp_access_end' });
+    }
+    return ended;
+  }
+
+  /** Saídas para a internet vencidas: tira a aprovação, registra e avisa. Roda a cada minuto. */
+  async function sweepExit() {
+    const ended = await exitNodes.sweep();
+    for (const e of ended) {
+      audit(db, { actor: 'sistema', action: 'exit_node_off', detail: { node: e.id, name: e.name, network: e.network, reason: e.reason } });
+      if (e.reason === 'expirou') {
+        alerts.send(`🌐 Acabou o tempo: o suporte não usa mais a internet de <b>${escHtml(e.name)}</b> (rede <b>${escHtml(e.network)}</b>).`, { kind: 'saida_internet' });
+      }
     }
     return ended;
   }
@@ -291,7 +306,9 @@ export function createApp(opts = {}) {
   app.post('/api/app/wake', wrap(async (req, res) => {
     const lim = wakePollLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
-    res.json({ ok: true, wake: await inventory.ordersFor((req.body || {}).ip) });
+    const ip = (req.body || {}).ip;
+    // exitUntil: até quando o suporte pode usar a internet desta máquina (o app anuncia a saída e mostra na bandeja)
+    res.json({ ok: true, wake: await inventory.ordersFor(ip), exitUntil: await exitNodes.forIp(ip) });
   }));
 
   // Cliente aguardando aprovação consulta aqui (a cada poucos segundos).
@@ -497,7 +514,11 @@ export function createApp(opts = {}) {
   admin.get('/machines', wrap(async (req, res) => res.json(await svc.searchMachines(String(req.query.q || '').slice(0, 100), { networks: req.scope }))));
   admin.get('/networks/:id/members', wrap(async (req, res) => {
     if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
-    res.json((await svc.members(Number(req.params.id))).map((m) => ({ ...m, inventory: inventory.summaryForIp(m.ipv4), metrics: metrics.forIp(m.ipv4) })));
+    const exits = req.scope ? new Map() : exitNodes.all();
+    res.json((await svc.members(Number(req.params.id))).map((m) => ({
+      ...m, inventory: inventory.summaryForIp(m.ipv4), metrics: metrics.forIp(m.ipv4),
+      ...(req.scope ? {} : { exitUntil: exits.get(String(m.id))?.until || null, exitBy: exits.get(String(m.id))?.by || null }),
+    })));
   }));
   // inventário completo de uma máquina (equipe; contas cliente não)
   admin.get('/members/:nodeId/inventory', wrap(async (req, res) => {
@@ -535,6 +556,22 @@ export function createApp(opts = {}) {
     log(req, 'member_revoke', { node: req.params.nodeId, name: m.name, network: m.network });
     alerts.send(`🔒 ${escHtml(req.admin.username)} revogou a chave da máquina <b>${escHtml(m.name)}</b> (rede <b>${escHtml(m.network)}</b>). Ela não conecta mais até entrar de novo.`, { kind: 'member_revoke' });
     res.json(m);
+  }));
+  // navegar pela internet de uma loja: liberar por algumas horas e desligar (só administrador)
+  const exitErr = (e) => { if (e.status && !(e instanceof UserError)) throw new UserError(e.message, e.status); throw e; };
+  admin.post('/members/:nodeId/exit', adminOnly, wrap(async (req, res) => {
+    const r = await exitNodes.enable(req.params.nodeId, (req.body || {}).hours, req.admin.username).catch(exitErr);
+    const hours = (req.body || {}).hours ?? EXIT_DEFAULT_HOURS;
+    log(req, 'exit_node_on', { node: r.id, name: r.name, network: r.network, hours, until: r.until });
+    const fim = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(r.until));
+    alerts.send(`🌐 ${escHtml(req.admin.username)} ${r.extended ? 'mudou o fim da' : 'liberou a'} navegação pela internet de <b>${escHtml(r.name)}</b> (rede <b>${escHtml(r.network)}</b>) para o suporte, até ${escHtml(fim)} (Brasília).`, { kind: 'saida_internet' });
+    res.json({ ...r, maxHours: EXIT_MAX_HOURS });
+  }));
+  admin.delete('/members/:nodeId/exit', adminOnly, wrap(async (req, res) => {
+    const r = await exitNodes.disable(req.params.nodeId).catch(exitErr);
+    log(req, 'exit_node_off', { node: r.id, name: r.name, network: r.network, reason: 'desligado' });
+    alerts.send(`🌐 ${escHtml(req.admin.username)} desligou a navegação pela internet de <b>${escHtml(r.name)}</b> (rede <b>${escHtml(r.network)}</b>).`, { kind: 'saida_internet' });
+    res.json(r);
   }));
   // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
   admin.post('/members/:nodeId/temp/end', wrap(async (req, res) => {
@@ -677,12 +714,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, inventory, machineAlerts };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, exitNodes, inventory, machineAlerts };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -701,7 +738,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     sync();
     // sempre, com ou sem Telegram: registro de sessões e fim dos acessos temporários
     sessionTracker.start(60000);
-    const sweep = () => sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
+    const sweep = () => {
+      sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
+      sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`));
+    };
     setTimeout(sweep, 15e3).unref();
     setInterval(sweep, 60e3).unref();
     if (alerts.enabled) monitor.start(60000);
