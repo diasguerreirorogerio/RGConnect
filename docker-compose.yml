@@ -55,6 +55,7 @@ services:
       WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
       WHATSAPP_INSTANCE: ${WHATSAPP_INSTANCE:-}
       WHATSAPP_AVISOS: ${WHATSAPP_AVISOS:-}
+      RESUMO_SEMANAL: ${RESUMO_SEMANAL:-}
       TRUST_PROXY: "1"
     # deixa o painel alcançar um serviço do próprio VPS (ex.: Evolution API) em http://host.docker.internal:PORTA
     extra_hosts:

@@ -155,3 +155,7 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
   dialog[open] button, dialog[open] form, dialog[open] .actions, dialog[open] .notice { display: none !important; }
   dialog[open]::backdrop { display: none; }
 }
+
+/* prévia do resumo semanal */
+.weekly-text { white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: inherit; font-size: 13px; }

@@ -210,6 +210,12 @@ export function openDb(dataDir) {
       notified_at TEXT NOT NULL,
       PRIMARY KEY (ip, cond)
     );
+
+    -- Pequenos estados do painel (ex.: de qual semana foi o último resumo semanal enviado).
+    CREATE TABLE IF NOT EXISTS panel_state (
+      key    TEXT PRIMARY KEY,
+      value  TEXT NOT NULL
+    );
   `);
   return db;
 }

@@ -294,7 +294,7 @@ mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o núme
 
 ### 7. Avisos no WhatsApp (opcional)
 
-Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio e de problema na máquina também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
+Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio, de problema na máquina e o resumo semanal também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
 Escolha um provedor em `WHATSAPP_PROVIDER` no `.env`:
 
 | Provedor | Para quem | O que configurar |
@@ -310,13 +310,34 @@ WHATSAPP_PHONE=5562999998888         # quem recebe: DDI + DDD + número, só nú
 WHATSAPP_API_KEY=...                 # apikey da CallMeBot ou da Evolution API
 WHATSAPP_API_URL=                    # só evolution
 WHATSAPP_INSTANCE=                   # só evolution
-WHATSAPP_AVISOS=                     # vazio = offline, volta, disco e problemas; "todos" = os mesmos avisos do Telegram
+WHATSAPP_AVISOS=                     # vazio = offline, volta, disco, problemas e resumo semanal; "todos" = os mesmos avisos do Telegram
 ```
 
 Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou WhatsApp)..."** nas redes que devem avisar e use
 **Testar aviso** no topo do painel: ele diz se o Telegram e o WhatsApp aceitaram a mensagem. Os avisos do WhatsApp aparecem em
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
+
+### Resumo semanal
+
+Com o Telegram ou o WhatsApp configurado, chega uma mensagem por semana (padrão: **segunda às 8h**, horário de Brasília) com o que
+pede atenção em **todas** as redes:
+
+- máquinas **offline há mais de 3 dias** (com quantos dias);
+- **disco quase cheio** e **problemas** que o app informou;
+- máquinas com o **app desatualizado** e qual é a versão atual;
+- o **último backup** do VPS e se a cópia externa saiu. Se o backup tiver mais de 2 dias, ou a cópia externa falhou, a linha vem com 🔴.
+
+Cada seção mostra até 10 máquinas ("e mais N"). Se nada pede atenção, a mensagem diz isso. Disco, versão e problemas vêm do próprio app
+(autodeclarado): servem de pista, não de prova.
+
+Para mudar o dia e a hora, use `RESUMO_SEMANAL` no `.env` (`sex 17:00`, por exemplo; `0` desliga) e rode `sudo docker compose up -d panel`.
+Se o painel estiver fora do ar na hora marcada, o resumo sai quando ele voltar, até 24 horas depois; passado isso, fica para a semana seguinte.
+Em **Avisos enviados**, o botão **Ver resumo semanal** mostra como ele sairia agora e deixa **enviar na hora** (só administradores; fica na auditoria).
+
+O painel não enxerga o cron do VPS: quem conta quando foi o último backup é o próprio `scripts/backup.sh`, que grava
+`data/panel/backup-status.json` (só a data e se a cópia externa saiu, sem nenhum segredo). Até o primeiro backup depois de atualizar,
+o resumo diz que ainda não tem notícia do backup.
 
 ### 8. Área de Trabalho Remota pelo painel
 
