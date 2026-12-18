@@ -69,6 +69,18 @@ static class UiSnapshot
         Application.DoEvents();
         warn.StartPosition = FormStartPosition.Manual; Save(warn, args[0] + "-main-warn.png");
 
+        // pedir ajuda e mensagem do suporte
+        var hp = new HelpRequestForm("caixa01");
+        hp.Message.Text = "A impressora fiscal parou de imprimir o cupom.";
+        hp.Show();
+        Application.DoEvents();
+        Save(hp, args[0] + "-ajuda.png");
+        var sm = new SupportMessageForm(new SupportMessage { Id = 1, By = "rogerio", AtUtc = DateTime.UtcNow,
+            Text = "Vou acessar seu computador agora para conferir a impressora. Não desligue a máquina, por favor." });
+        sm.Show();
+        Application.DoEvents();
+        Save(sm, args[0] + "-mensagem.png");
+
         var off = new MainForm();
         off.Show();
         off.Render(new Status());

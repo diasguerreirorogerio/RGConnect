@@ -169,3 +169,6 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 /* anotação da equipe na lista de máquinas */
 .machine-note { white-space: pre-wrap; word-break: break-word; margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--brand);
   background: rgba(127, 127, 127, 0.08); border-radius: 4px; max-width: 420px; }
+/* pedido de ajuda da loja */
+.help-text { white-space: pre-wrap; word-break: break-word; margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--warn);
+  background: rgba(127, 127, 127, 0.08); border-radius: 4px; }

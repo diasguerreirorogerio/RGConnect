@@ -26,6 +26,7 @@
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
+      <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
@@ -528,6 +529,31 @@
         estiver liberado. Fica no registro de atividades e vai para o Telegram e o WhatsApp.</p>
       <div id="exitError" class="error hidden"></div>
       <div class="actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Liberar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgHelp" style="max-width:760px">
+    <h2>Pedidos de ajuda</h2>
+    <p class="small muted">A loja pede pelo menu da bandeja do app RGConnect (1.9 ou mais novo). O pedido também chega no Telegram e no WhatsApp.
+      O painel não tem como provar de qual máquina veio: é informado pelo app.</p>
+    <div id="helpRows"></div>
+    <div id="helpError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgMsg">
+    <form id="msgForm" method="dialog">
+      <h2>Mensagem para <span id="msgName"></span></h2>
+      <label for="msgText">Aparece na tela da máquina, pelo app RGConnect (1.9 ou mais novo)</label>
+      <textarea id="msgText" rows="4" maxlength="300" placeholder="Ex.: vou acessar seu computador agora para ver a impressora"></textarea>
+      <p class="muted small">Até 300 caracteres. Chega em até 1 minuto se a máquina estiver ligada, e vale por 24 horas. Fica no registro de atividades.
+        Não mande senha nem dado sigiloso.</p>
+      <div id="msgHist" class="small"></div>
+      <div id="msgError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Enviar</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
     </form>
   </dialog>
 

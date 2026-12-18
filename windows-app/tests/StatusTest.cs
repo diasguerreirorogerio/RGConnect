@@ -348,6 +348,64 @@ static class StatusTest
         Check(ordens.Count == 1 && ordens[0].Id == 7 && ordens[0].Macs.Count == 1 && ordens[0].Macs[0] == "A4:BB:6D:12:34:56", "pedidos de ligar lidos: só os válidos");
         Check(PanelApi.ParseWake(Json.Parse("{\"ok\":true}")).Count == 0 && PanelApi.ParseWake(null).Count == 0, "sem pedidos");
 
+        // ---------- pedir ajuda e mensagens do suporte ----------
+        {
+            Check(HelpDesk.Clean("  oi\t\tsuporte \r\n\r\n\r\n\r\nimpressora\u0007 parou\u202e  ", 300) == "oi suporte\n\nimpressora parou", "texto limpo: espaços, linhas e controles");
+            Check(HelpDesk.Clean(new string('a', 400), 300).Length == 300, "corta em 300");
+            Check(HelpDesk.Clean(string.Concat(Enumerable.Repeat("😀", 301)), 300) == string.Concat(Enumerable.Repeat("😀", 300)), "corta sem quebrar emoji");
+            Check(HelpDesk.Validate("  \n ") != null && HelpDesk.Validate("caixa travou") == null, "pedido vazio não vai");
+            var msgs = HelpDesk.ParseMessages(Json.Parse("{\"ok\":true,\"messages\":[{\"id\":3,\"text\":\"vou acessar agora\",\"by\":\"rogerio\",\"at\":\"2026-12-18T15:30:00Z\"},{\"id\":0,\"text\":\"x\"},{\"id\":4,\"text\":\"   \"},\"lixo\"]}"));
+            Check(msgs.Count == 1 && msgs[0].Id == 3 && msgs[0].Text == "vou acessar agora" && msgs[0].By == "rogerio"
+                && msgs[0].AtUtc == new DateTime(2026, 12, 18, 15, 30, 0, DateTimeKind.Utc), "mensagens lidas: só as válidas");
+            Check(HelpDesk.ParseMessages(Json.Parse("{\"ok\":true}")).Count == 0 && HelpDesk.ParseMessages(null).Count == 0, "painel antigo: sem mensagens");
+            Check(HelpDesk.Header(msgs[0]) == "Enviada por rogerio às " + msgs[0].AtUtc.Value.ToLocalTime().ToString("HH:mm"), "cabeçalho com quem mandou e a hora local");
+            Check(HelpDesk.Header(new SupportMessage { Text = "x" }) == "Enviada por suporte", "sem nome nem hora");
+
+            // conversa de verdade com um painel simulado: o pedido chega limpo e o erro do painel vira a explicação
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            string recebido = null;
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    var c = http.GetContext();
+                    string resp;
+                    if (c.Request.Url.AbsolutePath == "/api/app/wake")
+                    {
+                        resp = "{\"ok\":true,\"wake\":[],\"exitUntil\":null,\"messages\":[{\"id\":9,\"text\":\"vou reiniciar o caixa\",\"by\":\"tec\",\"at\":\"2026-12-18T15:30:00Z\"}]}";
+                        c.Response.StatusCode = 200;
+                    }
+                    else
+                    {
+                        using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) recebido = c.Request.Url.AbsolutePath + " " + sr.ReadToEnd();
+                        resp = k == 1 ? "{\"ok\":true}" : "{\"error\":\"Você já pediu ajuda há pouco. Aguarde 4 minutos para pedir de novo.\"}";
+                        c.Response.StatusCode = k == 1 ? 200 : 429;
+                    }
+                    var b = System.Text.Encoding.UTF8.GetBytes(resp);
+                    c.Response.ContentType = "application/json";
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            var ordensPainel = PanelApi.PollWake("http://127.0.0.1:" + porta, "100.64.0.5");
+            Check(ordensPainel.Messages.Count == 1 && ordensPainel.Messages[0].Text == "vou reiniciar o caixa" && ordensPainel.Wake.Count == 0, "consulta ao painel traz as mensagens do suporte");
+            PanelApi.RequestHelp("http://127.0.0.1:" + porta + "/", "100.64.0.5", "  caixa 2 \u0007travou  ");
+            Check(recebido != null && recebido.StartsWith("/api/app/help ") && recebido.Contains("\"ip\":\"100.64.0.5\"") && recebido.Contains("\"text\":\"caixa 2 travou\""), "pedido chega ao painel limpo: " + recebido);
+            try { PanelApi.RequestHelp("http://127.0.0.1:" + porta, "100.64.0.5", "de novo"); Check(false, "pedido repetido deveria falhar"); }
+            catch (PanelException e) { Check(e.Message.Contains("Aguarde 4 minutos"), "explicação do painel chega ao app: " + e.Message); }
+            t.Join(2000);
+            http.Stop();
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));
