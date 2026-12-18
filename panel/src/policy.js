@@ -16,6 +16,9 @@
 //    e o ping (ICMP) continua liberado, para o "está no ar?" de sempre funcionar.
 //  - Saída para a internet (exit node, "navegar pela internet de uma loja"): as rotas 0.0.0.0/0 e ::/0 aprovadas numa máquina
 //    de loja nunca entram nas regras das lojas (isExitRoute). Só a rede de suporte, que alcança "*", usa essa saída.
+//  - Horário de acesso (schedule.js): fora do horário, a rede fica em `closed`. Ninguém de fora alcança as máquinas e as sub-redes
+//    dela: a rede de suporte passa a ter a lista das redes abertas (mais "autogroup:internet", para a saída pela internet de outra
+//    loja continuar valendo) no lugar de "*", e as ligações para ela não entram. Dentro da loja nada muda.
 //  - Sem redes cadastradas, nada se comunica.
 
 import { isExitRoute, fromVia } from './routes.js';
@@ -61,8 +64,10 @@ function ipsFor(n) {
  * @param routesByNetwork { [nomeDaRede]: string[] } rotas aprovadas das máquinas de cada rede
  * @param links ligações entre redes: [{ from, to, srcIps? }] (a rede "from" inicia conexões para "to";
  *   com srcIps, só as máquinas com esses IPs; lista vazia = ninguém)
+ * @param closed nomes das redes fora do horário de acesso (Set ou lista); a rede de suporte nunca fica fechada
  */
-export function buildPolicy(networks, routesByNetwork = {}, links = []) {
+export function buildPolicy(networks, routesByNetwork = {}, links = [], closed = []) {
+  const shut = new Set([...closed].filter((name) => networks.some((n) => n.name === name && !n.is_support)));
   const grants = [];
   const byName = new Map(networks.map((n) => [n.name, n]));
   const routesOf = (n) => {
@@ -73,8 +78,12 @@ export function buildPolicy(networks, routesByNetwork = {}, links = []) {
   for (const n of networks) {
     grants.push({ src: [`${n.name}@`], dst: [`${n.name}@`, ...routesOf(n)], ip: ipsFor(n) });
   }
+  // rede de suporte: tudo, ou, com alguma loja fora do horário, só as redes abertas (e a internet pelas saídas liberadas)
+  const supportDst = shut.size
+    ? [...networks.filter((n) => !shut.has(n.name)).flatMap((n) => [`${n.name}@`, ...routesOf(n)]), 'autogroup:internet']
+    : ['*'];
   for (const n of networks.filter((x) => x.is_support)) {
-    grants.push({ src: [`${n.name}@`], dst: ['*'], ip: ['*'] });
+    grants.push({ src: [`${n.name}@`], dst: [...new Set(supportDst)], ip: ['*'] });
   }
   const seen = new Set();
   for (const l of links) {
@@ -82,6 +91,7 @@ export function buildPolicy(networks, routesByNetwork = {}, links = []) {
     const to = byName.get(l.to);
     // ligação com rede que não existe, consigo mesma, repetida ou de rede de suporte (já alcança tudo): ignorada
     if (!from || !to || from === to || from.is_support || seen.has(`${l.from}>${l.to}`)) continue;
+    if (shut.has(to.name)) continue;   // rede fora do horário: ninguém de fora alcança
     if (l.srcIps && !l.srcIps.length) continue;
     seen.add(`${l.from}>${l.to}`);
     const src = l.srcIps ? [...new Set(l.srcIps)].sort() : [`${from.name}@`];

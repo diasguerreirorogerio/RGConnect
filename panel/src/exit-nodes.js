@@ -19,7 +19,7 @@ class ExitError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 
-export function createExitNodes({ db, hs, now = () => Date.now() }) {
+export function createExitNodes({ db, hs, now = () => Date.now(), isClosed = () => false }) {
   const networkOf = (node) => db.prepare('SELECT id, name, display_name, is_support FROM networks WHERE name = ?').get(node.user?.name || '');
   const rowOf = (nodeId) => db.prepare('SELECT * FROM exit_nodes WHERE node_id = ?').get(String(nodeId));
   const nameOf = (node) => node.givenName || node.name || String(node.id);
@@ -39,6 +39,7 @@ export function createExitNodes({ db, hs, now = () => Date.now() }) {
     const net = networkOf(node);
     if (!net) throw new ExitError('A máquina não pertence a uma rede do painel.');
     if (net.is_support) throw new ExitError('Só máquinas de lojas podem servir de saída para a internet, não as da rede de suporte.');
+    if (isClosed(net.name)) throw new ExitError('Esta loja está fora do horário de acesso. Abra fora do horário primeiro, se precisar.', 409);
     const until = now() + h * 3600e3;
     const before = rowOf(node.id);
     db.prepare(`INSERT INTO exit_nodes (node_id, node_name, network, until, enabled_by) VALUES (?, ?, ?, ?, ?)
@@ -84,11 +85,13 @@ export function createExitNodes({ db, hs, now = () => Date.now() }) {
         ended.push({ id: row.node_id, name: row.node_name, network: row.network, reason: 'removida' });
         continue;
       }
-      if (Date.parse(isoTime(row.until)) > t) continue;
+      const net = networkOf(node);
+      // fora do horário de acesso da loja, a saída pela internet dela também para (ninguém de fora passa pela loja)
+      const shut = !!net && isClosed(net.name);
+      if (Date.parse(isoTime(row.until)) > t && !shut) continue;
       await removeApproval(node);
       db.prepare('DELETE FROM exit_nodes WHERE node_id = ?').run(row.node_id);
-      const net = networkOf(node);
-      ended.push({ id: row.node_id, name: nameOf(node), network: net ? (net.display_name || net.name) : row.network, reason: 'expirou' });
+      ended.push({ id: row.node_id, name: nameOf(node), network: net ? (net.display_name || net.name) : row.network, reason: shut && Date.parse(isoTime(row.until)) > t ? 'fora_do_horario' : 'expirou' });
     }
     return ended;
   }

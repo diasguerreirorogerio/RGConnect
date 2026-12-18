@@ -434,6 +434,25 @@ Para acessar um site como se estivesse na loja (por exemplo, um portal que só a
 Tudo o que você acessar por esse caminho sai com o endereço da loja e usa a internet dela. Quem decide é a aprovação da saída no
 servidor de controle, feita pelo painel; o app só anuncia e mostra o aviso.
 
+### Horário de acesso por rede
+
+Em **Configurar** de uma rede (só administrador), **Horário de acesso** marca os dias da semana e o horário (Brasília) em que gente de
+fora pode alcançar a loja. Vem desligado. Fora do horário:
+- **ninguém de fora alcança a loja**: nem a rede de suporte, nem as redes ligadas, nem a rede local dela (sub-redes);
+- quem já estava conectado de fora perde o acesso em cerca de 1 minuto (o painel confere a cada minuto e refaz a política);
+- dentro da loja as máquinas continuam se enxergando, e a loja continua alcançando as redes para onde ela tem ligação;
+- a navegação pela internet da loja para, e não pode ser ligada até a loja abrir.
+
+Horário que passa da meia-noite (22:00 às 06:00) vale a partir do dia marcado; o mesmo horário nos dois campos libera o dia inteiro.
+A rede de suporte não tem horário. A lista de redes mostra **fechada** e o topo da rede mostra o horário e a situação.
+
+**Abrir fora do horário**: no topo da rede fechada, um administrador abre por 1 a 24 horas (4 por padrão), ou encerra antes em
+**Encerrar exceção**. Abrir e encerrar vão para o registro de atividades e para o Telegram e o WhatsApp; cada vez que a loja entra ou sai
+do horário fica no registro (`network_opened`, `network_closed`).
+
+Enquanto alguma loja está fechada, a regra da rede de suporte deixa de ser "tudo" e vira a lista das redes abertas mais
+`autogroup:internet`. Uma máquina que esteja na VPN fora de qualquer rede do painel deixa de ser alcançada pelo suporte nesse período.
+
 ### Disponibilidade por loja
 
 **Disponibilidade** (topo do painel): para cada rede, quanto do mês cada máquina ficou online, quantas vezes caiu e o maior tempo seguido

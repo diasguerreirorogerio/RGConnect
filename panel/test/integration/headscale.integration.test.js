@@ -137,6 +137,22 @@ describe('Headscale real', { skip }, () => {
     assert.deepEqual(grants.at(-1), { src: [`${b.name}@`], dst: [`${a.name}@`, '192.168.40.0/24'], ip });
   });
 
+  test('política com loja fora do horário (suporte sem "*", com autogroup:internet) é aceita e devolvida igual', async () => {
+    const a = await hs.createUser(name('it-hor-a'), 'A'); const b = await hs.createUser(name('it-hor-b'), 'B'); const sup = await hs.createUser(name('it-hor-s'), 'S');
+    criados.push(a.id, b.id, sup.id);
+    const policy = policyToString(buildPolicy(
+      [{ id: 50, name: a.name, is_support: 0 }, { id: 51, name: b.name, is_support: 0 }, { id: 52, name: sup.name, is_support: 1 }],
+      { [a.name]: ['192.168.50.0/24'], [b.name]: ['10.50.0.0/24'] },
+      [{ from: b.name, to: a.name }],
+      [a.name],
+    ));
+    await hs.setPolicy(policy);
+    const grants = JSON.parse(await hs.getPolicy()).grants;
+    const doSuporte = grants.filter((g) => g.src[0] === `${sup.name}@`)[1];
+    assert.deepEqual(doSuporte, { src: [`${sup.name}@`], dst: [`${b.name}@`, '10.50.0.0/24', `${sup.name}@`, 'autogroup:internet'], ip: ['*'] });
+    assert.ok(!grants.some((g) => g.src[0] === `${b.name}@` && g.dst.includes(`${a.name}@`)));
+  });
+
   test('registro pelo celular (auth/register): corpo e erros reais do Headscale 0.29', async () => {
     const u = await hs.createUser(name('it-cel'), 'Celular'); criados.push(u.id);
     const erro = async (user, id) => { try { await hs.authRegister(user, id); return null; } catch (e) { return e; } };
