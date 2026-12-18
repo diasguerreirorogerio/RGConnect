@@ -155,3 +155,7 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
   dialog[open] button, dialog[open] form, dialog[open] .actions, dialog[open] .notice { display: none !important; }
   dialog[open]::backdrop { display: none; }
 }
+
+/* anotação da equipe na lista de máquinas */
+.machine-note { white-space: pre-wrap; word-break: break-word; margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--brand);
+  background: rgba(127, 127, 127, 0.08); border-radius: 4px; max-width: 420px; }

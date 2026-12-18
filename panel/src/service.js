@@ -426,8 +426,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return node;
   }
 
-  /** Busca máquinas em todas as redes por nome, IP, nome DNS ou nome da rede. */
-  async function searchMachines(q, { networks = null } = {}) {
+  /** Busca máquinas em todas as redes por nome, IP, nome DNS, nome da rede ou anotação (só para a equipe, que recebe `notes`). */
+  async function searchMachines(q, { networks = null, notes = null } = {}) {
     const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const term = norm(q).trim();
     const nets = new Map(allNetworks().map((n) => [n.name, n]));
@@ -437,9 +437,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       const n = nets.get(node.user?.name);
       if (!n || (networks && !networks.includes(n.id))) continue;
       const m = toMemberDto(node, magicDomain);
-      const hay = norm([m.name, m.hostname, m.fqdn, ...m.ips, n.name, n.display_name, ...m.routes.map((r) => r.cidr)].join(' '));
+      const note = notes ? notes.get(String(node.id)) || null : null;
+      const hay = norm([m.name, m.hostname, m.fqdn, ...m.ips, n.name, n.display_name, ...m.routes.map((r) => r.cidr), note?.note || ''].join(' '));
       if (term && !term.split(/\s+/).every((w) => hay.includes(w))) continue;
-      out.push({ ...m, networkId: n.id, networkDisplay: n.display_name });
+      out.push({ ...m, networkId: n.id, networkDisplay: n.display_name, ...(notes ? { note: note?.note || '' } : {}) });
     }
     out.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
     return { total: out.length, results: out.slice(0, 100) };

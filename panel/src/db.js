@@ -210,6 +210,14 @@ export function openDb(dataDir) {
       notified_at TEXT NOT NULL,
       PRIMARY KEY (ip, cond)
     );
+
+    -- Anotações livres da equipe sobre cada máquina (ex.: "caixa 2, impressora fiscal"). Não é lugar de senha.
+    CREATE TABLE IF NOT EXISTS node_notes (
+      node_id     TEXT PRIMARY KEY,
+      note        TEXT NOT NULL,
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_by  TEXT NOT NULL DEFAULT ''
+    );
   `);
   return db;
 }
