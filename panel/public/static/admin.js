@@ -835,7 +835,7 @@
 
   // ---------- histórico dos avisos (Telegram e WhatsApp) ----------
   const noticeKinds = {
-    join_request: 'Pedido de entrada', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
+    join_request: 'Pedido de entrada', resumo_semanal: 'Resumo semanal', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
     offline_rede: 'Rede inteira offline', online_rede: 'Rede voltou',
     teste: 'Teste', verificacao: 'Verificação da conexão', aviso: 'Aviso',
   };
@@ -869,6 +869,27 @@
   $('#btnNotices').addEventListener('click', async () => { $('#dlgNotices').showModal(); await loadNotices(); });
   $('#noticeTest').addEventListener('click', async () => {
     try { await api('POST', '/api/admin/notifications/test', {}); } catch (e) { if (await handleAuthError(e)) return; }
+    loadNotices();
+  });
+
+  // resumo semanal: mostra como sairia agora e deixa mandar na hora
+  const htmlToText = (html) => new DOMParser().parseFromString(html, 'text/html').body.textContent;
+  $('#weeklyPreview').addEventListener('click', async () => {
+    try {
+      const r = await api('GET', '/api/admin/weekly-summary');
+      $('#weeklyText').textContent = htmlToText(r.html);
+      $('#weeklyWhen').textContent = r.enabled && r.channels ? `(sai sozinho: ${r.schedule}, horário de Brasília)`
+        : r.channels ? '(envio automático desligado no .env)' : '(configure o Telegram ou o WhatsApp no .env para receber)';
+      $('#weeklySend').disabled = !r.channels;
+      show($('#weeklyBox'), true);
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+  $('#weeklySend').addEventListener('click', async () => {
+    try {
+      const r = await api('POST', '/api/admin/weekly-summary/send', {});
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      alert(`Resumo enviado pelo ${foi.join(' e ')}.`);
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
     loadNotices();
   });
 
@@ -1212,7 +1233,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_note: 'Anotação da máquina alterada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
+    member_rename: 'Máquina renomeada', member_note: 'Anotação da máquina alterada', weekly_summary_send: 'Resumo semanal enviado', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',

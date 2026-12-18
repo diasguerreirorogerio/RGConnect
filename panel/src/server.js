@@ -15,6 +15,7 @@ import { createService, UserError, normalizeHostname, cleanHealth } from './serv
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
+import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
 import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
 import {
@@ -62,6 +63,7 @@ export function createApp(opts = {}) {
   const metrics = createMetrics({ db, hs });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
   const machineAlerts = createMachineAlerts({ db, hs, alerts });
+  const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
 
@@ -662,6 +664,19 @@ export function createApp(opts = {}) {
     res.json({ ok: true, telegram: r.telegram === true, whatsapp: r.whatsapp === true });
   }));
 
+  // resumo semanal: ver como está agora e mandar na hora (o envio automático é no horário de RESUMO_SEMANAL)
+  admin.get('/weekly-summary', adminOnly, wrap(async (req, res) => {
+    const s = await weekly.build();
+    res.json({ html: s.html, attention: s.attention, schedule: weekly.describe(), enabled: !!weekly.schedule, channels: alerts.enabled });
+  }));
+  admin.post('/weekly-summary/send', adminOnly, wrap(async (req, res) => {
+    if (!alerts.enabled) throw new UserError('Nenhum canal de aviso configurado no .env (Telegram ou WhatsApp).');
+    const r = await weekly.sendNow();
+    log(req, 'weekly_summary_send', { attention: r.attention, telegram: r.sent.telegram, whatsapp: r.sent.whatsapp });
+    if (r.sent.telegram !== true && r.sent.whatsapp !== true) throw new UserError('O resumo não foi aceito por nenhum canal. O motivo está em Avisos enviados.', 502);
+    res.json({ ok: true, telegram: r.sent.telegram === true, whatsapp: r.sent.whatsapp === true });
+  }));
+
   admin.get('/audit', adminOnly, (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
@@ -697,12 +712,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, inventory, machineAlerts };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, inventory, machineAlerts, weekly };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -725,6 +740,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     setTimeout(sweep, 15e3).unref();
     setInterval(sweep, 60e3).unref();
     if (alerts.enabled) monitor.start(60000);
+    if (alerts.enabled && weekly.schedule) {
+      console.log(`Resumo semanal ativado: ${weekly.describe()} (horário de Brasília).`);
+      const tick = () => weekly.tick().catch((e) => console.error(`Resumo semanal: ${e.message}`));
+      setTimeout(tick, 60e3).unref();
+      setInterval(tick, 5 * 60e3).unref();
+    }
     if (whatsapp.enabled) console.log(`Avisos pelo WhatsApp ativados (${whatsapp.provider}, ${whatsapp.all ? 'todos os avisos' : 'só máquinas e redes offline'}).`);
     if (notifier.enabled) {
       console.log('Avisos pelo Telegram ativados.');
