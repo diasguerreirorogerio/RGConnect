@@ -36,6 +36,7 @@
     show($('#recoveryBanner'), false);
     show($('#need2faBanner'), false); $('#need2faBanner').style.display = 'none';
     show($('#btnSessions'), false);
+    show($('#btnAvail'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     $('#lUser').focus();
@@ -104,6 +105,7 @@
       return;
     }
     show($('#btnSessions'), true);
+    show($('#btnAvail'), true);
     show($('#btnUsers'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
@@ -1076,6 +1078,52 @@
   $('#sesAll').addEventListener('click', () => openSessions(null));
   $('#sesDays').addEventListener('change', loadSessions);
 
+  // ---------- disponibilidade por loja ----------
+  const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const nomeMes = (m) => { const [y, mo] = m.split('-'); return `${MESES[Number(mo) - 1]} de ${y}`; };
+  const fmtPct = (p) => (p === null ? 'sem medição' : `${p.toLocaleString('pt-BR')}%`);
+  const pctClass = (p) => (p === null ? 'muted' : p >= 99 ? 'av-ok' : p >= 95 ? 'av-warn' : 'av-bad');
+  const fmtHoras = (ms) => fmtDur(Math.round(ms / 1000));
+  function avQuery() {
+    const q = new URLSearchParams();
+    if ($('#avMonth').value) q.set('month', $('#avMonth').value);
+    if ($('#avNet').value) q.set('network', $('#avNet').value);
+    return q.toString();
+  }
+  async function loadAvail() {
+    showErr($('#avError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/availability?${avQuery()}`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#avError'), e); return; }
+    if (!$('#avMonth').options.length) {
+      $('#avMonth').innerHTML = r.months.map((m) => `<option value="${esc(m)}">${esc(nomeMes(m))}</option>`).join('');
+      $('#avNet').innerHTML = '<option value="">Todas</option>' + r.networks.map((n) => `<option value="${esc(n.id)}">${esc(n.displayName || n.name)}</option>`).join('');
+    }
+    $('#avMonth').value = r.month;
+    $('#avExport').href = `/api/admin/availability.csv?${avQuery()}`;
+    const notas = [];
+    if (!r.complete) notas.push(`Mês em andamento: a conta vai até agora (${fmtDate(r.to)}).`);
+    if (r.historyStart && Date.parse(r.historyStart) > Date.parse(r.from)) notas.push(`O histórico do painel começa em ${fmtDate(r.historyStart)}; antes disso não há medição.`);
+    if (!r.historyStart) notas.push('O painel ainda não registrou nenhum período online.');
+    $('#avNote').textContent = notas.join(' ');
+    $('#avNets').innerHTML = r.networks.length ? r.networks.map((n) => `
+      <h3>${esc(n.displayName || n.name)} <span class="${pctClass(n.pct)} small">${esc(fmtPct(n.pct))}</span>
+        <span class="muted small">${n.drops === 1 ? '1 queda' : `${esc(n.drops)} quedas`}</span></h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Online</th><th>Quedas</th><th>Maior tempo offline</th></tr></thead>
+        <tbody>${n.machines.length ? n.machines.map((m) => `
+          <tr><td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b><br><code class="muted small">${esc(m.ip)}</code>
+            ${m.partial && m.pct !== null ? `<div class="small muted">medido desde ${esc(fmtDate(m.measuredFrom))}</div>` : ''}</td>
+            <td class="${pctClass(m.pct)}">${esc(fmtPct(m.pct))}</td>
+            <td>${m.pct === null ? '' : esc(m.drops)}</td>
+            <td class="small">${m.pct === null ? '' : esc(fmtHoras(m.longestOffline))}</td></tr>`).join('')
+          : '<tr><td colspan="4" class="muted small">Nenhuma máquina nesta rede.</td></tr>'}</tbody>
+      </table></div>`).join('')
+      : '<p class="muted small">Nenhuma rede.</p>';
+  }
+  $('#btnAvail').addEventListener('click', () => { $('#avMonth').innerHTML = ''; $('#avNet').value = ''; $('#dlgAvail').showModal(); loadAvail(); });
+  $('#avMonth').addEventListener('change', loadAvail);
+  $('#avNet').addEventListener('change', loadAvail);
+
   // ---------- minha senha ----------
   $('#btnMyPass').addEventListener('click', () => {
     $('#mpCurrent').value = ''; $('#mpNew').value = ''; $('#mpNew2').value = '';
@@ -1183,7 +1231,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
+    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', availability_export: 'Disponibilidade exportada', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',

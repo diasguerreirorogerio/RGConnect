@@ -25,6 +25,7 @@
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
+      <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
@@ -509,6 +510,19 @@
       </table>
     </div>
     <div id="sesError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgAvail" style="max-width:960px">
+    <h2>Disponibilidade por loja</h2>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="avMonth">Mês</label><select id="avMonth"></select></div>
+      <div><label for="avNet">Rede</label><select id="avNet"><option value="">Todas</option></select></div>
+      <div style="flex:0 0 auto"><a id="avExport" href="#" download class="small">Baixar planilha</a></div>
+    </div>
+    <p id="avNote" class="small muted"></p>
+    <div id="avNets"></div>
+    <div id="avError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

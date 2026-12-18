@@ -13,6 +13,7 @@ import { createUserStore, AuthError } from './users.js';
 import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
+import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from './availability.js';
 import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
 import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
@@ -374,7 +375,7 @@ export function createApp(opts = {}) {
   const CLIENT_ROUTES = [
     ...NO_2FA_ROUTES, ['GET', '/me/recovery-codes'], ['POST', '/me/recovery-codes'],
     ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/],
-    ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'],
+    ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'], ['GET', '/availability'], ['GET', '/availability.csv'],
   ];
   const inScope = (req, networkId) => !req.scope || req.scope.includes(Number(networkId));
 
@@ -553,6 +554,28 @@ export function createApp(opts = {}) {
     const names = req.scope ? db.prepare(`SELECT name FROM networks WHERE id IN (${req.scope.map(() => '?').join(',') || 'NULL'})`).all(...req.scope).map((r) => r.name) : null;
     res.json(listSessions(db, { days: req.query.days, networks: names, node: req.query.node ? String(req.query.node).slice(0, 40) : null }));
   });
+
+  // disponibilidade por loja (mês no horário de Brasília); contas cliente veem só as redes delas
+  const availabilityFor = async (req) => {
+    const t = Date.now();
+    const month = req.query.month ? String(req.query.month).slice(0, 7) : currentMonth(t);
+    let nets = (await svc.overview()).filter((n) => inScope(req, n.id));
+    if (req.query.network) {
+      nets = nets.filter((n) => String(n.id) === String(req.query.network));
+      if (!nets.length) throw new UserError('Rede não encontrada.', 404);
+    }
+    try {
+      return availabilityReport(db, { networks: nets, nodes: await hs.listNodes(), month, nowMs: t });
+    } catch (e) { if (e.status) throw new UserError(e.message, e.status); throw e; }
+  };
+  admin.get('/availability', wrap(async (req, res) => res.json({ ...(await availabilityFor(req)), months: monthOptions(Date.now()) })));
+  admin.get('/availability.csv', wrap(async (req, res) => {
+    const r = await availabilityFor(req);
+    log(req, 'availability_export', { month: r.month, networks: r.networks.map((n) => n.name) });
+    res.type('text/csv; charset=utf-8')
+      .set('Content-Disposition', `attachment; filename="disponibilidade-${r.month}.csv"`)
+      .send(availabilityCsv(r));
+  }));
 
   // limpeza de máquinas offline há muito tempo (primeiro lista, depois o administrador escolhe o que remover)
   admin.get('/networks/:id/stale', adminOnly, wrap(async (req, res) => {
