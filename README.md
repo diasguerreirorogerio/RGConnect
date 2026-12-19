@@ -492,6 +492,16 @@ A conta vem dos períodos online que o painel lê do servidor de controle a cada
 início do mês, ou o painel começou a registrar no meio dele, a medição vale só a partir daí ("medido desde"). Máquinas já removidas não
 aparecem. Uma **queda** é cada vez que a máquina saiu da VPN, mesmo que por poucos minutos. Contas cliente veem só as redes delas.
 
+**Relatório do mês**: ao lado do nome de cada rede, em Disponibilidade, abre uma página para imprimir ou salvar em PDF
+(**Imprimir ou salvar em PDF**, e no navegador escolha "Salvar como PDF") e mandar ao cliente. Ela traz, para o mês escolhido:
+- a disponibilidade de cada máquina (a mesma conta acima);
+- os pedidos de ajuda do mês, quantos foram resolvidos e quantos estão em aberto;
+- os acessos de suporte às máquinas da loja e o tempo somado (informados pelo app 1.5 ou mais novo, autodeclarados).
+
+Administradores e técnicos veem o detalhe: o texto de cada pedido, quem resolveu, e de qual máquina veio cada acesso. Contas cliente abrem
+o relatório só das redes delas, com os números, sem o texto dos pedidos nem os nomes de quem acessou. Cada relatório aberto vai para o
+registro de atividades.
+
 ### Atualização sem perguntar (versões assinadas)
 
 O app Windows 1.5.0 instala versões novas sozinho **só** quando a versão vem assinada com a chave cuja parte pública está embutida no app.

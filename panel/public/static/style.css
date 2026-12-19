@@ -174,3 +174,14 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 /* pedido de ajuda da loja */
 .help-text { white-space: pre-wrap; word-break: break-word; margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--warn);
   background: rgba(127, 127, 127, 0.08); border-radius: 4px; }
+
+/* relatório mensal por loja (/relatorio): na impressão, só o conteúdo */
+.report { max-width: 960px; margin: 0 auto; padding: 16px; }
+.report h1 { margin-bottom: 4px; }
+.report h2 { margin-top: 24px; }
+@media print {
+  body.report-page .no-print { display: none !important; }
+  body.report-page .report { max-width: none; padding: 0; }
+  body.report-page .table-wrap { overflow: visible; }
+  body.report-page tr { break-inside: avoid; }
+}

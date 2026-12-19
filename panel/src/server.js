@@ -17,6 +17,7 @@ import { createHelpDesk, HelpError } from './help-desk.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from './availability.js';
+import { monthlyReport } from './monthly-report.js';
 import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
@@ -153,6 +154,7 @@ export function createApp(opts = {}) {
   app.get('/entrar', page('entrar.html'));
   app.get('/admin', page('admin.html'));
   app.get('/celular', page('celular.html'));
+  app.get('/relatorio', page('relatorio.html'));
   // Painel instalável (PWA): manifesto, service worker (só página "sem conexão") e a própria página offline.
   app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').sendFile(path.join(ROOT, 'public', 'manifest.webmanifest')));
   app.get('/sw.js', (req, res) => res.set({ 'Service-Worker-Allowed': '/' }).type('text/javascript').sendFile(path.join(ROOT, 'public', 'sw.js')));
@@ -443,6 +445,7 @@ export function createApp(opts = {}) {
     ...NO_2FA_ROUTES, ['GET', '/me/recovery-codes'], ['POST', '/me/recovery-codes'],
     ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/],
     ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'], ['GET', '/availability'], ['GET', '/availability.csv'],
+    ['GET', /^\/networks\/\d+\/report$/],
   ];
   const inScope = (req, networkId) => !req.scope || req.scope.includes(Number(networkId));
 
@@ -737,6 +740,21 @@ export function createApp(opts = {}) {
     res.type('text/csv; charset=utf-8')
       .set('Content-Disposition', `attachment; filename="disponibilidade-${r.month}.csv"`)
       .send(availabilityCsv(r));
+  }));
+
+  // relatório mensal de uma loja (para imprimir ou salvar em PDF): equipe vê o detalhe; conta cliente, só as redes dela e só números
+  admin.get('/networks/:id/report', wrap(async (req, res) => {
+    const t = opts.now ? opts.now() : Date.now();
+    if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
+    const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    const month = req.query.month ? String(req.query.month).slice(0, 7) : currentMonth(t);
+    let r;
+    try {
+      r = monthlyReport(db, { network: net, nodes: await hs.listNodes(), month, nowMs: t, staff: req.admin.role !== 'cliente' });
+    } catch (e) { if (e.status) throw new UserError(e.message, e.status); throw e; }
+    log(req, 'monthly_report', { network: net.name, month: r.month });
+    res.json({ ...r, months: monthOptions(t), generatedBy: req.admin.username });
   }));
 
   // limpeza de máquinas offline há muito tempo (primeiro lista, depois o administrador escolhe o que remover)
