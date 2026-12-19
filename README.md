@@ -292,6 +292,20 @@ mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o núme
   o `getUpdates` falha: remova o webhook do bot.
 - Pedidos expiram em 24 horas; um botão antigo responde que o pedido expirou.
 
+**Consultar pelo Telegram.** As mesmas pessoas de `TELEGRAM_APPROVER_IDS`, no mesmo chat de `TELEGRAM_CHAT_ID`, podem escrever:
+
+| Comando | Responde |
+|---|---|
+| `/offline` | as máquinas offline agora, por loja, com quando foram vistas pela última vez |
+| `/ajuda` | os pedidos de ajuda em aberto, com o texto que a loja escreveu |
+| `/status` | quantas lojas, quantas máquinas online e quantos pedidos em aberto; avisa se uma loja inteira está offline |
+| `/comandos` | a lista acima |
+
+Os comandos só consultam: nada muda no painel nem nas máquinas. Quem não está na lista, ou escreve em outro chat, não recebe resposta
+(a tentativa fica no registro de atividades). Cada pessoa pode mandar até 10 comandos por minuto. Cada resposta fica no registro como
+`telegram:@usuario`. Em grupo, o bot recebe comandos mesmo com o modo de privacidade ligado (o padrão do Telegram). Com o bot cadastrado no
+@BotFather, `/setcommands` mostra os comandos no menu do Telegram, mas não é obrigatório.
+
 ### 7. Avisos no WhatsApp (opcional)
 
 Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio, de problema na máquina e o resumo semanal também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
