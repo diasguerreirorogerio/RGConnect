@@ -13,6 +13,8 @@ export const HELP_MAX_CHARS = 300;
 export const MESSAGE_MAX_CHARS = 300;
 export const HELP_COOLDOWN_MS = 5 * 60e3;
 export const MESSAGE_TTL_MS = 24 * 3600e3;
+// uma mensagem para várias máquinas: no máximo tantas por envio
+export const BULK_MAX = 500;
 
 export class HelpError extends Error {
   constructor(message, status = 400, extra = {}) { super(message); this.status = status; Object.assign(this, extra); }
@@ -96,6 +98,26 @@ export function createHelpDesk({ db, hs, alerts, now = () => Date.now(), log = c
     return { id: Number(r.lastInsertRowid), text, until: new Date(t + MESSAGE_TTL_MS).toISOString() };
   }
 
+  /**
+   * A mesma mensagem para várias máquinas (uma loja inteira ou todas as lojas), numa transação só.
+   * Máquina sem endereço na VPN fica de fora. Devolve quantas receberam e quantas estão online agora.
+   */
+  function sendBulk(nodes, rawText, by) {
+    const text = cleanText(rawText, MESSAGE_MAX_CHARS, { links: true });
+    if (!text) throw new HelpError('Escreva a mensagem.');
+    const targets = (nodes || []).map((n) => ({ n, ip: ((n && n.ipAddresses) || []).find((x) => x.includes('.')) || '' })).filter((x) => x.ip);
+    if (!targets.length) throw new HelpError('Nenhuma máquina para receber a mensagem.', 409);
+    if (targets.length > BULK_MAX) throw new HelpError(`São ${targets.length} máquinas; o máximo por envio é ${BULK_MAX}.`);
+    const t = now();
+    const ins = db.prepare('INSERT INTO machine_messages (node_id, ip, text, sent_by, created_at) VALUES (?, ?, ?, ?, ?)');
+    db.exec('BEGIN');
+    try {
+      for (const x of targets) ins.run(String(x.n.id), x.ip, text, String(by), sqlTime(t));
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return { text, count: targets.length, online: targets.filter((x) => x.n.online).length, until: new Date(t + MESSAGE_TTL_MS).toISOString() };
+  }
+
   /** Mensagens ainda não entregues para o IP (das últimas 24 horas); marca como entregues. */
   function takeMessages(ip) {
     if (!ipOk(ip)) return [];
@@ -116,5 +138,5 @@ export function createHelpDesk({ db, hs, alerts, now = () => Date.now(), log = c
     }));
   }
 
-  return { request, list, openCount, markDone, sendMessage, takeMessages, messagesFor };
+  return { request, list, openCount, markDone, sendMessage, sendBulk, takeMessages, messagesFor };
 }

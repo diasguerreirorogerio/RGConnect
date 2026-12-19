@@ -40,6 +40,7 @@
     show($('#btnHelp'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
+    show($('#btnMsgAll'), false);
     $('#lUser').focus();
   }
 
@@ -110,6 +111,7 @@
     show($('#btnHelp'), me.role !== 'cliente');
     loadHelpCount();
     show($('#btnUsers'), me.role === 'admin');
+    show($('#btnMsgAll'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
     show($('#btnLogout'), true);
@@ -233,8 +235,11 @@
 
   // ---------- mensagem para a tela da máquina ----------
   let msgNode = null;
+  // para quem vai: 'node' (uma máquina), 'net' (todas as máquinas da rede aberta) ou 'all' (todas as lojas, só administrador)
+  let msgScope = 'node';
   async function openMsg(nodeId, name) {
     msgNode = nodeId;
+    msgScope = 'node';
     $('#msgName').textContent = name;
     $('#msgText').value = '';
     $('#msgHist').innerHTML = '';
@@ -243,6 +248,20 @@
     $('#msgText').focus();
     loadMsgHist();
   }
+  function openBulkMsg(scope) {
+    if (scope === 'net' && !current) return;
+    msgScope = scope;
+    msgNode = null;
+    $('#msgName').textContent = scope === 'net' ? `todas as máquinas de ${current.displayName}` : 'todas as máquinas de todas as lojas';
+    $('#msgText').value = '';
+    $('#msgHist').innerHTML = `<p class="muted">${scope === 'net' ? 'Cada máquina desta rede recebe a mesma mensagem.'
+      : 'Cada máquina de todas as lojas recebe a mesma mensagem (a rede de suporte fica de fora).'} As que estão desligadas recebem ao ligar, em até 24 horas.</p>`;
+    showErr($('#msgError'), null);
+    $('#dlgMsg').showModal();
+    $('#msgText').focus();
+  }
+  $('#btnMsgNet').addEventListener('click', () => openBulkMsg('net'));
+  $('#btnMsgAll').addEventListener('click', () => openBulkMsg('all'));
   async function loadMsgHist() {
     try {
       const list = await api('GET', `/api/admin/members/${encodeURIComponent(msgNode)}/messages`);
@@ -253,10 +272,20 @@
   $('#msgForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     try {
-      await api('POST', `/api/admin/members/${encodeURIComponent(msgNode)}/message`, { text: $('#msgText').value });
+      if (msgScope === 'node') {
+        await api('POST', `/api/admin/members/${encodeURIComponent(msgNode)}/message`, { text: $('#msgText').value });
+        $('#msgText').value = '';
+        showErr($('#msgError'), null);
+        loadMsgHist();
+        return;
+      }
+      if (msgScope === 'all' && !confirm('Mandar esta mensagem para a tela de todas as máquinas de todas as lojas?')) return;
+      const r = msgScope === 'net'
+        ? await api('POST', `/api/admin/networks/${current.id}/message`, { text: $('#msgText').value })
+        : await api('POST', '/api/admin/messages/all', { text: $('#msgText').value });
       $('#msgText').value = '';
       showErr($('#msgError'), null);
-      loadMsgHist();
+      $('#msgHist').innerHTML = `<p>Enviada para ${Number(r.count)} máquina(s), ${Number(r.online)} ligada(s) agora. As outras recebem ao ligar, em até 24 horas.</p>`;
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#msgError'), e); }
   });
 

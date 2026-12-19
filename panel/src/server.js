@@ -725,6 +725,28 @@ export function createApp(opts = {}) {
     log(req, 'machine_message', { node: String(node.id), name: node.givenName || node.name, network: net.name, chars: [...r.text].length });
     res.json(r);
   }));
+  // a mesma mensagem para várias máquinas: uma loja inteira (equipe) ou todas as lojas (só administrador; a rede de suporte fica de fora)
+  const bulkLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
+  const bulkGuard = (req) => { if (!bulkLimiter(`bulk:${req.admin.username}`).allowed) throw new UserError('Muitos envios seguidos. Espere alguns minutos.', 429); };
+  admin.post('/networks/:id/message', wrap(async (req, res) => {
+    const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    bulkGuard(req);
+    const nodes = (await hs.listNodes()).filter((x) => x.user?.name === net.name);
+    let r;
+    try { r = helpDesk.sendBulk(nodes, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'machine_message_bulk', { scope: 'rede', network: net.name, machines: r.count, online: r.online, chars: [...r.text].length });
+    res.json(r);
+  }));
+  admin.post('/messages/all', adminOnly, wrap(async (req, res) => {
+    bulkGuard(req);
+    const lojas = new Set((await svc.overview()).filter((n) => !n.isSupport).map((n) => n.name));
+    const nodes = (await hs.listNodes()).filter((x) => lojas.has(x.user?.name));
+    let r;
+    try { r = helpDesk.sendBulk(nodes, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'machine_message_bulk', { scope: 'todas', networks: lojas.size, machines: r.count, online: r.online, chars: [...r.text].length });
+    res.json({ ...r, networks: lojas.size });
+  }));
   // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
   admin.post('/members/:nodeId/temp/end', wrap(async (req, res) => {
     const m = await svc.endTempAccess(req.params.nodeId, req.admin.username);
