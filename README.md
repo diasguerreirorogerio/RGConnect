@@ -526,6 +526,20 @@ aparece `app 1.2.4`, e as que estão atrás da versão publicada pelo painel fic
 É uma informação **autodeclarada**, só para exibição: nunca decide acesso. Máquinas com app anterior à 1.2.4, ou que entraram
 pelo script (Linux, PowerShell), não mostram versão.
 
+**Saúde da máquina.** Junto com a versão, o app manda o resultado de **Ferramentas > Verificar esta máquina** (que só lê), e a lista de
+**Membros** mostra um selo para cada problema, como "RDP bloqueado no firewall" ou "nomes não resolvem". Até o app 1.10 isso só ia quando
+alguém abria a verificação; a partir do **1.11** vai sozinho a cada 6 horas. O 1.11 também confere:
+
+| Selo | Quando aparece |
+|---|---|
+| Windows esperando reiniciar | uma atualização do Windows só termina depois de reiniciar |
+| Windows sem atualizações | a última atualização instalada tem mais de 45 dias |
+| antivírus desligado | a Central de Segurança do Windows não mostra nenhum antivírus ligado (no Windows Server ela não existe, e o selo não aparece) |
+| Tailscale antigo | o cliente Tailscale é anterior ao 1.80 |
+
+Esses quatro só aparecem na tela: **não geram aviso** no Telegram nem no WhatsApp. São autodeclarados pelo app, então servem para orientar,
+nunca para decidir acesso. Selo informado há mais de 48 horas some.
+
 ### Inventário das máquinas
 
 A partir do app 1.6.0, cada máquina Windows informa ao painel, 2 minutos depois de conectar e a cada 6 horas: sistema e build,

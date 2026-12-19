@@ -238,7 +238,9 @@ namespace RGConnectTray
 
         /// <summary>
         /// Informa a versão do app ao painel quando a máquina está conectada: na primeira vez e a cada 6 horas.
-        /// Se falhar (painel fora do ar), tenta de novo em 30 minutos. Nunca atrapalha o uso do app.
+        /// Desde o 1.11, junto vai o resultado de "Verificar esta máquina" (só leitura), para os selos do painel ficarem em dia
+        /// sem ninguém precisar abrir a verificação. Se a verificação falhar, vai só a versão (o painel mantém os selos de antes).
+        /// Se o envio falhar (painel fora do ar), tenta de novo em 30 minutos. Nunca atrapalha o uso do app.
         /// </summary>
         void MaybeReportVersion(Status st)
         {
@@ -250,7 +252,10 @@ namespace RGConnectTray
             Task.Run(() =>
             {
                 var ok = false;
-                try { PanelApi.ReportVersion(url, ip, AppInfo.Version); ok = true; }
+                List<string> codes = null;
+                try { codes = Diagnostics.Codes(Diagnostics.Evaluate(Diagnostics.Collect(cfg, st))); }
+                catch (Exception) { codes = null; }
+                try { PanelApi.ReportVersion(url, ip, AppInfo.Version, codes); ok = true; }
                 catch (Exception) { }
                 Interlocked.Exchange(ref nextReportTicks, DateTime.UtcNow.AddMinutes(ok ? 360 : 30).Ticks);
                 Interlocked.Exchange(ref reporting, 0);

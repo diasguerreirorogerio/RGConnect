@@ -125,6 +125,11 @@ export const HEALTH_CODES = {
   rdp_porta: { level: 'warn', label: 'RDP sem porta', hint: 'A Área de Trabalho Remota está ligada, mas a porta 3389 não está escutando.' },
   rdp_firewall: { level: 'warn', label: 'RDP bloqueado no firewall', hint: 'O firewall do Windows não libera a Área de Trabalho Remota.' },
   rdp_desligado: { level: 'info', label: 'RDP desligado', hint: 'A Área de Trabalho Remota está desligada nesta máquina. Só importa se for preciso acessá-la por RDP.' },
+  // app 1.11: saúde do Windows. Só aparecem na tela (alert: false): não geram aviso no Telegram nem no WhatsApp.
+  reinicio_pendente: { level: 'warn', alert: false, label: 'Windows esperando reiniciar', hint: 'Uma atualização do Windows só termina depois de reiniciar o computador.' },
+  windows_desatualizado: { level: 'warn', alert: false, label: 'Windows sem atualizações', hint: 'A última atualização instalada tem mais de 45 dias. Abra o Windows Update e procure atualizações.' },
+  antivirus_desligado: { level: 'warn', alert: false, label: 'antivírus desligado', hint: 'A Central de Segurança do Windows não mostra nenhum antivírus ligado. Abra Segurança do Windows > Proteção contra vírus e ameaças.' },
+  tailscale_antigo: { level: 'warn', alert: false, label: 'Tailscale antigo', hint: 'O cliente Tailscale desta máquina é mais antigo que o recomendado. Baixe a versão atual em tailscale.com/download e instale por cima.' },
 };
 const HEALTH_ORDER = { fail: 0, warn: 1, info: 2 };
 const HEALTH_MAX_AGE_MS = 48 * 3600e3;

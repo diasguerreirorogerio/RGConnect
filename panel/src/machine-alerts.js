@@ -11,7 +11,8 @@ import { sqlTime } from './sessions-log.js';
 export const LOW_DISK = 0.10;                      // menos de 10% livre
 export const REMIND_MS = 7 * 86400e3;              // problema que continua: lembra uma vez por semana
 // "usa o servidor antigo" é da migração de endereço e já aparece no painel; avisar a cada máquina seria barulho
-export const HEALTH_ALERT_CODES = Object.keys(HEALTH_CODES).filter((c) => HEALTH_CODES[c].level !== 'info' && c !== 'servidor_antigo');
+// avisam: o que não é só informação, menos o servidor antigo e os itens marcados com alert: false (saúde do Windows, app 1.11)
+export const HEALTH_ALERT_CODES = Object.keys(HEALTH_CODES).filter((c) => HEALTH_CODES[c].level !== 'info' && c !== 'servidor_antigo' && HEALTH_CODES[c].alert !== false);
 
 const gb = (mb) => `${(mb / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GB`;
 
