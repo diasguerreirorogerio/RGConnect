@@ -1,6 +1,7 @@
 import { buildPolicy, policyToString, routesFromNodes, normalizePorts, portList } from './policy.js';
 import { normalizeSchedule, parseSchedule, describeSchedule, accessState, ScheduleError, OPEN_DEFAULT_HOURS, OPEN_MAX_HOURS } from './schedule.js';
 import { sqlTime, isoTime } from './sessions-log.js';
+import { pausedUntilMs } from './alert-pause.js';
 import { parseIPv4Cidr, toVia, fromVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
 import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
@@ -63,6 +64,8 @@ function toNetworkDto(n, t = Date.now()) {
     scheduleText: describeSchedule(sched),
     accessOpen: state.open,
     openUntil: state.override ? isoTime(n.open_until) : null,
+    // avisos pausados até (null = não pausados)
+    alertsPausedUntil: pausedUntilMs(n, t) !== null ? isoTime(n.alerts_paused_until) : null,
   };
 }
 
@@ -125,6 +128,11 @@ export const HEALTH_CODES = {
   rdp_porta: { level: 'warn', label: 'RDP sem porta', hint: 'A Área de Trabalho Remota está ligada, mas a porta 3389 não está escutando.' },
   rdp_firewall: { level: 'warn', label: 'RDP bloqueado no firewall', hint: 'O firewall do Windows não libera a Área de Trabalho Remota.' },
   rdp_desligado: { level: 'info', label: 'RDP desligado', hint: 'A Área de Trabalho Remota está desligada nesta máquina. Só importa se for preciso acessá-la por RDP.' },
+  // app 1.11: saúde do Windows. Só aparecem na tela (alert: false): não geram aviso no Telegram nem no WhatsApp.
+  reinicio_pendente: { level: 'warn', alert: false, label: 'Windows esperando reiniciar', hint: 'Uma atualização do Windows só termina depois de reiniciar o computador.' },
+  windows_desatualizado: { level: 'warn', alert: false, label: 'Windows sem atualizações', hint: 'A última atualização instalada tem mais de 45 dias. Abra o Windows Update e procure atualizações.' },
+  antivirus_desligado: { level: 'warn', alert: false, label: 'antivírus desligado', hint: 'A Central de Segurança do Windows não mostra nenhum antivírus ligado. Abra Segurança do Windows > Proteção contra vírus e ameaças.' },
+  tailscale_antigo: { level: 'warn', alert: false, label: 'Tailscale antigo', hint: 'O cliente Tailscale desta máquina é mais antigo que o recomendado. Baixe a versão atual em tailscale.com/download e instale por cima.' },
 };
 const HEALTH_ORDER = { fail: 0, warn: 1, info: 2 };
 const HEALTH_MAX_AGE_MS = 48 * 3600e3;

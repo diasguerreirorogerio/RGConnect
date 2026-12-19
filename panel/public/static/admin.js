@@ -40,6 +40,7 @@
     show($('#btnHelp'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
+    show($('#btnMsgAll'), false);
     $('#lUser').focus();
   }
 
@@ -110,6 +111,7 @@
     show($('#btnHelp'), me.role !== 'cliente');
     loadHelpCount();
     show($('#btnUsers'), me.role === 'admin');
+    show($('#btnMsgAll'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
     show($('#btnLogout'), true);
@@ -193,7 +195,10 @@
     $('#dFlags').innerHTML = [
       current.joinEnabled ? '<span class="badge">aceitando novos membros</span>' : '<span class="badge">entrada fechada</span>',
       current.requireApproval ? '<span class="badge">entrada com aprovação</span>' : '',
-      current.notifyOffline ? '<span class="badge">avisa quando fica offline</span>' : '',
+      current.notifyOffline && !current.alertsPausedUntil ? `<span class="badge">avisa quando fica offline</span>
+        <button class="small secondary staff-only" data-pause title="Silencia os avisos desta loja por algumas horas (feriado, manutenção)">Pausar avisos</button>` : '',
+      current.alertsPausedUntil ? `<span class="badge warn" title="pedidos de ajuda e de entrada continuam avisando">avisos pausados até ${esc(fmtDate(current.alertsPausedUntil))}</span>
+        <button class="small secondary staff-only" data-resume>Retomar avisos</button>` : '',
       (current.allowedPorts || []).length ? `<span class="badge" title="só estas portas chegam às máquinas da rede (o suporte alcança todas)">portas: ${esc(current.allowedPorts.join(', '))}</span>` : '',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
       current.schedule ? `<span class="badge" title="fora deste horário (Brasília), ninguém de fora alcança esta loja">horário: ${esc(current.scheduleText)}</span>` : '',
@@ -230,8 +235,11 @@
 
   // ---------- mensagem para a tela da máquina ----------
   let msgNode = null;
+  // para quem vai: 'node' (uma máquina), 'net' (todas as máquinas da rede aberta) ou 'all' (todas as lojas, só administrador)
+  let msgScope = 'node';
   async function openMsg(nodeId, name) {
     msgNode = nodeId;
+    msgScope = 'node';
     $('#msgName').textContent = name;
     $('#msgText').value = '';
     $('#msgHist').innerHTML = '';
@@ -240,6 +248,20 @@
     $('#msgText').focus();
     loadMsgHist();
   }
+  function openBulkMsg(scope) {
+    if (scope === 'net' && !current) return;
+    msgScope = scope;
+    msgNode = null;
+    $('#msgName').textContent = scope === 'net' ? `todas as máquinas de ${current.displayName}` : 'todas as máquinas de todas as lojas';
+    $('#msgText').value = '';
+    $('#msgHist').innerHTML = `<p class="muted">${scope === 'net' ? 'Cada máquina desta rede recebe a mesma mensagem.'
+      : 'Cada máquina de todas as lojas recebe a mesma mensagem (a rede de suporte fica de fora).'} As que estão desligadas recebem ao ligar, em até 24 horas.</p>`;
+    showErr($('#msgError'), null);
+    $('#dlgMsg').showModal();
+    $('#msgText').focus();
+  }
+  $('#btnMsgNet').addEventListener('click', () => openBulkMsg('net'));
+  $('#btnMsgAll').addEventListener('click', () => openBulkMsg('all'));
   async function loadMsgHist() {
     try {
       const list = await api('GET', `/api/admin/members/${encodeURIComponent(msgNode)}/messages`);
@@ -250,10 +272,20 @@
   $('#msgForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     try {
-      await api('POST', `/api/admin/members/${encodeURIComponent(msgNode)}/message`, { text: $('#msgText').value });
+      if (msgScope === 'node') {
+        await api('POST', `/api/admin/members/${encodeURIComponent(msgNode)}/message`, { text: $('#msgText').value });
+        $('#msgText').value = '';
+        showErr($('#msgError'), null);
+        loadMsgHist();
+        return;
+      }
+      if (msgScope === 'all' && !confirm('Mandar esta mensagem para a tela de todas as máquinas de todas as lojas?')) return;
+      const r = msgScope === 'net'
+        ? await api('POST', `/api/admin/networks/${current.id}/message`, { text: $('#msgText').value })
+        : await api('POST', '/api/admin/messages/all', { text: $('#msgText').value });
       $('#msgText').value = '';
       showErr($('#msgError'), null);
-      loadMsgHist();
+      $('#msgHist').innerHTML = `<p>Enviada para ${Number(r.count)} máquina(s), ${Number(r.online)} ligada(s) agora. As outras recebem ao ligar, em até 24 horas.</p>`;
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#msgError'), e); }
   });
 
@@ -849,6 +881,14 @@
         const h = prompt(`Abrir "${current.displayName}" fora do horário por quantas horas? (1 a 24)\nO suporte e as redes ligadas voltam a alcançar a loja. Vai para o registro e para o Telegram e o WhatsApp.`, '4');
         if (h === null) return;
         await api('POST', `/api/admin/networks/${current.id}/open`, { hours: Number(h) });
+        await loadNetworks();
+      } else if (ev.target.closest('[data-pause]')) {
+        const h = prompt(`Pausar os avisos de "${current.displayName}" por quantas horas? (1 a 168, ou seja, até 7 dias)\nMáquina offline, disco, problemas da máquina e aparelhos da rede local ficam em silêncio. Pedidos de ajuda e de entrada continuam avisando. Quando acabar, chega um aviso com o que estiver fora.`, '24');
+        if (h === null) return;
+        await api('POST', `/api/admin/networks/${current.id}/pause`, { hours: Number(h) });
+        await loadNetworks();
+      } else if (ev.target.closest('[data-resume]')) {
+        await api('DELETE', `/api/admin/networks/${current.id}/pause`);
         await loadNetworks();
       } else if (ev.target.closest('[data-sched-close]')) {
         if (!confirm(`Encerrar agora o acesso fora do horário de "${current.displayName}"? Quem estiver conectado de fora perde o acesso em cerca de 1 minuto.`)) return;

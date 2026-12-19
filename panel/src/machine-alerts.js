@@ -7,11 +7,13 @@
 import { escHtml } from './notifier.js';
 import { HEALTH_CODES } from './service.js';
 import { sqlTime } from './sessions-log.js';
+import { alertsSilent } from './alert-pause.js';
 
 export const LOW_DISK = 0.10;                      // menos de 10% livre
 export const REMIND_MS = 7 * 86400e3;              // problema que continua: lembra uma vez por semana
 // "usa o servidor antigo" é da migração de endereço e já aparece no painel; avisar a cada máquina seria barulho
-export const HEALTH_ALERT_CODES = Object.keys(HEALTH_CODES).filter((c) => HEALTH_CODES[c].level !== 'info' && c !== 'servidor_antigo');
+// avisam: o que não é só informação, menos o servidor antigo e os itens marcados com alert: false (saúde do Windows, app 1.11)
+export const HEALTH_ALERT_CODES = Object.keys(HEALTH_CODES).filter((c) => HEALTH_CODES[c].level !== 'info' && c !== 'servidor_antigo' && HEALTH_CODES[c].alert !== false);
 
 const gb = (mb) => `${(mb / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GB`;
 
@@ -40,7 +42,7 @@ export function createMachineAlerts({ db, hs, alerts, now = () => Date.now(), lo
     const nodes = await hs.listNodes();
     const node = nodes.find((x) => (x.ipAddresses || []).includes(String(ip)));
     if (!node) return null;
-    const net = db.prepare('SELECT display_name, notify_offline FROM networks WHERE name = ?').get(node.user?.name || '');
+    const net = db.prepare('SELECT display_name, notify_offline, alerts_paused_until FROM networks WHERE name = ?').get(node.user?.name || '');
     const t = now();
     const rows = db.prepare('SELECT cond, notified_at FROM machine_alerts WHERE ip = ? AND cond LIKE ?').all(String(ip), `${family}%`);
     const had = new Map(rows.map((r) => [r.cond, r]));
@@ -59,8 +61,8 @@ export function createMachineAlerts({ db, hs, alerts, now = () => Date.now(), lo
     for (const p of [...fresh, ...remind]) upsert.run(String(ip), p.key, sqlTime(t), sqlTime(t));
     for (const cond of gone) db.prepare('DELETE FROM machine_alerts WHERE ip = ? AND cond = ?').run(String(ip), cond);
 
-    // a rede não avisa: guarda o estado (para não avisar tudo de uma vez quando ligarem) e não manda nada
-    if (!net?.notify_offline) return null;
+    // a rede não avisa (ou está pausada): guarda o estado (para não avisar tudo de uma vez quando ligarem) e não manda nada
+    if (alertsSilent(net, t)) return null;
     const name = escHtml(node.givenName || node.name);
     const rede = escHtml(net.display_name);
     const lines = [];

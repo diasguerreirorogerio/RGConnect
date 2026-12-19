@@ -292,6 +292,20 @@ mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o núme
   o `getUpdates` falha: remova o webhook do bot.
 - Pedidos expiram em 24 horas; um botão antigo responde que o pedido expirou.
 
+**Consultar pelo Telegram.** As mesmas pessoas de `TELEGRAM_APPROVER_IDS`, no mesmo chat de `TELEGRAM_CHAT_ID`, podem escrever:
+
+| Comando | Responde |
+|---|---|
+| `/offline` | as máquinas offline agora, por loja, com quando foram vistas pela última vez |
+| `/ajuda` | os pedidos de ajuda em aberto, com o texto que a loja escreveu |
+| `/status` | quantas lojas, quantas máquinas online e quantos pedidos em aberto; avisa se uma loja inteira está offline |
+| `/comandos` | a lista acima |
+
+Os comandos só consultam: nada muda no painel nem nas máquinas. Quem não está na lista, ou escreve em outro chat, não recebe resposta
+(a tentativa fica no registro de atividades). Cada pessoa pode mandar até 10 comandos por minuto. Cada resposta fica no registro como
+`telegram:@usuario`. Em grupo, o bot recebe comandos mesmo com o modo de privacidade ligado (o padrão do Telegram). Com o bot cadastrado no
+@BotFather, `/setcommands` mostra os comandos no menu do Telegram, mas não é obrigatório.
+
 ### 7. Avisos no WhatsApp (opcional)
 
 Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio, de problema na máquina e o resumo semanal também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
@@ -317,6 +331,18 @@ Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou Wha
 **Testar aviso** no topo do painel: ele diz se o Telegram e o WhatsApp aceitaram a mensagem. Os avisos do WhatsApp aparecem em
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
+
+### Pausar avisos de uma loja
+
+Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os
+avisos daquela loja por 1 a 168 horas (até 7 dias). Administrador e técnico pausam e retomam; contas cliente não. Cada pausa vai para o
+registro de atividades e chega no Telegram e no WhatsApp ("fulano pausou os avisos da loja X até ...").
+
+- **Ficam em silêncio**: máquina offline e a volta, loja inteira offline, disco quase cheio, problemas da máquina e aparelhos da rede local.
+  O painel continua registrando tudo como se tivesse avisado, para não chegar uma enxurrada quando a pausa acabar, e a situação continua na tela.
+- **Continuam avisando**: pedido de ajuda, pedido de entrada, máquina nova na rede e as ações da equipe.
+- **Quando acaba** (no prazo ou em **Retomar avisos**), chega um aviso só, com o que está fora naquele momento, por exemplo
+  "Os avisos voltaram da loja X. Agora: 1 de 3 máquinas offline (caixa 2)". Dali em diante tudo volta ao normal.
 
 ### Resumo semanal
 
@@ -466,6 +492,13 @@ caracteres, como "vou acessar seu computador agora". Em até um minuto ele apare
 mandou e a hora, e vale por 24 horas se a máquina estiver desligada. O diálogo mostra as últimas mensagens e se já foram entregues; cada envio
 vai para o registro de atividades. Não mande senhas nem dados sigilosos por aqui.
 
+**Mensagem para várias máquinas**: **Mensagem para a loja** (no cartão Membros; administrador e técnico) manda o mesmo aviso para todas as
+máquinas daquela rede, e **Mensagem para todas** (topo do painel; só administrador, que confirma antes) manda para todas as máquinas de
+todas as lojas, por exemplo "o sistema fica fora do ar hoje às 22h". A rede de suporte fica de fora do envio para todas. As máquinas
+desligadas recebem quando ligarem, dentro de 24 horas. O painel diz para quantas foi e quantas estavam ligadas. No máximo 500 máquinas por
+envio e 10 envios a cada 15 minutos por pessoa. O registro de atividades guarda quem mandou, para onde, para quantas máquinas e o tamanho do
+texto, nunca o texto.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais
@@ -535,6 +568,20 @@ A partir do app 1.2.4, cada máquina informa ao painel a versão do app (ao cone
 aparece `app 1.2.4`, e as que estão atrás da versão publicada pelo painel ficam com **desatualizado** e num aviso no topo da lista.
 É uma informação **autodeclarada**, só para exibição: nunca decide acesso. Máquinas com app anterior à 1.2.4, ou que entraram
 pelo script (Linux, PowerShell), não mostram versão.
+
+**Saúde da máquina.** Junto com a versão, o app manda o resultado de **Ferramentas > Verificar esta máquina** (que só lê), e a lista de
+**Membros** mostra um selo para cada problema, como "RDP bloqueado no firewall" ou "nomes não resolvem". Até o app 1.10 isso só ia quando
+alguém abria a verificação; a partir do **1.11** vai sozinho a cada 6 horas. O 1.11 também confere:
+
+| Selo | Quando aparece |
+|---|---|
+| Windows esperando reiniciar | uma atualização do Windows só termina depois de reiniciar |
+| Windows sem atualizações | a última atualização instalada tem mais de 45 dias |
+| antivírus desligado | a Central de Segurança do Windows não mostra nenhum antivírus ligado (no Windows Server ela não existe, e o selo não aparece) |
+| Tailscale antigo | o cliente Tailscale é anterior ao 1.80 |
+
+Esses quatro só aparecem na tela: **não geram aviso** no Telegram nem no WhatsApp. São autodeclarados pelo app, então servem para orientar,
+nunca para decidir acesso. Selo informado há mais de 48 horas some.
 
 ### Inventário das máquinas
 

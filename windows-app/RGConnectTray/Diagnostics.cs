@@ -37,6 +37,10 @@ namespace RGConnectTray
         public bool? RdpEnabled;
         public bool? RdpListening;
         public bool? RdpFirewall;
+        // saúde do Windows (app 1.11). null = não deu para ler (por exemplo Windows Server sem a Central de Segurança)
+        public bool? RebootPending;
+        public int? DaysSinceUpdate;            // dias desde a última atualização instalada
+        public bool? AntivirusOn;
     }
 
     /// <summary>
@@ -45,6 +49,58 @@ namespace RGConnectTray
     /// </summary>
     public static class Diagnostics
     {
+        /// <summary>Tailscale mais antigo que isto aparece como "Tailscale antigo" (o RGConnect foi conferido com o 1.82).</summary>
+        public const string MinTailscale = "1.80.0";
+        /// <summary>Sem atualização instalada há mais que isto, o Windows aparece como "sem atualizações".</summary>
+        public const int MaxDaysWithoutUpdate = 45;
+
+        /// <summary>"1.82.5-t1234" é mais antigo que o mínimo? Versão ilegível ou vazia: não acusa.</summary>
+        public static bool TailscaleTooOld(string version)
+        {
+            var v = (version ?? "").Trim();
+            int cut = v.IndexOfAny(new[] { '-', '+', ' ' });
+            if (cut >= 0) v = v.Substring(0, cut);
+            var parts = v.Split('.');
+            if (parts.Length < 2) return false;
+            foreach (var p in parts) { int n; if (!int.TryParse(p, out n) || n < 0) return false; }
+            return Updater.IsNewer(MinTailscale, v);
+        }
+
+        /// <summary>
+        /// Lê a saída do PowerShell da saúde do Windows: "HF=12" (dias desde a última atualização) e "AV=397568,266240"
+        /// (productState de cada antivírus da Central de Segurança). Linha vazia ou ilegível vira "não deu para ler".
+        /// </summary>
+        public static void ParseWindowsProbe(string output, out int? daysSinceUpdate, out bool? antivirusOn)
+        {
+            daysSinceUpdate = null; antivirusOn = null;
+            foreach (var raw in (output ?? "").Split('\n'))
+            {
+                var line = raw.Trim();
+                int n;
+                if (line.StartsWith("HF=") && int.TryParse(line.Substring(3), out n) && n >= 0) daysSinceUpdate = n;
+                else if (line.StartsWith("AV="))
+                {
+                    var states = new List<int>();
+                    foreach (var x in line.Substring(3).Split(','))
+                    {
+                        int s;
+                        if (int.TryParse(x.Trim(), out s) && s >= 0) states.Add(s);
+                    }
+                    antivirusOn = AntivirusEnabled(states);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Algum antivírus ligado? O productState da Central de Segurança guarda o estado no segundo byte:
+        /// 0x10 ou 0x11 = ligado; 0x00 ou 0x01 = desligado. Lista vazia = não deu para saber (null).
+        /// </summary>
+        public static bool? AntivirusEnabled(IList<int> states)
+        {
+            if (states == null || states.Count == 0) return null;
+            return states.Any(s => { int b = (s >> 8) & 0xFF; return b == 0x10 || b == 0x11; });
+        }
+
         static string Host(string url)
         {
             url = (url ?? "").Trim();
@@ -72,6 +128,10 @@ namespace RGConnectTray
             else if (!st.ServiceOk)
                 r.Add(C(DiagLevel.Fail, "O serviço do Tailscale não está respondendo", st.Error,
                     "Reinicie o computador. Se continuar, abra \"Serviços\" no Windows e inicie o serviço \"Tailscale\".", "servico_parado"));
+            else if (TailscaleTooOld(st.ClientVersion))
+                r.Add(C(DiagLevel.Warn, "O Tailscale desta máquina é antigo (versão " + st.ClientVersion + ")",
+                    "O RGConnect recomenda a " + MinTailscale + " ou mais nova.",
+                    "Baixe a versão atual em tailscale.com/download e instale por cima (as configurações ficam).", "tailscale_antigo"));
             else
                 r.Add(C(DiagLevel.Ok, "Tailscale instalado e rodando", st.ClientVersion.Length > 0 ? "Versão " + st.ClientVersion : "", "", ""));
 
@@ -176,7 +236,25 @@ namespace RGConnectTray
                 r.Add(C(DiagLevel.Ok, "Área de Trabalho Remota pronta para receber conexões",
                     i.RdpFirewall.HasValue ? "" : "(o firewall não pôde ser conferido)", "", ""));
 
-            // 9. versão do app
+            // 9. saúde do Windows (só mostra; o painel não avisa por isso)
+            if (i.RebootPending == true)
+                r.Add(C(DiagLevel.Warn, "O Windows está esperando reiniciar", "Uma atualização só termina depois de reiniciar o computador.",
+                    "Reinicie quando a loja puder parar alguns minutos.", "reinicio_pendente"));
+            if (i.DaysSinceUpdate.HasValue)
+            {
+                if (i.DaysSinceUpdate.Value > MaxDaysWithoutUpdate)
+                    r.Add(C(DiagLevel.Warn, "O Windows está sem atualizações há " + i.DaysSinceUpdate.Value + " dias", "",
+                        "Configurações > Windows Update > Verificar se há atualizações.", "windows_desatualizado"));
+                else
+                    r.Add(C(DiagLevel.Ok, "Última atualização do Windows há " + i.DaysSinceUpdate.Value + (i.DaysSinceUpdate.Value == 1 ? " dia" : " dias"), "", "", ""));
+            }
+            if (i.AntivirusOn == false)
+                r.Add(C(DiagLevel.Warn, "Nenhum antivírus está ligado", "A Central de Segurança do Windows não mostra nenhum antivírus ativo.",
+                    "Segurança do Windows > Proteção contra vírus e ameaças > ligar a proteção em tempo real.", "antivirus_desligado"));
+            else if (i.AntivirusOn == true)
+                r.Add(C(DiagLevel.Ok, "Antivírus ligado", "", "", ""));
+
+            // 10. versão do app
             if (i.LatestVersion.Length > 0 && Updater.IsNewer(i.LatestVersion, i.AppVersion))
                 r.Add(C(DiagLevel.Warn, "Há uma versão nova do RGConnect (" + i.LatestVersion + ")", "Esta é a " + i.AppVersion + ".",
                     "Ferramentas > Procurar atualização.", ""));
@@ -243,7 +321,36 @@ namespace RGConnectTray
             }
 
             ProbeRdp(i);
+            ProbeWindows(i);
             return i;
+        }
+
+        // Última atualização instalada e estado dos antivírus, numa chamada só do PowerShell (só lê).
+        const string WindowsScript =
+            "$d=''; try { $h = Get-CimInstance Win32_QuickFixEngineering | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1; " +
+            "if ($h) { $d = [int]((Get-Date) - $h.InstalledOn).TotalDays } } catch {}; 'HF=' + $d; " +
+            "$a=''; try { $a = (Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntivirusProduct -ErrorAction Stop | ForEach-Object { $_.productState }) -join ',' } catch {}; 'AV=' + $a";
+
+        static void ProbeWindows(DiagInput i)
+        {
+            try
+            {
+                using (var a = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
+                using (var b = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"))
+                    i.RebootPending = a != null || b != null;
+            }
+            catch (Exception) { }
+            try
+            {
+                var r = TailscaleClient.Run("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + WindowsScript + "\"", 30000);
+                if (r.ExitCode == 0)
+                {
+                    int? days; bool? av;
+                    ParseWindowsProbe(r.Output, out days, out av);
+                    i.DaysSinceUpdate = days; i.AntivirusOn = av;
+                }
+            }
+            catch (Exception) { }
         }
 
         const string FirewallScript =
