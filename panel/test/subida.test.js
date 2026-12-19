@@ -45,6 +45,8 @@ async function bootPanel(extraEnv) {
     PATH: process.env.PATH, NODE_ENV: 'production', PORT: String(port), DATA_DIR: dataDir,
     HEADSCALE_URL: hs.url, HEADSCALE_API_KEY: 'chave-de-teste', LOGIN_SERVER: 'https://hs.exemplo', PUBLIC_URL: 'https://vpn.exemplo',
     ADMIN_USER: 'admin', ADMIN_PASSWORD: 'senha-muito-forte', SESSION_SECRET: 'segredo-de-teste', TRUST_PROXY: '1',
+    // as tarefas periódicas (varredura de minuto, resumo semanal, conferência do Telegram) rodam logo, dentro da espera do teste
+    STARTUP_TIMERS_MS: '300',
     ...extraEnv,
   };
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/server.js'], { cwd: panelDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -74,7 +76,8 @@ async function assertStaysUp(p) {
   }
   assert.equal(p.exited(), null, `o painel saiu na subida:\n${p.output()}`);
   assert.equal(health, 200, `o painel não respondeu em /health:\n${p.output()}`);
-  await sleep(1500);
+  // passa da primeira execução das tarefas periódicas (STARTUP_TIMERS_MS)
+  await sleep(2500);
   assert.equal(p.exited(), null, `o painel caiu depois de subir:\n${p.output()}`);
   assert.doesNotMatch(p.output(), /ReferenceError|TypeError|is not defined/, p.output());
   return p.output();
@@ -93,10 +96,12 @@ test('o painel sobe com Telegram e WhatsApp configurados', { timeout: 30000 }, a
   const p = await bootPanel({
     TELEGRAM_BOT_TOKEN: '123:abc', TELEGRAM_CHAT_ID: '1', TELEGRAM_APPROVER_IDS: '1',
     WHATSAPP_PROVIDER: 'callmebot', WHATSAPP_PHONE: '5562999990000', WHATSAPP_API_KEY: '123456',
+    RESUMO_SEMANAL: 'sex 17:00',
   });
   try {
     const out = await assertStaysUp(p);
     assert.match(out, /Avisos pelo WhatsApp ativados/);
     assert.match(out, /Avisos pelo Telegram ativados/);
+    assert.match(out, /Resumo semanal ativado/);
   } finally { await p.stop(); }
 });
