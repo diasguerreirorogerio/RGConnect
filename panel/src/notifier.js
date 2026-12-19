@@ -1,6 +1,7 @@
 // Avisos pelo Telegram. Configure no .env:
 //   TELEGRAM_BOT_TOKEN  token do bot criado com o @BotFather
 //   TELEGRAM_CHAT_ID    id da conversa ou do grupo que recebe os avisos
+import { pausedUntilMs } from './alert-pause.js';
 
 export const escHtml = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
@@ -138,7 +139,7 @@ export function createMonitor({ hs, db, notifier, offlineMinutes = 10, now = () 
     if (!notifier.enabled) return;
     let nodes;
     try { nodes = await hs.listNodes(); } catch (e) { log.error(`Monitor: ${e.message}`); return; }
-    const nets = new Map(db.prepare('SELECT name, display_name, notify_offline FROM networks').all().map((n) => [n.name, n]));
+    const nets = new Map(db.prepare('SELECT name, display_name, notify_offline, alerts_paused_until FROM networks').all().map((n) => [n.name, n]));
     const t = now();
     const limit = offlineMinutes * 60000;
     const seen = new Set();
@@ -182,6 +183,11 @@ export function createMonitor({ hs, db, notifier, offlineMinutes = 10, now = () 
 
     for (const b of perNet.values()) {
       if (!b.net.notify_offline) continue;
+      if (pausedUntilMs(b.net, t) !== null) {
+        // pausada: conta como avisado (para não chegar tudo quando a pausa acabar) e não manda nada
+        for (const d of b.down) if (t - d.s.offlineSince >= limit - GROUP_GRACE_MS) d.s.alerted = true;
+        continue;
+      }
       const rede = escHtml(b.net.display_name);
       const wholeDown = b.total >= 2 && b.offline === b.total;
 

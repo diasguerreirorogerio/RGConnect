@@ -11,6 +11,7 @@
 
 import { escHtml } from './notifier.js';
 import { sqlTime, isoTime } from './sessions-log.js';
+import { alertsSilent } from './alert-pause.js';
 
 export const FAIL_THRESHOLD = 3;              // testes seguidos sem resposta antes de avisar
 export const CHECKER_WINDOW_MS = 150e3;       // máquina que perguntou há menos que isso conta como "disponível para testar"
@@ -41,7 +42,7 @@ const cleanName = (raw) => [...String(raw ?? '').replace(/[\u0000-\u001f\u007f-\
 export function createLanDevices({ db, hs, alerts, now = () => Date.now(), log = console }) {
   const seen = new Map(); // IP da VPN -> { at, network }
 
-  const netRow = (id) => db.prepare('SELECT id, name, display_name, notify_offline FROM networks WHERE id = ?').get(Number(id));
+  const netRow = (id) => db.prepare('SELECT id, name, display_name, notify_offline, alerts_paused_until FROM networks WHERE id = ?').get(Number(id));
 
   function stateOf(r, t) {
     if (r.down_alerted) return 'sem_resposta';
@@ -96,7 +97,7 @@ export function createLanDevices({ db, hs, alerts, now = () => Date.now(), log =
     const nodes = await hs.listNodes();
     const node = nodes.find((x) => x.online && (x.ipAddresses || []).includes(String(ip)));
     if (!node) return null;
-    const net = db.prepare('SELECT id, name, display_name, notify_offline FROM networks WHERE name = ?').get(node.user?.name || '');
+    const net = db.prepare('SELECT id, name, display_name, notify_offline, alerts_paused_until FROM networks WHERE name = ?').get(node.user?.name || '');
     return net ? { node, net, nodes } : null;
   }
 
@@ -154,8 +155,8 @@ export function createLanDevices({ db, hs, alerts, now = () => Date.now(), log =
         if (alertNow) down.push(r);
       }
     }
-    // a rede não avisa: guarda o estado e não manda nada
-    if (!alerts?.enabled || !m.net.notify_offline || (!down.length && !back.length)) return null;
+    // a rede não avisa (ou está pausada): guarda o estado e não manda nada
+    if (!alerts?.enabled || alertsSilent(m.net, t) || (!down.length && !back.length)) return null;
     const loja = escHtml(m.net.display_name);
     const who = escHtml(m.node.givenName || m.node.name);
     const dev = (r) => `<b>${escHtml(r.name)}</b> (${escHtml(r.ip)}:${r.port})`;

@@ -193,7 +193,10 @@
     $('#dFlags').innerHTML = [
       current.joinEnabled ? '<span class="badge">aceitando novos membros</span>' : '<span class="badge">entrada fechada</span>',
       current.requireApproval ? '<span class="badge">entrada com aprovação</span>' : '',
-      current.notifyOffline ? '<span class="badge">avisa quando fica offline</span>' : '',
+      current.notifyOffline && !current.alertsPausedUntil ? `<span class="badge">avisa quando fica offline</span>
+        <button class="small secondary staff-only" data-pause title="Silencia os avisos desta loja por algumas horas (feriado, manutenção)">Pausar avisos</button>` : '',
+      current.alertsPausedUntil ? `<span class="badge warn" title="pedidos de ajuda e de entrada continuam avisando">avisos pausados até ${esc(fmtDate(current.alertsPausedUntil))}</span>
+        <button class="small secondary staff-only" data-resume>Retomar avisos</button>` : '',
       (current.allowedPorts || []).length ? `<span class="badge" title="só estas portas chegam às máquinas da rede (o suporte alcança todas)">portas: ${esc(current.allowedPorts.join(', '))}</span>` : '',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
       current.schedule ? `<span class="badge" title="fora deste horário (Brasília), ninguém de fora alcança esta loja">horário: ${esc(current.scheduleText)}</span>` : '',
@@ -849,6 +852,14 @@
         const h = prompt(`Abrir "${current.displayName}" fora do horário por quantas horas? (1 a 24)\nO suporte e as redes ligadas voltam a alcançar a loja. Vai para o registro e para o Telegram e o WhatsApp.`, '4');
         if (h === null) return;
         await api('POST', `/api/admin/networks/${current.id}/open`, { hours: Number(h) });
+        await loadNetworks();
+      } else if (ev.target.closest('[data-pause]')) {
+        const h = prompt(`Pausar os avisos de "${current.displayName}" por quantas horas? (1 a 168, ou seja, até 7 dias)\nMáquina offline, disco, problemas da máquina e aparelhos da rede local ficam em silêncio. Pedidos de ajuda e de entrada continuam avisando. Quando acabar, chega um aviso com o que estiver fora.`, '24');
+        if (h === null) return;
+        await api('POST', `/api/admin/networks/${current.id}/pause`, { hours: Number(h) });
+        await loadNetworks();
+      } else if (ev.target.closest('[data-resume]')) {
+        await api('DELETE', `/api/admin/networks/${current.id}/pause`);
         await loadNetworks();
       } else if (ev.target.closest('[data-sched-close]')) {
         if (!confirm(`Encerrar agora o acesso fora do horário de "${current.displayName}"? Quem estiver conectado de fora perde o acesso em cerca de 1 minuto.`)) return;
