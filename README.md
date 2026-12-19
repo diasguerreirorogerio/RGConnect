@@ -466,6 +466,13 @@ caracteres, como "vou acessar seu computador agora". Em até um minuto ele apare
 mandou e a hora, e vale por 24 horas se a máquina estiver desligada. O diálogo mostra as últimas mensagens e se já foram entregues; cada envio
 vai para o registro de atividades. Não mande senhas nem dados sigilosos por aqui.
 
+**Mensagem para várias máquinas**: **Mensagem para a loja** (no cartão Membros; administrador e técnico) manda o mesmo aviso para todas as
+máquinas daquela rede, e **Mensagem para todas** (topo do painel; só administrador, que confirma antes) manda para todas as máquinas de
+todas as lojas, por exemplo "o sistema fica fora do ar hoje às 22h". A rede de suporte fica de fora do envio para todas. As máquinas
+desligadas recebem quando ligarem, dentro de 24 horas. O painel diz para quantas foi e quantas estavam ligadas. No máximo 500 máquinas por
+envio e 10 envios a cada 15 minutos por pessoa. O registro de atividades guarda quem mandou, para onde, para quantas máquinas e o tamanho do
+texto, nunca o texto.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais
