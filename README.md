@@ -318,6 +318,18 @@ Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou Wha
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
 
+### Pausar avisos de uma loja
+
+Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os
+avisos daquela loja por 1 a 168 horas (até 7 dias). Administrador e técnico pausam e retomam; contas cliente não. Cada pausa vai para o
+registro de atividades e chega no Telegram e no WhatsApp ("fulano pausou os avisos da loja X até ...").
+
+- **Ficam em silêncio**: máquina offline e a volta, loja inteira offline, disco quase cheio, problemas da máquina e aparelhos da rede local.
+  O painel continua registrando tudo como se tivesse avisado, para não chegar uma enxurrada quando a pausa acabar, e a situação continua na tela.
+- **Continuam avisando**: pedido de ajuda, pedido de entrada, máquina nova na rede e as ações da equipe.
+- **Quando acaba** (no prazo ou em **Retomar avisos**), chega um aviso só, com o que está fora naquele momento, por exemplo
+  "Os avisos voltaram da loja X. Agora: 1 de 3 máquinas offline (caixa 2)". Dali em diante tudo volta ao normal.
+
 ### Resumo semanal
 
 Com o Telegram ou o WhatsApp configurado, chega uma mensagem por semana (padrão: **segunda às 8h**, horário de Brasília) com o que
