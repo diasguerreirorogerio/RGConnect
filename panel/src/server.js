@@ -14,6 +14,7 @@ import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-nodes.js';
 import { createHelpDesk, HelpError } from './help-desk.js';
+import { createTelegramCommands } from './telegram-commands.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createAlertPause, PauseError } from './alert-pause.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
@@ -57,7 +58,9 @@ export function createApp(opts = {}) {
   if (whatsapp.setListener) whatsapp.setListener((r) => noticeLog.record(r));
   // todo aviso passa por aqui e vai para os canais configurados (Telegram e/ou WhatsApp)
   const alerts = createAlerts({ telegram: notifier, whatsapp });
-  const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS) });
+  // /offline, /ajuda e /status pelo Telegram: telegramCommands é criado mais abaixo (depende do helpDesk)
+  const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS),
+    commands: (cmd) => telegramCommands.run(cmd), now: opts.now });
   const monitor = createMonitor({ hs, db, notifier: alerts, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10), now: opts.now });
   // registro de quando cada máquina ficou online (roda sempre, com ou sem Telegram)
   const sessionTracker = createSessionTracker({ db, hs });
@@ -72,6 +75,7 @@ export function createApp(opts = {}) {
   const exitNodes = createExitNodes({ db, hs, now: opts.now, isClosed: (name) => svc.isNetworkClosed(name) });
   // pedido de ajuda pelo app e mensagem do suporte para a tela da loja
   const helpDesk = createHelpDesk({ db, hs, alerts, now: opts.now });
+  const telegramCommands = createTelegramCommands({ db, hs, helpDesk, now: opts.now });
   // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
@@ -977,7 +981,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const check = guarded('Telegram', () => notifier.check());
       setTimeout(check, first(30e3)).unref();
       setInterval(check, 6 * 3600e3).unref();
-      if (approver.enabled) { console.log('Aprovação de pedidos pelo Telegram ativada.'); approver.start(); }
+      if (approver.enabled) { console.log('Aprovação de pedidos e comandos (/offline, /ajuda, /status) pelo Telegram ativados.'); approver.start(); }
     }
   });
 }
