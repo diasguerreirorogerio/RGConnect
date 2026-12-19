@@ -149,6 +149,41 @@ static class StatusTest
         Check(acha(fora, "fora de uma rede") != null && Diagnostics.Problems(fora) == 0 && acha(fora, "servidor de controle") == null, "fora de uma rede: só informa, sem checar servidor/DNS/conexões");
 
 
+        // ---------- saúde do Windows (1.11) ----------
+        Check(!Diagnostics.TailscaleTooOld("1.82.0") && !Diagnostics.TailscaleTooOld("1.80.0") && !Diagnostics.TailscaleTooOld("1.90.1-t3a2b"), "Tailscale atual não é antigo");
+        Check(Diagnostics.TailscaleTooOld("1.78.3") && Diagnostics.TailscaleTooOld("1.66.4-tabc") && Diagnostics.TailscaleTooOld("0.99"), "Tailscale antes do 1.80 é antigo");
+        Check(!Diagnostics.TailscaleTooOld("") && !Diagnostics.TailscaleTooOld(null) && !Diagnostics.TailscaleTooOld("lixo") && !Diagnostics.TailscaleTooOld("1") && !Diagnostics.TailscaleTooOld("1.x.3"), "versão ilegível não acusa");
+        var tsVelho = entrada(bem); tsVelho.St = TailscaleClient.ParseStatus("{\"Version\":\"1.70.0\",\"BackendState\":\"Running\",\"Self\":{\"HostName\":\"pc\",\"TailscaleIPs\":[\"100.64.0.3\"]}}");
+        tsVelho.DnsOk = null;
+        var rTs = Diagnostics.Evaluate(tsVelho);
+        Check(Diagnostics.Codes(rTs).Contains("tailscale_antigo") && acha(rTs, "é antigo (versão 1.70.0)").Level == DiagLevel.Warn, "Tailscale antigo: aviso com código");
+
+        int? dias; bool? av;
+        Diagnostics.ParseWindowsProbe("HF=12\r\nAV=397568\r\n", out dias, out av);
+        Check(dias == 12 && av == true, "Defender ligado (0x061100) e 12 dias desde a atualização");
+        Diagnostics.ParseWindowsProbe("HF=80\nAV=393472", out dias, out av);
+        Check(dias == 80 && av == false, "antivírus desligado (0x060100)");
+        Diagnostics.ParseWindowsProbe("HF=3\nAV=393472,266240", out dias, out av);
+        Check(av == true, "um desligado e outro ligado (0x041000): conta como ligado");
+        Diagnostics.ParseWindowsProbe("HF=\nAV=", out dias, out av);
+        Check(dias == null && av == null, "sem leitura (Windows Server, sem permissão): não sabe, não acusa");
+        Diagnostics.ParseWindowsProbe("lixo\nHF=-4\nAV=abc", out dias, out av);
+        Check(dias == null && av == null, "saída estranha: não sabe");
+        Diagnostics.ParseWindowsProbe(null, out dias, out av);
+        Check(dias == null && av == null, "sem saída: não sabe");
+
+        var win = entrada(bem); win.RebootPending = true; win.DaysSinceUpdate = 60; win.AntivirusOn = false;
+        var rWin = Diagnostics.Evaluate(win);
+        var cWin = Diagnostics.Codes(rWin);
+        Check(cWin.Contains("reinicio_pendente") && cWin.Contains("windows_desatualizado") && cWin.Contains("antivirus_desligado") && Diagnostics.Problems(rWin) == 3,
+            "reinício pendente, 60 dias sem atualização e antivírus desligado: três avisos com código");
+        Check(acha(rWin, "sem atualizações há 60 dias") != null, "diz há quantos dias");
+        var winOk = entrada(bem); winOk.RebootPending = false; winOk.DaysSinceUpdate = 45; winOk.AntivirusOn = true;
+        var rWinOk = Diagnostics.Evaluate(winOk);
+        Check(Diagnostics.Problems(rWinOk) == 0 && acha(rWinOk, "Antivírus ligado") != null && acha(rWinOk, "há 45 dias") != null, "45 dias e antivírus ligado: tudo verde");
+        var winNull = entrada(bem);
+        Check(Diagnostics.Problems(Diagnostics.Evaluate(winNull)) == 0 && acha(Diagnostics.Evaluate(winNull), "ntivírus") == null, "sem leitura do Windows: não mostra nem acusa");
+
         // ---------- mover para o servidor novo ----------
         Check(Migration.Origin("https://vpn.exemplo.tech") == "https://vpn.exemplo.tech", "endereço https simples fica como está");
         Check(Migration.Origin("HTTPS://VPN.Exemplo.TECH/") == "https://vpn.exemplo.tech", "maiúsculas e barra final são normalizadas");
