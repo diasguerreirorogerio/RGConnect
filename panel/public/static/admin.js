@@ -1382,7 +1382,9 @@
     $('#avNote').textContent = notas.join(' ');
     $('#avNets').innerHTML = r.networks.length ? r.networks.map((n) => `
       <h3>${esc(n.displayName || n.name)} <span class="${pctClass(n.pct)} small">${esc(fmtPct(n.pct))}</span>
-        <span class="muted small">${n.drops === 1 ? '1 queda' : `${esc(n.drops)} quedas`}</span></h3>
+        <span class="muted small">${n.drops === 1 ? '1 queda' : `${esc(n.drops)} quedas`}</span>
+        <a class="small" href="/relatorio?rede=${encodeURIComponent(n.id)}&amp;mes=${encodeURIComponent(r.month)}" target="_blank" rel="noopener"
+          title="Página do mês para imprimir ou salvar em PDF e mandar ao cliente">Relatório do mês</a></h3>
       <div class="table-wrap"><table>
         <thead><tr><th>Máquina</th><th>Online</th><th>Quedas</th><th>Maior tempo offline</th></tr></thead>
         <tbody>${n.machines.length ? n.machines.map((m) => `

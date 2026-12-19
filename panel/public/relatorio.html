@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Relatório mensal · RGConnect</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+</head>
+<body class="report-page">
+  <header class="top no-print">
+    <div class="logo">RG<span>Connect</span> <span class="muted small">relatório mensal</span></div>
+    <div class="toolbar">
+      <label for="rpMonth" class="small">Mês</label>
+      <select id="rpMonth"></select>
+      <button id="btnPrint" class="small">Imprimir ou salvar em PDF</button>
+      <a class="small" href="/admin">Voltar ao painel</a>
+    </div>
+  </header>
+  <div class="report">
+    <div id="rpError" class="error hidden"></div>
+    <div id="rpBody"></div>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/relatorio.js"></script>
+</body>
+</html>
