@@ -1,6 +1,7 @@
 import { buildPolicy, policyToString, routesFromNodes, normalizePorts, portList } from './policy.js';
 import { normalizeSchedule, parseSchedule, describeSchedule, accessState, ScheduleError, OPEN_DEFAULT_HOURS, OPEN_MAX_HOURS } from './schedule.js';
 import { sqlTime, isoTime } from './sessions-log.js';
+import { pausedUntilMs } from './alert-pause.js';
 import { parseIPv4Cidr, toVia, fromVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
 import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
@@ -63,6 +64,8 @@ function toNetworkDto(n, t = Date.now()) {
     scheduleText: describeSchedule(sched),
     accessOpen: state.open,
     openUntil: state.override ? isoTime(n.open_until) : null,
+    // avisos pausados até (null = não pausados)
+    alertsPausedUntil: pausedUntilMs(n, t) !== null ? isoTime(n.alerts_paused_until) : null,
   };
 }
 
