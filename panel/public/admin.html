@@ -26,6 +26,7 @@
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
+      <button id="btnMsgAll" class="secondary small hidden admin-only" title="A mesma mensagem na tela de todas as máquinas de todas as lojas">Mensagem para todas</button>
       <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
@@ -159,6 +160,7 @@
             <div class="row" style="align-items:center">
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnMsgNet" class="secondary small staff-only" title="A mesma mensagem na tela de todas as máquinas desta rede">Mensagem para a loja</button>
                 <button id="btnStale" class="secondary small admin-only">Limpar antigas</button>
                 <button id="btnRefresh" class="secondary small">Atualizar</button>
               </div>

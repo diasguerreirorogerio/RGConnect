@@ -35,7 +35,7 @@ cd /opt/rgconnect
 5. **Monitoramento:** crie dois checks num serviço de heartbeat (healthchecks.io, Uptime Kuma...): *VPS e painel* (período 5 min, tolerância 10) e
    *Backup diário* (período 1 dia, tolerância 6 h). Depois `sudo ./scripts/monitor-configurar.sh`.
 6. **Prove que o backup abre:** `sudo ./scripts/backup-verificar.sh` (cole a chave privada quando pedir) e, em seguida, o [ensaio de restauração](ENSAIO-RESTAURACAO.md): `sudo ./scripts/backup-ensaio.sh`.
-7. Telegram (opcional): README, seção 6. Para aprovar pedidos pelos botões, `TELEGRAM_APPROVER_IDS`. WhatsApp (opcional): README, seção 7.
+7. Telegram (opcional): README, seção 6. Para aprovar pedidos pelos botões e consultar com `/offline`, `/ajuda` e `/status`, `TELEGRAM_APPROVER_IDS`. WhatsApp (opcional): README, seção 7.
 8. No GitHub (Settings > Branches): proteger a `main`, exigindo os checks `test`, `build`, `exe-confere`, `scripts` e `headscale-real`.
 9. `sudo ./scripts/diagnostico.sh` e confira que não há `FALHA`.
 

@@ -292,6 +292,20 @@ mensagem ao bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`: o núme
   o `getUpdates` falha: remova o webhook do bot.
 - Pedidos expiram em 24 horas; um botão antigo responde que o pedido expirou.
 
+**Consultar pelo Telegram.** As mesmas pessoas de `TELEGRAM_APPROVER_IDS`, no mesmo chat de `TELEGRAM_CHAT_ID`, podem escrever:
+
+| Comando | Responde |
+|---|---|
+| `/offline` | as máquinas offline agora, por loja, com quando foram vistas pela última vez |
+| `/ajuda` | os pedidos de ajuda em aberto, com o texto que a loja escreveu |
+| `/status` | quantas lojas, quantas máquinas online e quantos pedidos em aberto; avisa se uma loja inteira está offline |
+| `/comandos` | a lista acima |
+
+Os comandos só consultam: nada muda no painel nem nas máquinas. Quem não está na lista, ou escreve em outro chat, não recebe resposta
+(a tentativa fica no registro de atividades). Cada pessoa pode mandar até 10 comandos por minuto. Cada resposta fica no registro como
+`telegram:@usuario`. Em grupo, o bot recebe comandos mesmo com o modo de privacidade ligado (o padrão do Telegram). Com o bot cadastrado no
+@BotFather, `/setcommands` mostra os comandos no menu do Telegram, mas não é obrigatório.
+
 ### 7. Avisos no WhatsApp (opcional)
 
 Os avisos de offline (máquina caiu, rede inteira caiu e a volta), de disco quase cheio, de problema na máquina e o resumo semanal também podem chegar no WhatsApp, junto com o Telegram ou sem ele.
@@ -317,6 +331,18 @@ Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou Wha
 **Testar aviso** no topo do painel: ele diz se o Telegram e o WhatsApp aceitaram a mensagem. Os avisos do WhatsApp aparecem em
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
+
+### Pausar avisos de uma loja
+
+Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os
+avisos daquela loja por 1 a 168 horas (até 7 dias). Administrador e técnico pausam e retomam; contas cliente não. Cada pausa vai para o
+registro de atividades e chega no Telegram e no WhatsApp ("fulano pausou os avisos da loja X até ...").
+
+- **Ficam em silêncio**: máquina offline e a volta, loja inteira offline, disco quase cheio, problemas da máquina e aparelhos da rede local.
+  O painel continua registrando tudo como se tivesse avisado, para não chegar uma enxurrada quando a pausa acabar, e a situação continua na tela.
+- **Continuam avisando**: pedido de ajuda, pedido de entrada, máquina nova na rede e as ações da equipe.
+- **Quando acaba** (no prazo ou em **Retomar avisos**), chega um aviso só, com o que está fora naquele momento, por exemplo
+  "Os avisos voltaram da loja X. Agora: 1 de 3 máquinas offline (caixa 2)". Dali em diante tudo volta ao normal.
 
 ### Resumo semanal
 
@@ -465,6 +491,13 @@ então o pedido aparece como **informado pelo app** e nunca decide acesso. Links
 caracteres, como "vou acessar seu computador agora". Em até um minuto ele aparece numa janela por cima das outras na máquina, com quem
 mandou e a hora, e vale por 24 horas se a máquina estiver desligada. O diálogo mostra as últimas mensagens e se já foram entregues; cada envio
 vai para o registro de atividades. Não mande senhas nem dados sigilosos por aqui.
+
+**Mensagem para várias máquinas**: **Mensagem para a loja** (no cartão Membros; administrador e técnico) manda o mesmo aviso para todas as
+máquinas daquela rede, e **Mensagem para todas** (topo do painel; só administrador, que confirma antes) manda para todas as máquinas de
+todas as lojas, por exemplo "o sistema fica fora do ar hoje às 22h". A rede de suporte fica de fora do envio para todas. As máquinas
+desligadas recebem quando ligarem, dentro de 24 horas. O painel diz para quantas foi e quantas estavam ligadas. No máximo 500 máquinas por
+envio e 10 envios a cada 15 minutos por pessoa. O registro de atividades guarda quem mandou, para onde, para quantas máquinas e o tamanho do
+texto, nunca o texto.
 
 ### Vigiar aparelhos da rede local
 

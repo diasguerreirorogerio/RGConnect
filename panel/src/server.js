@@ -14,7 +14,9 @@ import { createHeadscale } from './headscale.js';
 import { createService, UserError, normalizeHostname, cleanHealth } from './service.js';
 import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-nodes.js';
 import { createHelpDesk, HelpError } from './help-desk.js';
+import { createTelegramCommands } from './telegram-commands.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
+import { createAlertPause, PauseError } from './alert-pause.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
 import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from './availability.js';
 import { createMetrics } from './metrics.js';
@@ -56,8 +58,10 @@ export function createApp(opts = {}) {
   if (whatsapp.setListener) whatsapp.setListener((r) => noticeLog.record(r));
   // todo aviso passa por aqui e vai para os canais configurados (Telegram e/ou WhatsApp)
   const alerts = createAlerts({ telegram: notifier, whatsapp });
-  const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS) });
-  const monitor = createMonitor({ hs, db, notifier: alerts, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10) });
+  // /offline, /ajuda e /status pelo Telegram: telegramCommands é criado mais abaixo (depende do helpDesk)
+  const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS),
+    commands: (cmd) => telegramCommands.run(cmd), now: opts.now });
+  const monitor = createMonitor({ hs, db, notifier: alerts, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10), now: opts.now });
   // registro de quando cada máquina ficou online (roda sempre, com ou sem Telegram)
   const sessionTracker = createSessionTracker({ db, hs });
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
@@ -66,13 +70,16 @@ export function createApp(opts = {}) {
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
-  const machineAlerts = createMachineAlerts({ db, hs, alerts });
+  const machineAlerts = createMachineAlerts({ db, hs, alerts, now: opts.now });
   // navegar pela internet de uma loja (exit node): só administrador liga, desliga sozinho
   const exitNodes = createExitNodes({ db, hs, now: opts.now, isClosed: (name) => svc.isNetworkClosed(name) });
   // pedido de ajuda pelo app e mensagem do suporte para a tela da loja
   const helpDesk = createHelpDesk({ db, hs, alerts, now: opts.now });
+  const telegramCommands = createTelegramCommands({ db, hs, helpDesk, now: opts.now });
   // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
+  // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
+  const alertPause = createAlertPause({ db, hs, alerts, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -100,6 +107,13 @@ export function createApp(opts = {}) {
         alerts.send(`🌐 A loja <b>${escHtml(e.network)}</b> saiu do horário de acesso: o suporte não usa mais a internet de <b>${escHtml(e.name)}</b>.`, { kind: 'saida_internet' });
       }
     }
+    return ended;
+  }
+
+  /** Pausas de aviso vencidas: limpa, registra e avisa o que está fora. Roda a cada minuto. */
+  async function sweepPause() {
+    const ended = await alertPause.sweep();
+    for (const e of ended) audit(db, { actor: 'sistema', action: 'alerts_resume', detail: { network: e.name, reason: 'prazo' } });
     return ended;
   }
 
@@ -552,6 +566,22 @@ export function createApp(opts = {}) {
     alerts.send(`🔒 <b>${escHtml(req.admin.username)}</b> encerrou o acesso fora do horário da loja <b>${escHtml(n.displayName)}</b>.`, { kind: 'horario_acesso' });
     res.json(n);
   }));
+  // pausar os avisos de uma loja: administrador e técnico, de 1 hora a 7 dias
+  const pauseErr = (e) => { if (e instanceof PauseError) throw new UserError(e.message, e.status); throw e; };
+  admin.post('/networks/:id/pause', wrap(async (req, res) => {
+    let r;
+    try { r = alertPause.pause(Number(req.params.id), (req.body || {}).hours); } catch (e) { pauseErr(e); }
+    log(req, 'alerts_pause', { network: r.name, hours: r.hours, until: r.until });
+    alerts.send(`🔕 <b>${escHtml(req.admin.username)}</b> pausou os avisos da loja <b>${escHtml(r.displayName)}</b> até ${escHtml(r.untilText)} (Brasília). `
+      + 'Pedidos de ajuda e de entrada continuam avisando.', { kind: 'pausa_avisos' });
+    res.json(r);
+  }));
+  admin.delete('/networks/:id/pause', wrap(async (req, res) => {
+    let r;
+    try { r = await alertPause.resume(Number(req.params.id), req.admin.username); } catch (e) { pauseErr(e); }
+    log(req, 'alerts_resume', { network: r.name });
+    res.json(r);
+  }));
   admin.delete('/networks/:id', adminOnly, wrap(async (req, res) => {
     const r = await svc.deleteNetwork(Number(req.params.id));
     lanDevices.removeAllFor(Number(req.params.id));
@@ -698,6 +728,28 @@ export function createApp(opts = {}) {
     try { r = helpDesk.sendMessage(node, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
     log(req, 'machine_message', { node: String(node.id), name: node.givenName || node.name, network: net.name, chars: [...r.text].length });
     res.json(r);
+  }));
+  // a mesma mensagem para várias máquinas: uma loja inteira (equipe) ou todas as lojas (só administrador; a rede de suporte fica de fora)
+  const bulkLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
+  const bulkGuard = (req) => { if (!bulkLimiter(`bulk:${req.admin.username}`).allowed) throw new UserError('Muitos envios seguidos. Espere alguns minutos.', 429); };
+  admin.post('/networks/:id/message', wrap(async (req, res) => {
+    const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    bulkGuard(req);
+    const nodes = (await hs.listNodes()).filter((x) => x.user?.name === net.name);
+    let r;
+    try { r = helpDesk.sendBulk(nodes, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'machine_message_bulk', { scope: 'rede', network: net.name, machines: r.count, online: r.online, chars: [...r.text].length });
+    res.json(r);
+  }));
+  admin.post('/messages/all', adminOnly, wrap(async (req, res) => {
+    bulkGuard(req);
+    const lojas = new Set((await svc.overview()).filter((n) => !n.isSupport).map((n) => n.name));
+    const nodes = (await hs.listNodes()).filter((x) => lojas.has(x.user?.name));
+    let r;
+    try { r = helpDesk.sendBulk(nodes, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'machine_message_bulk', { scope: 'todas', networks: lojas.size, machines: r.count, online: r.online, chars: [...r.text].length });
+    res.json({ ...r, networks: lojas.size });
   }));
   // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
   admin.post('/members/:nodeId/temp/end', wrap(async (req, res) => {
@@ -876,12 +928,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -909,6 +961,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     };
     const sweep = guarded('Varredura', () => {
       sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
+      sweepPause().catch((e) => console.error(`Pausa de avisos: ${e.message}`));
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });
@@ -928,7 +981,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const check = guarded('Telegram', () => notifier.check());
       setTimeout(check, first(30e3)).unref();
       setInterval(check, 6 * 3600e3).unref();
-      if (approver.enabled) { console.log('Aprovação de pedidos pelo Telegram ativada.'); approver.start(); }
+      if (approver.enabled) { console.log('Aprovação de pedidos e comandos (/offline, /ajuda, /status) pelo Telegram ativados.'); approver.start(); }
     }
   });
 }
