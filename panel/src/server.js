@@ -881,7 +881,7 @@ export function createApp(opts = {}) {
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -900,26 +900,34 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     sync();
     // sempre, com ou sem Telegram: registro de sessões e fim dos acessos temporários
     sessionTracker.start(60000);
-    const sweep = () => {
-      sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
-      sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
-        .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
+    // Primeira execução das tarefas periódicas. STARTUP_TIMERS_MS existe só para o teste de subida (test/subida.test.js)
+    // rodar todas elas logo, em vez de esperar 15 s, 30 s ou 1 minuto: o #53 passou no CI e caía na primeira varredura.
+    const first = (ms) => (Number(process.env.STARTUP_TIMERS_MS) > 0 ? Number(process.env.STARTUP_TIMERS_MS) : ms);
+    // Um erro aqui nunca derruba o painel: vai para o log e a próxima volta tenta de novo.
+    const guarded = (label, fn) => () => {
+      try { Promise.resolve(fn()).catch((e) => console.error(`${label}: ${e.message}`)); } catch (e) { console.error(`${label}: ${e.message}`); }
     };
-    setTimeout(sweep, 15e3).unref();
+    const sweep = guarded('Varredura', () => {
+      sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
+      return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
+        .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
+    });
+    setTimeout(sweep, first(15e3)).unref();
     setInterval(sweep, 60e3).unref();
     if (alerts.enabled) monitor.start(60000);
     if (alerts.enabled && weekly.schedule) {
       console.log(`Resumo semanal ativado: ${weekly.describe()} (horário de Brasília).`);
-      const tick = () => weekly.tick().catch((e) => console.error(`Resumo semanal: ${e.message}`));
-      setTimeout(tick, 60e3).unref();
+      const tick = guarded('Resumo semanal', () => weekly.tick());
+      setTimeout(tick, first(60e3)).unref();
       setInterval(tick, 5 * 60e3).unref();
     }
     if (whatsapp.enabled) console.log(`Avisos pelo WhatsApp ativados (${whatsapp.provider}, ${whatsapp.all ? 'todos os avisos' : 'só máquinas e redes offline'}).`);
     if (notifier.enabled) {
       console.log('Avisos pelo Telegram ativados.');
       // confere o token e a rede do Telegram de tempos em tempos (sem mandar mensagem), para notar que parou mesmo sem eventos
-      setTimeout(() => notifier.check(), 30e3).unref();
-      setInterval(() => notifier.check(), 6 * 3600e3).unref();
+      const check = guarded('Telegram', () => notifier.check());
+      setTimeout(check, first(30e3)).unref();
+      setInterval(check, 6 * 3600e3).unref();
       if (approver.enabled) { console.log('Aprovação de pedidos pelo Telegram ativada.'); approver.start(); }
     }
   });
