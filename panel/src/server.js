@@ -24,6 +24,7 @@ import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
+import { guacConfig, remoteLink, RemoteError } from './remote-desktop.js';
 import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
@@ -68,6 +69,9 @@ export function createApp(opts = {}) {
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
   const notes = createNotes(db);
+  // ver a tela pelo navegador (Guacamole no VPS): só com GUACAMOLE_JSON_KEY no .env
+  const guac = guacConfig(env);
+  if (guac.problem && !opts.quiet) console.error(`Tela pelo navegador desligada: ${guac.problem}.`);
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
@@ -827,6 +831,22 @@ export function createApp(opts = {}) {
     res.type('application/x-rdp')
       .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
       .send(f.content);
+  }));
+  // Ver a tela pelo navegador: administrador e técnico. Devolve o endereço do Guacamole com um pacote de uso único que vale 1 minuto.
+  admin.get('/remote-desktop', (req, res) => res.json({ enabled: guac.enabled && req.admin.role !== 'cliente', problem: guac.problem || null }));
+  admin.post('/members/:nodeId/remote', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    const ip = (node.ipAddresses || []).find((a) => a.includes('.'));
+    const name = node.givenName || node.name;
+    if (!ip) throw new UserError('A máquina não tem IP na rede.', 404);
+    if (!node.online) throw new UserError('A máquina está offline: ligue-a (ou use Ligar) e tente de novo.', 409);
+    let r;
+    try { r = remoteLink(guac, { actor: req.admin.username, ip, name, nowMs: opts.now ? opts.now() : Date.now() }); } catch (e) {
+      if (e instanceof RemoteError) throw new UserError(e.message, e.status);
+      throw e;
+    }
+    log(req, 'remote_open', { node: req.params.nodeId, name, network: node.user?.name || '' });
+    res.json(r);
   }));
   admin.get('/members/:nodeId/routes', wrap(async (req, res) => res.json(await svc.memberRoutes(req.params.nodeId))));
   admin.post('/members/:nodeId/routes', adminOnly, wrap(async (req, res) => {

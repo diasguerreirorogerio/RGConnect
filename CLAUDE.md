@@ -73,6 +73,7 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 
 - Nada foi exercitado no VPS real de ponta a ponta: backup externo, monitoramento, restauração.
 - Sem testes com Telegram, cliente Tailscale ou celular reais. Os avisos pelo WhatsApp (CallMeBot e Evolution API v2) só foram testados contra servidores simulados, com o formato das documentações; a resposta de recusa da CallMeBot é reconhecida pelo texto.
+- Tela pelo navegador (Guacamole): o CI confere contra um Guacamole real que o pacote do painel é aceito, vale uma vez só e vence; a conexão RDP de verdade (guacd alcançando a loja pelo Tailscale do VPS através da rede do Docker), o Caddy do servidor e a tela no navegador não foram exercitados.
 - O exe não é assinado digitalmente (o Windows pode avisar na primeira execução).
 - Windows 7 e 8 não são suportados (o Tailscale atual exige Windows 10+); o app avisa e sai. A leitura da versão pelo registro não foi exercitada num Windows real.
 - Funcionalidades que só funcionam no Windows (registro, firewall, porta 3389 em "Verificar esta máquina") têm a lógica testada, mas a leitura em si não.

@@ -117,6 +117,7 @@
     show($('#btnLogout'), true);
     show($('#btnAudit'), me.role === 'admin');
     show($('#btnMap'), me.role === 'admin');
+    await loadRemoteStatus();
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
@@ -209,6 +210,24 @@
       `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
       current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
     ].join(' ');
+  }
+
+  // ---------- ver a tela pelo navegador (Guacamole no VPS) ----------
+  let remoteOn = false;
+  async function loadRemoteStatus() {
+    if (!me || me.role === 'cliente') { remoteOn = false; return; }
+    try { remoteOn = !!(await api('GET', '/api/admin/remote-desktop')).enabled; } catch { remoteOn = false; }
+  }
+  async function openRemote(nodeId) {
+    // abre a aba já no clique (o navegador bloqueia abas abertas depois de esperar a resposta)
+    const w = window.open('', '_blank');
+    try {
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(nodeId)}/remote`);
+      if (w) { w.opener = null; w.location.href = r.url; } else location.href = r.url;
+    } catch (e) {
+      if (w) w.close();
+      if (!(await handleAuthError(e))) alert(e.message);
+    }
   }
 
   // ---------- anotações da equipe ----------
@@ -351,6 +370,7 @@
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
+          ${m.online && remoteOn ? `<button class="small secondary staff-only" data-remote="${esc(m.id)}" data-name="${esc(m.name)}" title="Abre a Área de Trabalho Remota numa aba do navegador, pelo VPS, sem baixar arquivo (pede o usuário e a senha do Windows)">Tela</button>` : ''}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
           ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
           <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
@@ -628,8 +648,11 @@
     const xo = ev.target.closest('[data-exit-off]');
     const nt = ev.target.closest('[data-note]');
     const mg = ev.target.closest('[data-msg]');
+    const rm = ev.target.closest('[data-remote]');
     try {
-      if (mg) {
+      if (rm) {
+        await openRemote(rm.dataset.remote);
+      } else if (mg) {
         openMsg(mg.dataset.msg, mg.dataset.name);
       } else if (nt) {
         openNote(nt.dataset.note, nt.dataset.name, lastMembers.find((m) => String(m.id) === nt.dataset.note));

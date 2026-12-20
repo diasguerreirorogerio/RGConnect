@@ -27,7 +27,13 @@ http://{$HS_HOST} {
 		Referrer-Policy "no-referrer"
 		-Server
 	}
-	reverse_proxy panel:3000
+	# ver a tela pelo navegador (só com COMPOSE_PROFILES=tela; sem o contêiner, responde 502)
+	handle /guacamole/* {
+		reverse_proxy guacamole:8080
+	}
+	handle {
+		reverse_proxy panel:3000
+	}
 }
 
 # Outros sites deste VPS (por exemplo o MCP do price_watch) podem ser
