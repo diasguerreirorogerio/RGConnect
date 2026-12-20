@@ -223,7 +223,8 @@
     const w = window.open('', '_blank');
     try {
       const r = await api('POST', `/api/admin/members/${encodeURIComponent(nodeId)}/remote`);
-      if (w) { w.opener = null; w.location.href = r.url; } else location.href = r.url;
+      const abs = new URL(r.url, location.href).href;
+      if (w) { w.opener = null; w.location.href = abs; } else location.href = abs;
     } catch (e) {
       if (w) w.close();
       if (!(await handleAuthError(e))) alert(e.message);
