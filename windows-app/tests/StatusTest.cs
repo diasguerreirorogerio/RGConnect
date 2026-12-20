@@ -599,6 +599,22 @@ static class StatusTest
             Check(PanelApi.ParseWake(Json.Parse("{\"wake\":[]}")).Count == 0, "consulta sem nada continua funcionando");
         }
 
+        // ---------- print da tela sob pedido (1.16.0) ----------
+        {
+            var so = Screenshot.Parse(Json.Parse("{\"screenshot\":{\"id\":5,\"by\":\"tec\",\"seconds\":60}}"));
+            Check(so != null && so.Id == 5 && so.By == "tec" && so.Seconds == 60, "pedido de print lido da consulta");
+            Check(Screenshot.Parse(Json.Parse("{\"screenshot\":null}")) == null && Screenshot.Parse(Json.Parse("{}")) == null, "sem pedido: nada");
+            Check(Screenshot.Fit(new System.Drawing.Size(3840, 1080), 1920) == new System.Drawing.Size(1920, 540) && Screenshot.Fit(new System.Drawing.Size(1366, 768), 1920) == new System.Drawing.Size(1366, 768), "reduz só o que passa de 1920 de largura, sem distorcer");
+            using (var bmp = new System.Drawing.Bitmap(2560, 1440))
+            {
+                using (var g = System.Drawing.Graphics.FromImage(bmp)) g.Clear(System.Drawing.Color.SteelBlue);
+                var jpg = Screenshot.Encode(bmp);
+                Check(jpg != null && jpg.Length > 100 && jpg.Length <= Screenshot.MaxBytes && jpg[0] == 0xFF && jpg[1] == 0xD8, "vira JPEG de até 3 MB");
+                using (var back = new System.Drawing.Bitmap(new MemoryStream(jpg))) Check(back.Width == 1920 && back.Height == 1080, "JPEG com 1920 x 1080");
+            }
+            Check(Screenshot.Question(so).Contains("(tec)") && Screenshot.Question(so).EndsWith("Enviar?"), "texto da pergunta");
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));

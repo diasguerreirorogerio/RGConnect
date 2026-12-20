@@ -481,6 +481,7 @@ namespace RGConnectTray
                 DateTime? until = null;
                 var messages = new List<SupportMessage>();
                 RebootOrder reboot = null;
+                ScreenshotOrder shot = null;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
@@ -488,6 +489,7 @@ namespace RGConnectTray
                     until = poll.ExitUntil;
                     messages = poll.Messages;
                     reboot = poll.Reboot;
+                    shot = poll.Screenshot;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -531,8 +533,36 @@ namespace RGConnectTray
                     ApplyExitStore();
                     foreach (var m in messages) ShowSupportMessage(m);
                     if (reboot != null) ShowReboot(reboot, url, ip);
+                    if (shot != null) AskScreenshot(shot, url, ip);
                 }, null);
             });
+        }
+
+        /// <summary>Print pedido pelo suporte: só sai se a pessoa na loja clicar em Enviar.</summary>
+        void AskScreenshot(ScreenshotOrder o, string url, string ip)
+        {
+            var f = new ScreenshotAskForm(o);
+            f.FormClosed += (s, e) =>
+            {
+                var answer = f.Answer;
+                f.Dispose();
+                var user = Environment.UserDomainName + "\\" + Environment.UserName;
+                if (answer == true)
+                {
+                    // espera a janela sumir da tela antes de tirar o print
+                    var t = new System.Windows.Forms.Timer { Interval = 400 };
+                    t.Tick += (s2, e2) =>
+                    {
+                        t.Stop(); t.Dispose();
+                        var jpeg = Screenshot.Capture();
+                        Task.Run(() => { try { PanelApi.ReportScreenshot(url, ip, o.Id, jpeg, jpeg == null ? "falhou" : null, user); } catch (Exception) { } });
+                    };
+                    t.Start();
+                }
+                else Task.Run(() => { try { PanelApi.ReportScreenshot(url, ip, o.Id, null, answer == false ? "recusou" : "sem_resposta", user); } catch (Exception) { } });
+            };
+            f.Show();
+            f.Activate();
         }
 
         RebootForm rebootForm;

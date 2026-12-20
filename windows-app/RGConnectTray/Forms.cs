@@ -327,6 +327,51 @@ namespace RGConnectTray
         protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
     }
 
+    /// <summary>
+    /// Pergunta da loja antes do print: Enviar ou Não enviar, com contagem. Sem resposta até o fim da contagem, nada sai (Answer = null).
+    /// </summary>
+    public class ScreenshotAskForm : Form
+    {
+        public bool? Answer;
+        int left;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 24), Font = UI.Small, ForeColor = SystemColors.GrayText };
+        readonly Timer timer = new Timer { Interval = 1000 };
+
+        public ScreenshotAskForm(ScreenshotOrder o)
+        {
+            UI.Dialog(this, "Pedido do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            left = o.Seconds;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = Screenshot.Question(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false });
+            clock.Text = Tick();
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(380, 40), WrapContents = false, Margin = new Padding(0, 12, 0, 0) };
+            var yes = UI.Button("Enviar");
+            var no = UI.Button("Não enviar");
+            yes.Click += (s, e) => { Answer = true; Close(); };
+            no.Click += (s, e) => { Answer = false; Close(); };
+            buttons.Controls.Add(yes);
+            buttons.Controls.Add(no);
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            AutoSize = false;
+            ClientSize = new Size(420, 230);
+            // Enter não envia sem querer: o botão padrão é "Não enviar"
+            AcceptButton = no;
+            CancelButton = no;
+            timer.Tick += (s, e) => { left--; clock.Text = Tick(); if (left <= 0) { Answer = null; Close(); } };
+            Shown += (s, e) => timer.Start();
+            FormClosed += (s, e) => timer.Stop();
+        }
+
+        string Tick() { return "Sem resposta em " + Reboot.Countdown(left) + ", nada é enviado."; }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
+    }
+
     /// <summary>Escolha das redes locais que esta máquina vai oferecer como sub-rede.</summary>
     public class ShareLanForm : Form
     {

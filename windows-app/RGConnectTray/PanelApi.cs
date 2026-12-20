@@ -153,7 +153,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -161,7 +161,7 @@ namespace RGConnectTray
             var body = new Dictionary<string, object>();
             body["ip"] = ip;
             var d = Call("POST", panelUrl.TrimEnd('/') + "/api/app/wake", body);
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d) };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d) };
         }
 
         /// <summary>
@@ -174,6 +174,16 @@ namespace RGConnectTray
             body["ip"] = ip;
             body["text"] = HelpDesk.Clean(text, HelpDesk.MaxChars);
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/help", body);
+        }
+
+        /// <summary>Resposta do print: a imagem (JPEG) se a loja aceitou, ou o motivo ("recusou", "sem_resposta"). Vai junto o usuário do Windows.</summary>
+        public static void ReportScreenshot(string panelUrl, string ip, long id, byte[] jpeg, string reason, string user)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip; body["id"] = id; body["user"] = user ?? "";
+            if (jpeg != null) { body["ok"] = true; body["image"] = Convert.ToBase64String(jpeg); }
+            else { body["ok"] = false; body["reason"] = reason; }
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/screenshot", body);
         }
 
         /// <summary>Conta ao painel o que aconteceu com o reinício: "adiado" ou "reiniciando".</summary>

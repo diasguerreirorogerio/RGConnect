@@ -233,6 +233,56 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
   });
 
+  // ---------- print da tela sob pedido ----------
+  let shotNode = null; let shotTimer = null;
+  const SHOT_STATUS = { pendente: 'esperando a loja', enviado: 'enviado', recusado: 'a loja recusou', sem_resposta: 'sem resposta da loja', vencido: 'a máquina não recebeu (app antigo ou desligada)' };
+  function showShot(r) {
+    const quem = r.windowsUser ? ` (usuário do Windows: ${r.windowsUser})` : '';
+    $('#shStatus').textContent = r.status === 'pendente'
+      ? (r.deliveredAt ? 'O pedido apareceu na tela da loja: esperando ela clicar em Enviar (até 1 minuto).' : 'Pedido feito: a máquina recebe em até 1 minuto.')
+      : `${SHOT_STATUS[r.status] || r.status}${quem}.`;
+    const ok = r.status === 'enviado' && r.hasImage;
+    show($('#shImgWrap'), ok);
+    if (ok) { $('#shImg').src = `/api/admin/screenshots/${r.id}/image`; $('#shImgLink').href = `/api/admin/screenshots/${r.id}/image`; }
+    return r.status !== 'pendente';
+  }
+  async function loadShots() {
+    try {
+      const list = await api('GET', `/api/admin/members/${encodeURIComponent(shotNode)}/screenshots`);
+      $('#shRows').innerHTML = list.map((x) => `<tr><td class="small">${esc(fmtDate(x.createdAt))}</td><td>${esc(x.by)}</td>
+        <td class="small">${esc(SHOT_STATUS[x.status] || x.status)}${x.windowsUser ? ` (${esc(x.windowsUser)})` : ''}</td>
+        <td>${x.hasImage ? `<a href="/api/admin/screenshots/${x.id}/image" target="_blank" rel="noopener">abrir</a>` : ''}</td></tr>`).join('')
+        || '<tr><td colspan="4" class="muted">Nenhum print ainda.</td></tr>';
+    } catch (e) { await handleAuthError(e); }
+  }
+  async function askShot() {
+    clearInterval(shotTimer);
+    showErr($('#shotError'), null);
+    show($('#shImgWrap'), false);
+    let r;
+    try { r = await api('POST', `/api/admin/members/${encodeURIComponent(shotNode)}/screenshot`); } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#shotError'), e);
+      loadShots();
+      return;
+    }
+    showShot(r);
+    const fim = Date.now() + 4 * 60e3;
+    shotTimer = setInterval(async () => {
+      if (!$('#dlgShot').open || Date.now() > fim) { clearInterval(shotTimer); return; }
+      try { if (showShot(await api('GET', `/api/admin/screenshots/${r.id}`))) { clearInterval(shotTimer); loadShots(); } } catch { /* tenta de novo */ }
+    }, 3000);
+    loadShots();
+  }
+  function openShot(nodeId, name) {
+    shotNode = nodeId;
+    $('#shName').textContent = name;
+    $('#shRows').innerHTML = '';
+    $('#dlgShot').showModal();
+    askShot();
+  }
+  $('#btnShotAgain').addEventListener('click', askShot);
+  $('#dlgShot').addEventListener('close', () => clearInterval(shotTimer));
+
   // ---------- reiniciar pelo painel ----------
   let rebootNode = null;
   function openReboot(nodeId, name) {
@@ -433,6 +483,7 @@
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
+          ${m.online ? `<button class="small secondary staff-only" data-shot="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede uma imagem da tela; a loja precisa aceitar (app 1.16+)">Print</button>` : ''}
           ${m.reboot ? `<button class="small secondary staff-only" data-reboot-cancel="${esc(m.reboot.id)}" data-name="${esc(m.name)}">Cancelar reinício</button>`
             : `<button class="small secondary staff-only" data-reboot="${esc(m.id)}" data-name="${esc(m.name)}" title="Reinicia o Windows desta máquina agora ou num horário marcado, com aviso de 5 minutos na tela (app 1.15+)">Reiniciar</button>`}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
@@ -718,10 +769,13 @@
     const xo = ev.target.closest('[data-exit-off]');
     const nt = ev.target.closest('[data-note]');
     const mg = ev.target.closest('[data-msg]');
+    const sh = ev.target.closest('[data-shot]');
     const rb = ev.target.closest('[data-reboot]');
     const rc = ev.target.closest('[data-reboot-cancel]');
     try {
-      if (rb) {
+      if (sh) {
+        openShot(sh.dataset.shot, sh.dataset.name);
+      } else if (rb) {
         openReboot(rb.dataset.reboot, rb.dataset.name);
       } else if (rc) {
         if (!confirm(`Cancelar o reinício de "${rc.dataset.name}"?`)) return;

@@ -503,6 +503,26 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgShot" style="max-width:980px">
+    <form method="dialog">
+      <h2>Print da tela: <span id="shName"></span></h2>
+      <p id="shStatus" class="small"></p>
+      <div id="shImgWrap" class="hidden"><a id="shImgLink" target="_blank" rel="noopener"><img id="shImg" alt="Print da tela" style="max-width:100%;border:1px solid var(--line)"></a></div>
+      <h3>Prints anteriores desta máquina</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Pedido por</th><th>Resposta da loja</th><th></th></tr></thead>
+        <tbody id="shRows"></tbody>
+      </table></div>
+      <p class="muted small">A loja sempre precisa clicar em Enviar (sem resposta em 1 minuto, nada sai). As imagens ficam 7 dias e só a equipe vê.
+        Precisa do app RGConnect 1.16 ou mais novo.</p>
+      <div id="shotError" class="error hidden"></div>
+      <div class="actions">
+        <button type="button" id="btnShotAgain" class="secondary small">Pedir outro print</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgReboot">
     <form id="rebootForm" method="dialog">
       <h2>Reiniciar: <span id="rbName"></span></h2>

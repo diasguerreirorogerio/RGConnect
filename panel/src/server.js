@@ -24,6 +24,7 @@ import { createMetrics } from './metrics.js';
 import { qualityReport } from './conn-quality.js';
 import { createSpeedTests, SpeedError } from './speed-test.js';
 import { createReboots, RebootError } from './reboots.js';
+import { createScreenshots, ShotError } from './screenshots.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
@@ -88,6 +89,8 @@ export function createApp(opts = {}) {
   const speedTests = createSpeedTests({ db, hs, alerts, now: opts.now });
   // reiniciar uma máquina pelo painel (agora ou marcado), com aviso de 5 minutos na tela da loja (app 1.15+)
   const reboots = createReboots({ db, hs, alerts, now: opts.now });
+  // print da tela sob pedido (a loja aceita na tela; app 1.16+)
+  const screenshots = createScreenshots({ db, hs, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -157,7 +160,7 @@ export function createApp(opts = {}) {
   }
   // corpo JSON pequeno em tudo, menos no inventário do app (a lista de programas passa de 32 KB), que tem o próprio limite
   const smallJson = express.json({ limit: '32kb' });
-  app.use((req, res, next) => (req.path === '/api/app/inventory' ? next() : smallJson(req, res, next)));
+  app.use((req, res, next) => (req.path === '/api/app/inventory' || req.path === '/api/app/screenshot' ? next() : smallJson(req, res, next)));
   app.use((req, res, next) => {
     res.set('Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -369,6 +372,8 @@ export function createApp(opts = {}) {
       speedTest: await speedTests.dueFor(ip),
       // reboot: reiniciar esta máquina (o app mostra a contagem de 5 minutos), ou null
       reboot: await reboots.orderFor(ip),
+      // screenshot: pedido de print da tela (a loja precisa aceitar), ou null
+      screenshot: await screenshots.orderFor(ip),
     });
   }));
 
@@ -378,6 +383,16 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, results } = req.body || {};
     await lanDevices.report(ip, results);
+    res.json({ ok: true });
+  }));
+
+  // Resposta do print: a imagem (até 3 MB, JPEG ou PNG) ou a recusa da loja. Só vale para o pedido entregue a este IP. Responde sempre igual.
+  app.post('/api/app/screenshot', express.json({ limit: '5mb' }), wrap(async (req, res) => {
+    const lim = checksLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const r = screenshots.answer((req.body || {}).ip, req.body);
+    if (r) audit(db, { actor: `app:${r.name}`, action: r.status === 'enviado' ? 'screenshot_sent' : 'screenshot_declined', ip: req.ip,
+      detail: { id: r.id, name: r.name, pedidoPor: r.by, usuarioWindows: r.windowsUser || '', resposta: r.status } });
     res.json({ ok: true });
   }));
 
@@ -881,6 +896,23 @@ export function createApp(opts = {}) {
       .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
       .send(f.content);
   }));
+  // Print da tela: administrador e técnico pedem e veem (cliente não). A imagem fica 7 dias.
+  const shotErr = (e) => { if (e instanceof ShotError) throw new UserError(e.message, e.status); throw e; };
+  admin.post('/members/:nodeId/screenshot', wrap(async (req, res) => {
+    let r;
+    try { r = await screenshots.request(req.params.nodeId, req.admin.username); } catch (e) { shotErr(e); }
+    log(req, 'screenshot_request', { id: r.id, node: req.params.nodeId, name: r.name });
+    res.status(201).json(r);
+  }));
+  admin.get('/members/:nodeId/screenshots', (req, res) => res.json(screenshots.list(req.params.nodeId)));
+  admin.get('/screenshots/:id', (req, res) => { try { res.json(screenshots.get(req.params.id)); } catch (e) { shotErr(e); } });
+  admin.get('/screenshots/:id/image', (req, res) => {
+    let img;
+    try { img = screenshots.image(req.params.id); } catch (e) { shotErr(e); }
+    log(req, 'screenshot_view', { id: Number(req.params.id) });
+    res.type(img.mime).set('Content-Disposition', `inline; filename="print-${Number(req.params.id)}.${img.mime === 'image/png' ? 'png' : 'jpg'}"`).send(img.data);
+  });
+
   // Reiniciar pelo painel: administrador e técnico (cliente não). Corpo { at } vazio = agora; ou um horário até 7 dias à frente.
   const rebootErr = (e) => { if (e instanceof RebootError) throw new UserError(e.message, e.status); throw e; };
   admin.post('/members/:nodeId/reboot', wrap(async (req, res) => {
@@ -1013,12 +1045,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, reboots, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, reboots, screenshots, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, reboots, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, reboots, screenshots, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1048,6 +1080,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
       sweepPause().catch((e) => console.error(`Pausa de avisos: ${e.message}`));
       try { reboots.sweep(); } catch (e) { console.error(`Reinícios: ${e.message}`); }
+      try { screenshots.sweep(); } catch (e) { console.error(`Prints: ${e.message}`); }
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });
