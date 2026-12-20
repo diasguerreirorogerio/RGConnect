@@ -588,6 +588,17 @@ static class StatusTest
             Check(SpeedTest.Download("http://127.0.0.1:1/nada", 1000, 2000) == -1, "servidor fora do ar: sem medida, sem erro");
         }
 
+        // ---------- reiniciar pelo painel (1.15.0) ----------
+        {
+            var ro = Reboot.Parse(Json.Parse("{\"reboot\":{\"id\":12,\"by\":\"tec\",\"seconds\":300,\"canPostpone\":true}}"));
+            Check(ro != null && ro.Id == 12 && ro.By == "tec" && ro.Seconds == 300 && ro.CanPostpone, "pedido de reinício lido da consulta");
+            Check(Reboot.Parse(Json.Parse("{\"reboot\":null}")) == null && Reboot.Parse(Json.Parse("{\"ok\":true}")) == null, "sem pedido (ou painel antigo): nada");
+            Check(Reboot.Parse(Json.Parse("{\"reboot\":{\"id\":1,\"seconds\":5}}")).Seconds == 300, "contagem curta demais vira 5 minutos");
+            Check(Reboot.Countdown(300) == "5:00" && Reboot.Countdown(59) == "0:59" && Reboot.Countdown(-3) == "0:00", "contagem m:ss");
+            Check(Reboot.Message(ro).Contains("(tec)") && Reboot.ShutdownArgs.StartsWith("/r /t 15"), "texto do aviso e reinício em 15 s");
+            Check(PanelApi.ParseWake(Json.Parse("{\"wake\":[]}")).Count == 0, "consulta sem nada continua funcionando");
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));

@@ -233,6 +233,30 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
   });
 
+  // ---------- reiniciar pelo painel ----------
+  let rebootNode = null;
+  function openReboot(nodeId, name) {
+    rebootNode = nodeId;
+    $('#rbName').textContent = name;
+    $('#rbNow').checked = true;
+    const d = new Date(Date.now() + 3600e3);
+    d.setMinutes(0, 0, 0);
+    const pad = (n) => String(n).padStart(2, '0');
+    $('#rbAt').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    showErr($('#rebootError'), null);
+    $('#dlgReboot').showModal();
+  }
+  $('#rbAt').addEventListener('focus', () => { $('#rbLater').checked = true; });
+  $('#rebootForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const body = $('#rbLater').checked ? { at: new Date($('#rbAt').value).toISOString() } : {};
+    try {
+      await api('POST', `/api/admin/members/${encodeURIComponent(rebootNode)}/reboot`, body);
+      $('#dlgReboot').close();
+      loadMembers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#rebootError'), e); }
+  });
+
   // ---------- qualidade da conexão da loja ----------
   function spark(samples, maxMs) {
     const pts = samples.filter((p) => p.ms !== null);
@@ -396,6 +420,7 @@
           ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}
           ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
           ${m.inventory && m.inventory.certsExpiring && m.inventory.certsExpiring.length ? m.inventory.certsExpiring.map((c) => `<br><span class="badge warn" title="Certificado digital instalado nesta máquina (informado pelo app). Renove antes de vencer para não parar a emissão de notas.">🔐 ${esc(c.name)}: ${c.days < 0 ? 'certificado vencido' : c.days === 0 ? 'vence hoje' : `vence em ${c.days} dia${c.days === 1 ? '' : 's'}`}</span>`).join('') : ''}
+          ${m.reboot ? `<br><span class="badge warn" title="Pedido por ${esc(m.reboot.by)}${m.reboot.postponed ? '; a loja adiou uma vez' : ''}">🔄 reinício ${Date.parse(m.reboot.at) <= Date.now() ? (m.reboot.deliveredAt ? 'com aviso na tela' : 'esperando a máquina') : `marcado para ${esc(fmtDate(m.reboot.at))}`}</span>` : ''}
           ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
           ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
@@ -408,6 +433,8 @@
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
+          ${m.reboot ? `<button class="small secondary staff-only" data-reboot-cancel="${esc(m.reboot.id)}" data-name="${esc(m.name)}">Cancelar reinício</button>`
+            : `<button class="small secondary staff-only" data-reboot="${esc(m.id)}" data-name="${esc(m.name)}" title="Reinicia o Windows desta máquina agora ou num horário marcado, com aviso de 5 minutos na tela (app 1.15+)">Reiniciar</button>`}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
           ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
           <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
@@ -691,8 +718,16 @@
     const xo = ev.target.closest('[data-exit-off]');
     const nt = ev.target.closest('[data-note]');
     const mg = ev.target.closest('[data-msg]');
+    const rb = ev.target.closest('[data-reboot]');
+    const rc = ev.target.closest('[data-reboot-cancel]');
     try {
-      if (mg) {
+      if (rb) {
+        openReboot(rb.dataset.reboot, rb.dataset.name);
+      } else if (rc) {
+        if (!confirm(`Cancelar o reinício de "${rc.dataset.name}"?`)) return;
+        await api('DELETE', `/api/admin/reboots/${rc.dataset.rebootCancel}`);
+        loadMembers();
+      } else if (mg) {
         openMsg(mg.dataset.msg, mg.dataset.name);
       } else if (nt) {
         openNote(nt.dataset.note, nt.dataset.name, lastMembers.find((m) => String(m.id) === nt.dataset.note));

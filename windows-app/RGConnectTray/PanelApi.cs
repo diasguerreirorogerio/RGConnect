@@ -153,7 +153,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -161,7 +161,7 @@ namespace RGConnectTray
             var body = new Dictionary<string, object>();
             body["ip"] = ip;
             var d = Call("POST", panelUrl.TrimEnd('/') + "/api/app/wake", body);
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest") };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d) };
         }
 
         /// <summary>
@@ -174,6 +174,14 @@ namespace RGConnectTray
             body["ip"] = ip;
             body["text"] = HelpDesk.Clean(text, HelpDesk.MaxChars);
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/help", body);
+        }
+
+        /// <summary>Conta ao painel o que aconteceu com o reinício: "adiado" ou "reiniciando".</summary>
+        public static void ReportReboot(string panelUrl, string ip, long id, string ev)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip; body["id"] = id; body["event"] = ev;
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/reboot", body);
         }
 
         /// <summary>Manda ao painel o resultado do teste de velocidade da internet (Mbps; -1 = não mediu).</summary>

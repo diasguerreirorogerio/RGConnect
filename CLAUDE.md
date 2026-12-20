@@ -76,6 +76,7 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 - App 1.12 (certificados digitais A1 no inventário): a interpretação do certificado tem teste; a leitura do repositório do Windows (`X509Store`) não foi exercitada num Windows real.
 - App 1.13 (qualidade da conexão): a interpretação do `tailscale netcheck --format=json` tem teste com o formato da documentação; o comando num Windows real e com o DERP embutido do Headscale não foi exercitado. O gráfico não foi aberto no navegador.
 - App 1.14 (teste de velocidade): medido no Linux (Mono) contra um servidor HTTP local; o servidor da Cloudflare de verdade, um Windows real e o consumo de dados numa internet 4G não foram exercitados.
+- App 1.15 (reiniciar pelo painel): a conversa com o painel e a janela (Xvfb, com tamanho fixo porque o AutoSize do Mono cortava os botões) foram testadas no Linux; o `shutdown /r` num Windows real, a janela por cima das outras e o comportamento com a sessão bloqueada não foram exercitados.
 - O exe não é assinado digitalmente (o Windows pode avisar na primeira execução).
 - Windows 7 e 8 não são suportados (o Tailscale atual exige Windows 10+); o app avisa e sai. A leitura da versão pelo registro não foi exercitada num Windows real.
 - Funcionalidades que só funcionam no Windows (registro, firewall, porta 3389 em "Verificar esta máquina") têm a lógica testada, mas a leitura em si não.

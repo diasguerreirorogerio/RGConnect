@@ -225,6 +225,23 @@ export function openDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS speed_tests_net ON speed_tests (network, at);
 
+    -- Pedidos de reinício pelo painel (agora ou marcado). status: pendente, reiniciando, cancelado, substituido, vencido, sem_resposta.
+    CREATE TABLE IF NOT EXISTS reboot_requests (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id       TEXT NOT NULL,
+      node_name     TEXT NOT NULL DEFAULT '',
+      network       TEXT NOT NULL DEFAULT '',
+      ip            TEXT NOT NULL,
+      requested_by  TEXT NOT NULL DEFAULT '',
+      created_at    TEXT NOT NULL,
+      run_at        TEXT NOT NULL,
+      delivered_at  TEXT,
+      rebooting_at  TEXT,
+      postponed     INTEGER NOT NULL DEFAULT 0,
+      status        TEXT NOT NULL DEFAULT 'pendente'
+    );
+    CREATE INDEX IF NOT EXISTS reboot_requests_open ON reboot_requests (status, ip);
+
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,
       data        TEXT NOT NULL,
