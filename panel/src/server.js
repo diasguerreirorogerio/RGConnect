@@ -28,6 +28,7 @@ import { createScreenshots, ShotError } from './screenshots.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
+import { createAccessReasons, cleanReason, ReasonError } from './access-reasons.js';
 import { createMachineAlerts, diskProblems, healthProblems, certProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
@@ -72,6 +73,8 @@ export function createApp(opts = {}) {
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
   const notes = createNotes(db);
+  // motivo de cada acesso aberto pelo painel (registro e relatório mensal)
+  const accessReasons = createAccessReasons(db, { now: opts.now || Date.now });
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs, now: opts.now });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
@@ -507,7 +510,7 @@ export function createApp(opts = {}) {
   ];
   const CLIENT_ROUTES = [
     ...NO_2FA_ROUTES, ['GET', '/me/recovery-codes'], ['POST', '/me/recovery-codes'],
-    ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/],
+    ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/], ['GET', '/access-reasons'],
     ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'], ['GET', '/availability'], ['GET', '/availability.csv'],
     ['GET', /^\/networks\/\d+\/report$/], ['GET', /^\/networks\/\d+\/quality$/],
   ];
@@ -889,9 +892,23 @@ export function createApp(opts = {}) {
     res.json(r);
   }));
 
+  // Motivos já usados por esta pessoa e sugestões, para a caixa "Motivo do acesso".
+  admin.get('/access-reasons', (req, res) => {
+    res.json({ suggestions: accessReasons.suggestions(req.admin.username), required: req.admin.role !== 'cliente' });
+  });
+
+  // Área de Trabalho Remota: a equipe informa o motivo (?motivo=...), que vai para o registro e para o relatório mensal da loja.
+  // A conta cliente acessa as próprias máquinas sem precisar de motivo.
   admin.get('/members/:nodeId/rdp', wrap(async (req, res) => {
+    let reason;
+    try { reason = cleanReason(req.query.motivo === undefined ? undefined : String(req.query.motivo)); } catch (e) {
+      if (e instanceof ReasonError) throw new UserError(e.message, e.status);
+      throw e;
+    }
+    if (!reason && req.admin.role !== 'cliente') throw new UserError('Informe o motivo do acesso.', 400);
     const f = await svc.rdpFile(req.params.nodeId, { networks: req.scope });
-    log(req, 'rdp_download', { node: req.params.nodeId, name: f.filename.replace(/\.rdp$/, '') });
+    accessReasons.record({ actor: req.admin.username, kind: 'rdp', nodeId: req.params.nodeId, nodeName: f.name, network: f.network, reason });
+    log(req, 'rdp_download', { node: req.params.nodeId, name: f.name, ...(reason ? { motivo: reason } : {}) });
     res.type('application/x-rdp')
       .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
       .send(f.content);

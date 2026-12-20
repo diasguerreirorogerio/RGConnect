@@ -1,11 +1,13 @@
 // Relatório mensal por loja: uma página para imprimir ou salvar em PDF e mandar ao cliente.
 //
 // Junta, para uma rede e um mês (horário de Brasília): a disponibilidade de cada máquina (a mesma conta da tela Disponibilidade),
-// os pedidos de ajuda do mês e as conexões que chegaram às máquinas da loja (informadas pelo app, autodeclaradas).
+// os pedidos de ajuda do mês, os acessos abertos pelo painel com o motivo informado pela equipe e as conexões que chegaram às
+// máquinas da loja (informadas pelo app, autodeclaradas).
 // A equipe vê o detalhe; a conta cliente vê só as próprias redes, com os números dos pedidos de ajuda e das conexões, sem o texto
-// dos pedidos nem os nomes de quem conectou.
+// dos pedidos nem os nomes de quem conectou. Dos acessos com motivo, o cliente vê quando, a máquina e o motivo, sem o nome de quem acessou.
 import { availabilityReport, monthRange } from './availability.js';
 import { sqlTime, isoTime } from './sessions-log.js';
+import { createAccessReasons } from './access-reasons.js';
 
 const MAX_ITEMS = 200;
 
@@ -43,6 +45,13 @@ export function monthlyReport(db, { network, nodes, month, nowMs = Date.now(), s
     }));
   }
 
+  // acessos abertos pelo painel (Área de Trabalho Remota) com o motivo informado
+  const reasonRows = createAccessReasons(db).between(network.name, ...range);
+  const reasons = {
+    count: reasonRows.length,
+    items: reasonRows.slice(0, MAX_ITEMS).map((r) => ({ at: r.at, name: r.name, reason: r.reason, ...(staff ? { by: r.actor } : {}) })),
+  };
+
   return {
     month: av.month, from: av.from, to: av.to, complete: av.complete, historyStart: av.historyStart,
     generatedAt: new Date(nowMs).toISOString(), staff,
@@ -54,6 +63,7 @@ export function monthlyReport(db, { network, nodes, month, nowMs = Date.now(), s
       })),
     },
     help,
+    reasons,
     sessions,
   };
 }
