@@ -621,6 +621,18 @@ memória e há quanto tempo o Windows está ligado. Na lista de **Membros**, a m
 30 dias ou mais (reiniciar costuma resolver lentidão e atualizações pendentes). Número com mais de 15 minutos não aparece. É
 **autodeclarado**: só exibição, nunca decide acesso.
 
+### Qualidade da conexão por loja
+
+O botão **Conexão**, acima da lista de membros, mostra para cada máquina da loja, nas últimas 24 horas, 7 ou 30 dias:
+- um gráfico da **latência** até o servidor retransmissor mais próximo (ponto verde = conexão direta; laranja = **pelo relé** da VPS),
+  com a latência típica (mediana) e a pior (95%);
+- quanto do tempo as conexões passaram **pelo relé** (funciona, mas fica mais lento), e os selos **sem UDP** (a internet da loja bloqueia
+  UDP e tudo passa pelo relé) e **NAT difícil** (o roteador muda a porta a cada destino);
+- as **quedas** e o tempo offline, contados pelo próprio painel (os mesmos de Disponibilidade).
+
+A latência e o relé vêm do app 1.13 ou mais novo, que roda `tailscale netcheck` a cada 15 minutos e manda junto com CPU e memória
+(autodeclarado: só exibição). O painel guarda 31 dias. Contas cliente veem só as redes delas.
+
 ### Enviar arquivos para uma máquina
 
 A partir do app 1.7.0, o técnico manda um arquivo direto pela VPN, sem passar pelo painel: no app, clique com o botão direito na

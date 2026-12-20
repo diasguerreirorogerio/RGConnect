@@ -233,6 +233,50 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
   });
 
+  // ---------- qualidade da conexão da loja ----------
+  function spark(samples, maxMs) {
+    const pts = samples.filter((p) => p.ms !== null);
+    if (pts.length < 2) return pts.length ? `<span class="small">${esc(pts[0].ms)} ms</span>` : '';
+    const t0 = Date.parse(samples[0].at); const t1 = Date.parse(samples[samples.length - 1].at) || t0 + 1;
+    const W = 220; const H = 36; const top = Math.max(maxMs, 1);
+    const xy = (p) => [((Date.parse(p.at) - t0) / Math.max(t1 - t0, 1)) * (W - 4) + 2, H - 2 - (Math.min(p.ms, top) / top) * (H - 4)];
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${xy(p).map((n) => n.toFixed(1)).join(' ')}`).join(' ');
+    const dots = pts.map((p) => { const [x, y] = xy(p); return `<circle class="pt${p.relay ? ' relay' : ''}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.6"></circle>`; }).join('');
+    return `<svg class="q-spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="latência no período"><path class="line" d="${path}"></path>${dots}</svg>`;
+  }
+  async function loadQuality() {
+    showErr($('#qError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/networks/${current.id}/quality?days=${encodeURIComponent($('#qDays').value)}`); } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#qError'), e);
+      return;
+    }
+    const maxMs = Math.max(50, ...r.machines.flatMap((m) => m.samples.map((p) => p.ms || 0)));
+    const ms = (v) => (v === null || v === undefined ? '' : `${v} ms`);
+    $('#qRows').innerHTML = r.machines.map((m) => `<tr>
+      <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>${m.udp === false ? '<br><span class="badge warn" title="A internet desta loja bloqueia UDP: tudo passa pelo relé da VPS">sem UDP</span>' : ''}${m.hardNat ? '<br><span class="badge" title="O roteador muda a porta a cada destino: conexão direta fica difícil">NAT difícil</span>' : ''}</td>
+      <td>${m.count ? spark(m.samples, maxMs) : '<span class="muted small">sem medição</span>'}</td>
+      <td class="small">${m.count ? `${esc(ms(m.medianMs))} / ${esc(ms(m.p95Ms))}` : ''}</td>
+      <td class="small">${m.relayPct === null ? '' : `${m.relayPct >= 50 ? '<span class="badge warn">' : ''}${esc(m.relayPct)}%${m.relayPct >= 50 ? '</span>' : ''}`}</td>
+      <td>${esc(m.drops)}</td>
+      <td class="small">${m.offlineMs === null ? 'sem medição' : esc(fmtOffline(m.offlineMs))}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">Nenhuma máquina nesta rede.</td></tr>';
+  }
+  const fmtOffline = (msv) => {
+    const m = Math.round(msv / 60e3);
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} dias e ${h % 24} h`;
+  };
+  $('#btnQuality').addEventListener('click', () => {
+    if (!current) return;
+    $('#qName').textContent = current.displayName;
+    $('#qRows').innerHTML = '';
+    $('#dlgQuality').showModal();
+    loadQuality();
+  });
+  $('#qDays').addEventListener('change', loadQuality);
+
   // ---------- mensagem para a tela da máquina ----------
   let msgNode = null;
   // para quem vai: 'node' (uma máquina), 'net' (todas as máquinas da rede aberta) ou 'all' (todas as lojas, só administrador)

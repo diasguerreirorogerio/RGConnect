@@ -2,6 +2,7 @@
 // acesso. Só aparece na tela enquanto é recente (15 minutos); máquina desligada ou app antigo simplesmente não mostra.
 
 import { sqlTime, isoTime } from './sessions-log.js';
+import { cleanNet, recordSample } from './conn-quality.js';
 
 export const METRICS_FRESH_MS = 15 * 60e3;
 const METRICS_MAX_AGE_MS = 7 * 86400e3;
@@ -28,6 +29,9 @@ export function createMetrics({ db, hs, now = () => Date.now() }) {
     if (!m || !IPV4_RE.test(String(ip || ''))) return false;
     const nodes = await hs.listNodes();
     if (!nodes.some((x) => (x.ipAddresses || []).includes(String(ip)))) return false;
+    // qualidade da conexão (app 1.13+), a cada 15 minutos
+    const net = cleanNet(raw.net);
+    if (net) recordSample(db, ip, net, now());
     db.prepare(`INSERT INTO app_metrics (ip, cpu, mem, uptime_s, reported_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(ip) DO UPDATE SET cpu = excluded.cpu, mem = excluded.mem, uptime_s = excluded.uptime_s, reported_at = excluded.reported_at`)
       .run(String(ip), m.cpu, m.mem, m.uptimeS, sqlTime(now()));
