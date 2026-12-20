@@ -114,6 +114,10 @@ export function openDb(dataDir) {
     // avisos da loja pausados até esta hora (UTC, 'YYYY-MM-DD HH:MM:SS'); '' = não pausados (veja alert-pause.js)
     db.exec("ALTER TABLE networks ADD COLUMN alerts_paused_until TEXT NOT NULL DEFAULT ''");
   }
+  if (!cols.includes('report_emails')) {
+    // e-mails que recebem o relatório mensal desta rede (separados por vírgula; '' = nenhum). Veja report-email.js
+    db.exec("ALTER TABLE networks ADD COLUMN report_emails TEXT NOT NULL DEFAULT ''");
+  }
   const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
   if (!reqCols.includes('auth_id')) {
     // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular
