@@ -6,6 +6,8 @@ using System.Linq;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace RGConnectTray
@@ -13,6 +15,8 @@ namespace RGConnectTray
     public class InvDisk { public string Name = ""; public long TotalMb; public long FreeMb; }
     public class InvNic { public string Mac = ""; public string LanIp = ""; public string Name = ""; public bool Wireless; }
     public class InvProgram { public string Name = ""; public string Version = ""; }
+    /// <summary>Certificado digital ICP-Brasil (A1) instalado no Windows: só nome, CNPJ/CPF, validade e impressão digital.</summary>
+    public class InvCert { public string Name = ""; public string Doc = ""; public DateTime NotAfterUtc; public string Thumb = ""; }
 
     /// <summary>O que o app informa ao painel sobre esta máquina (a cada 6 horas). Só exibição e o MAC do Wake-on-LAN.</summary>
     public class MachineInventory
@@ -27,6 +31,7 @@ namespace RGConnectTray
         public List<InvDisk> Disks = new List<InvDisk>();
         public List<InvNic> Nics = new List<InvNic>();
         public List<InvProgram> Programs = new List<InvProgram>();
+        public List<InvCert> Certs = new List<InvCert>();
 
         public Dictionary<string, object> ToPayload()
         {
@@ -36,6 +41,9 @@ namespace RGConnectTray
             d["disks"] = Disks.Select(x => (object)new Dictionary<string, object> { { "name", x.Name }, { "totalMb", x.TotalMb }, { "freeMb", x.FreeMb } }).ToList();
             d["nics"] = Nics.Select(x => (object)new Dictionary<string, object> { { "mac", x.Mac }, { "lanIp", x.LanIp }, { "name", x.Name }, { "wireless", x.Wireless } }).ToList();
             d["programs"] = Programs.Select(x => (object)new Dictionary<string, object> { { "name", x.Name }, { "version", x.Version } }).ToList();
+            // app 1.12+: certificados digitais (o painel avisa 30 dias antes de vencer)
+            d["certs"] = Certs.Select(x => (object)new Dictionary<string, object> {
+                { "name", x.Name }, { "doc", x.Doc }, { "notAfter", x.NotAfterUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) }, { "thumb", x.Thumb } }).ToList();
             return d;
         }
     }
@@ -44,6 +52,7 @@ namespace RGConnectTray
     public static class Inventory
     {
         public const int MaxPrograms = 400;
+        public const int MaxCerts = 20;
 
         public static MachineInventory Collect()
         {
@@ -55,6 +64,7 @@ namespace RGConnectTray
             Try(() => { inv.Disks = ReadDisks(); });
             Try(() => { inv.Nics = ReadNics(); });
             Try(() => { inv.Programs = CleanPrograms(ReadPrograms()); });
+            Try(() => { inv.Certs = ReadCerts(); });
             return inv;
         }
 
@@ -216,6 +226,56 @@ namespace RGConnectTray
                 finally { root.Dispose(); }
             }
             return list;
+        }
+
+        static readonly Regex CnRe = new Regex(@"(?:^|,\s*)CN=(?:""(?<q>[^""]*)""|(?<v>[^,]*))", RegexOptions.IgnoreCase);
+        static readonly Regex DocRe = new Regex(@"^(?<nome>.*?)\s*:\s*(?<doc>\d{14}|\d{11})\s*$");
+
+        /// <summary>
+        /// Interpreta um certificado do Windows. Devolve null se não for ICP-Brasil (emissor ou titular citam ICP-Brasil, ou o nome
+        /// termina em ":CNPJ"/":CPF", como nos e-CNPJ e e-CPF). Ex.: "CN=PADARIA BOM PAO LTDA:12345678000199, OU=..., O=ICP-Brasil".
+        /// </summary>
+        public static InvCert ParseIcp(string subject, string issuer, DateTime notAfterUtc, string thumb)
+        {
+            subject = subject ?? ""; issuer = issuer ?? "";
+            var m = CnRe.Match(subject);
+            var cn = m.Success ? (m.Groups["q"].Success ? m.Groups["q"].Value : m.Groups["v"].Value).Trim() : "";
+            var d = DocRe.Match(cn);
+            var icp = issuer.IndexOf("ICP-Brasil", StringComparison.OrdinalIgnoreCase) >= 0 || subject.IndexOf("ICP-Brasil", StringComparison.OrdinalIgnoreCase) >= 0 || d.Success;
+            var t = Regex.Replace(thumb ?? "", "[^0-9A-Fa-f]", "").ToUpperInvariant();
+            if (!icp || t.Length != 40) return null;
+            var name = d.Success ? d.Groups["nome"].Value.Trim() : cn;
+            if (name.Length > 120) name = name.Substring(0, 120);
+            return new InvCert { Name = name, Doc = d.Success ? d.Groups["doc"].Value : "", NotAfterUtc = notAfterUtc.ToUniversalTime(), Thumb = t };
+        }
+
+        /// <summary>Certificados com chave privada nos repositórios "Pessoal" do usuário e da máquina, sem repetir, os que vencem antes primeiro.</summary>
+        public static List<InvCert> ReadCerts()
+        {
+            var list = new List<InvCert>();
+            var seen = new HashSet<string>();
+            foreach (var loc in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
+            {
+                X509Store store = null;
+                try
+                {
+                    store = new X509Store(StoreName.My, loc);
+                    store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+                    foreach (var c in store.Certificates)
+                    {
+                        try
+                        {
+                            if (!c.HasPrivateKey) continue;
+                            var ic = ParseIcp(c.Subject, c.Issuer, c.NotAfter, c.Thumbprint);
+                            if (ic != null && seen.Add(ic.Thumb)) list.Add(ic);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                catch (Exception) { }
+                finally { if (store != null) store.Close(); }
+            }
+            return list.OrderBy(x => x.NotAfterUtc).Take(MaxCerts).ToList();
         }
 
         /// <summary>Sem nome vazio, sem repetidos (sem diferenciar maiúsculas), sem "Update for"/"KB", em ordem, no máximo 400.</summary>
