@@ -633,6 +633,19 @@ O botão **Conexão**, acima da lista de membros, mostra para cada máquina da l
 A latência e o relé vêm do app 1.13 ou mais novo, que roda `tailscale netcheck` a cada 15 minutos e manda junto com CPU e memória
 (autodeclarado: só exibição). O painel guarda 31 dias. Contas cliente veem só as redes delas.
 
+### Teste de velocidade da internet da loja
+
+Em **Configurar** a rede, marque **Testar a velocidade da internet de madrugada**. Uma vez por dia, entre 2h e 5h (Brasília, num minuto
+fixo para cada loja, para não testarem todas juntas), o painel pede a **uma** máquina da loja com o app 1.14 ou mais novo (a de menor IP
+entre as ligadas) que meça a internet: ela baixa até 25 MB e envia 10 MB a um servidor público de teste (`speed.cloudflare.com`), com
+limite de 30 segundos em cada sentido, e manda o resultado. Isso gasta uns 35 MB por dia da internet da loja (cerca de 1 GB por mês):
+pense nisso em lojas com internet 4G limitada.
+
+O resultado aparece no diálogo **Conexão** (seção Velocidade da internet), com download, upload e a máquina que mediu. Se o download
+cair para **menos da metade do normal** da loja (mediana dos últimos 7 testes, com pelo menos 3), sai um aviso (Telegram, WhatsApp e
+e-mail, nas redes marcadas com "Avisar"). O botão **Testar velocidade agora** (equipe) pede um teste fora do horário, mesmo com o teste
+diário desligado; a máquina escolhida recebe o pedido em até 1 minuto. O painel guarda 90 dias. Autodeclarado: só exibe e avisa.
+
 ### Enviar arquivos para uma máquina
 
 A partir do app 1.7.0, o técnico manda um arquivo direto pela VPN, sem passar pelo painel: no app, clique com o botão direito na

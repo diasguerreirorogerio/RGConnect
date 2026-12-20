@@ -231,6 +231,7 @@
       <label class="check"><input id="nfJoin" type="checkbox" checked> Aceitando novos membros</label>
       <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
       <label class="check"><input id="nfNotify" type="checkbox"> Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline, com disco quase cheio ou com problema</label>
+      <label class="check" title="Uma máquina da loja com o app 1.14+ mede download e upload (uns 35 MB por dia, num servidor público de teste). Avisa se o download cair para menos da metade do normal."><input id="nfSpeed" type="checkbox"> Testar a velocidade da internet de madrugada (entre 2h e 5h) e avisar se cair muito</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
       <label>Portas liberadas nesta rede (vazio = todas)
         <input id="nfPorts" placeholder="ex.: 3389, 5432, udp:53, 8000-8010" autocomplete="off" spellcheck="false">
@@ -515,6 +516,13 @@
         <tbody id="qRows"></tbody>
       </table></div>
       <p class="muted small"><span class="q-dot"></span> direto &nbsp; <span class="q-dot relay"></span> pelo relé. Linhas sem gráfico: máquina sem o app 1.13.</p>
+      <h3>Velocidade da internet</h3>
+      <p id="qSpeedInfo" class="muted small"></p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Download</th><th>Upload</th><th>Medido em</th></tr></thead>
+        <tbody id="qSpeed"></tbody>
+      </table></div>
+      <div class="actions"><button type="button" id="btnSpeedNow" class="small secondary staff-only">Testar velocidade agora</button></div>
       <div id="qError" class="error hidden"></div>
       <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
     </form>

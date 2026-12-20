@@ -153,7 +153,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -161,7 +161,7 @@ namespace RGConnectTray
             var body = new Dictionary<string, object>();
             body["ip"] = ip;
             var d = Call("POST", panelUrl.TrimEnd('/') + "/api/app/wake", body);
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d) };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest") };
         }
 
         /// <summary>
@@ -174,6 +174,16 @@ namespace RGConnectTray
             body["ip"] = ip;
             body["text"] = HelpDesk.Clean(text, HelpDesk.MaxChars);
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/help", body);
+        }
+
+        /// <summary>Manda ao painel o resultado do teste de velocidade da internet (Mbps; -1 = não mediu).</summary>
+        public static void ReportSpeed(string panelUrl, string ip, SpeedResult r)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            if (r.DownMbps >= 0) body["down"] = r.DownMbps;
+            if (r.UpMbps >= 0) body["up"] = r.UpMbps;
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/speed", body);
         }
 
         /// <summary>Manda ao painel o resultado dos testes dos aparelhos da rede local (informado pelo app).</summary>

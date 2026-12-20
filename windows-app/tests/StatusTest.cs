@@ -548,6 +548,46 @@ static class StatusTest
             http.Stop();
         }
 
+        // ---------- teste de velocidade (1.14.0) ----------
+        {
+            Check(SpeedTest.Mbps(25000000, 2.0) == 100.0 && SpeedTest.Mbps(1250000, 1.0) == 10.0, "Mbps: bytes x 8 / segundos");
+            Check(SpeedTest.Mbps(0, 1) == -1 && SpeedTest.Mbps(100, 0) == -1, "sem dados ou sem tempo: sem medida");
+            Check(Json.Bool(Json.Parse("{\"speedTest\":true}"), "speedTest") && !Json.Bool(Json.Parse("{\"ok\":true}"), "speedTest"), "pedido de teste na consulta (painel antigo: sem pedido)");
+            // servidor de teste simulado: download de 2 MB e upload; o resultado vai para /api/app/speed
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            long subiu = 0; string relatado = null;
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    var c = http.GetContext();
+                    byte[] b;
+                    if (c.Request.Url.AbsolutePath == "/down") b = new byte[2000000];
+                    else if (c.Request.Url.AbsolutePath == "/up") { var buf = new byte[65536]; int n; while ((n = c.Request.InputStream.Read(buf, 0, buf.Length)) > 0) subiu += n; b = new byte[0]; }
+                    else { using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) relatado = sr.ReadToEnd(); b = System.Text.Encoding.UTF8.GetBytes("{\"ok\":true}"); }
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            var vel = SpeedTest.Run("http://127.0.0.1:" + porta + "/down", "http://127.0.0.1:" + porta + "/up");
+            Check(vel.DownMbps > 0 && vel.UpMbps > 0, "mediu download e upload: " + vel.DownMbps + " / " + vel.UpMbps);
+            Check(subiu == SpeedTest.UpBytes, "enviou os 10 MB: " + subiu);
+            PanelApi.ReportSpeed("http://127.0.0.1:" + porta, "100.64.0.5", new SpeedResult { DownMbps = 95.4, UpMbps = -1 });
+            Check(relatado == "{\"ip\":\"100.64.0.5\",\"down\":95.4}", "resultado chega ao painel sem o que não mediu: " + relatado);
+            t.Join(3000);
+            http.Stop();
+            Check(SpeedTest.Download("http://127.0.0.1:1/nada", 1000, 2000) == -1, "servidor fora do ar: sem medida, sem erro");
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));
