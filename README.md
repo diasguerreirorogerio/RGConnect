@@ -374,8 +374,9 @@ Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma 
 
 O botão **Tela** (administradores e técnicos, máquinas online) abre a Área de Trabalho Remota numa aba do navegador, sem baixar `.rdp` e
 sem estar na rede de suporte: quem faz a conexão RDP é o **Apache Guacamole**, rodando no próprio VPS. O Guacamole pede o usuário e a
-senha do Windows na tela; o painel não guarda nenhuma senha. A cada clique, o painel gera um pacote **de uso único que vale 1 minuto**,
-assinado e criptografado com `GUACAMOLE_JSON_KEY`, só para aquela máquina. Contas cliente não têm o botão. Cada abertura vai para o registro
+senha do Windows na tela; o painel não guarda nenhuma senha. A cada clique, o painel gera um **link de uso único, só para quem clicou,
+que vale 1 minuto**; ele leva ao Guacamole com um pacote assinado e criptografado com `GUACAMOLE_JSON_KEY`, só com aquela máquina, que
+também vence em 1 minuto (o Guacamole aceita o mesmo pacote mais de uma vez dentro desse minuto; o uso único é garantido pelo link do painel). Contas cliente não têm o botão. Cada abertura vai para o registro
 de atividades (`remote_open`, com quem abriu e qual máquina); a duração aparece no **registro de sessões** da máquina quando o app dela
 informa as conexões (1.5+). Não há gravação de vídeo.
 

@@ -1,5 +1,6 @@
 // Integração com um Apache Guacamole DE VERDADE (contêiner no CI, mesma versão do docker-compose): o pacote que o painel gera
-// para "Ver a tela pelo navegador" precisa ser aceito pela extensão JSON auth, valer uma vez só e vencer.
+// para "Ver a tela pelo navegador" precisa ser aceito pela extensão JSON auth e vencer. (O Guacamole aceita o mesmo pacote mais de
+// uma vez enquanto vale: o uso único é do link do painel, coberto em test/tela-navegador.test.js.)
 //
 // Só roda com GUAC_TEST_URL (ex.: http://127.0.0.1:8085/guacamole) e GUAC_TEST_KEY (a mesma JSON_SECRET_KEY do contêiner).
 // Sem guacd não há conexão RDP de verdade: o teste confere o login, não a tela.
@@ -33,12 +34,6 @@ describe('Guacamole real', { skip }, () => {
     const conns = await fetch(`${URL_}/api/session/data/${r.json.dataSource}/connections`, { headers: { 'Guacamole-Token': r.json.authToken } }).then((x) => x.json());
     assert.deepEqual(Object.values(conns).map((c) => c.name), ['caixa01']);
     assert.equal(Object.values(conns)[0].protocol, 'rdp');
-  });
-
-  test('o mesmo pacote não abre duas vezes', async () => {
-    const data = dataOf(remoteLink(cfg, { actor: 'tec', ip: '100.64.0.6', name: 'caixa02' }).url);
-    assert.equal((await login(data)).status, 200);
-    assert.notEqual((await login(data)).status, 200, 'segunda vez recusada');
   });
 
   test('pacote vencido ou com outra chave é recusado', async () => {

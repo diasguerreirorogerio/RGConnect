@@ -24,7 +24,7 @@ import { createMetrics } from './metrics.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
-import { guacConfig, remoteLink, RemoteError } from './remote-desktop.js';
+import { guacConfig, remoteLink, RemoteError, GUAC_LINK_MS } from './remote-desktop.js';
 import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
@@ -71,6 +71,7 @@ export function createApp(opts = {}) {
   const notes = createNotes(db);
   // ver a tela pelo navegador (Guacamole no VPS): só com GUACAMOLE_JSON_KEY no .env
   const guac = guacConfig(env);
+  const remoteLinks = new Map();   // link de uso único -> { url do Guacamole, quem pediu, validade }
   if (guac.problem && !opts.quiet) console.error(`Tela pelo navegador desligada: ${guac.problem}.`);
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs });
@@ -840,14 +841,29 @@ export function createApp(opts = {}) {
     const name = node.givenName || node.name;
     if (!ip) throw new UserError('A máquina não tem IP na rede.', 404);
     if (!node.online) throw new UserError('A máquina está offline: ligue-a (ou use Ligar) e tente de novo.', 409);
+    const t = opts.now ? opts.now() : Date.now();
     let r;
-    try { r = remoteLink(guac, { actor: req.admin.username, ip, name, nowMs: opts.now ? opts.now() : Date.now() }); } catch (e) {
+    try { r = remoteLink(guac, { actor: req.admin.username, ip, name, nowMs: t }); } catch (e) {
       if (e instanceof RemoteError) throw new UserError(e.message, e.status);
       throw e;
     }
+    // O Guacamole aceita o mesmo pacote mais de uma vez enquanto ele vale (1 minuto): por isso o painel entrega um link próprio, de
+    // uso único e só para quem pediu, que redireciona para o Guacamole.
+    for (const [k, v] of remoteLinks) if (v.exp < t) remoteLinks.delete(k);
+    const nonce = crypto.randomBytes(18).toString('base64url');
+    remoteLinks.set(nonce, { url: r.url, actor: req.admin.username, exp: t + GUAC_LINK_MS });
     log(req, 'remote_open', { node: req.params.nodeId, name, network: node.user?.name || '' });
-    res.json(r);
+    res.json({ url: `/api/admin/remote/${nonce}`, expires: r.expires });
   }));
+  admin.get('/remote/:nonce', (req, res) => {
+    const v = remoteLinks.get(String(req.params.nonce));
+    remoteLinks.delete(String(req.params.nonce));
+    const t = opts.now ? opts.now() : Date.now();
+    if (!v || v.exp < t || v.actor !== req.admin.username) {
+      return res.status(410).type('text/plain; charset=utf-8').send('Este link já foi usado ou venceu. Volte ao painel e clique em Tela de novo.');
+    }
+    res.redirect(302, v.url);
+  });
   admin.get('/members/:nodeId/routes', wrap(async (req, res) => res.json(await svc.memberRoutes(req.params.nodeId))));
   admin.post('/members/:nodeId/routes', adminOnly, wrap(async (req, res) => {
     const r = await svc.addSubnet(req.params.nodeId, req.body || {});

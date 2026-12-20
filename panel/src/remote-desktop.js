@@ -1,7 +1,8 @@
 // Ver a tela pelo navegador: Área de Trabalho Remota (RDP) aberta numa aba, pelo Apache Guacamole que roda no VPS.
 //
-// O painel não guarda senha nenhuma: gera, para quem pediu, um pacote de uso único que vale 1 minuto, assinado (HMAC-SHA256) e
-// criptografado (AES-128-CBC) com a chave GUACAMOLE_JSON_KEY, no formato da extensão "JSON auth" do Guacamole. O Guacamole abre a
+// O painel não guarda senha nenhuma: gera, para quem pediu, um pacote que vale 1 minuto, assinado (HMAC-SHA256) e criptografado
+// (AES-128-CBC) com a chave GUACAMOLE_JSON_KEY, no formato da extensão "JSON auth" do Guacamole. O Guacamole aceita o mesmo pacote
+// mais de uma vez enquanto ele vale; por isso quem recebe o pacote é um link do painel de uso único (veja server.js). O Guacamole abre a
 // conexão RDP com o IP da máquina na VPN e pede o usuário e a senha do Windows na tela. Para alcançar as lojas, o VPS precisa
 // estar na rede de suporte pelo Tailscale (veja o README).
 //

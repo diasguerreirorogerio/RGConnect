@@ -67,7 +67,12 @@ async function cenario(env = { GUACAMOLE_JSON_KEY: CHAVE }) {
   const entra = async (u) => {
     const res = await fetch(`${s.base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: SENHA_CONTA }) });
     const cookie = res.headers.get('set-cookie').split(';')[0];
-    return async (m, u2) => { const r = await fetch(s.base + u2, { method: m, headers: { Cookie: cookie, 'X-RGConnect': '1' } }); return { status: r.status, data: await r.json() }; };
+    return async (m, u2) => {
+      const r = await fetch(s.base + u2, { method: m, redirect: 'manual', headers: { Cookie: cookie, 'X-RGConnect': '1' } });
+      const text = await r.text();
+      let data; try { data = JSON.parse(text); } catch { data = text; }
+      return { status: r.status, data, location: r.headers.get('location') };
+    };
   };
   return { s, node, tec: await entra('tec'), cli: await entra('cli') };
 }
@@ -78,18 +83,40 @@ test('pelas rotas: técnico abre; cliente não; máquina offline não; tudo no r
     assert.equal((await tec('GET', '/api/admin/remote-desktop')).data.enabled, true);
     const r = await tec('POST', `/api/admin/members/${node.id}/remote`);
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.match(r.data.url, /^http:\/\/vpn\.x\/guacamole\/\?data=/);
-    assert.equal(openGuacData(new URL(r.data.url).searchParams.get('data'), Buffer.from(CHAVE, 'hex')).data.username, 'rgconnect-tec');
+    assert.match(r.data.url, /^\/api\/admin\/remote\/[A-Za-z0-9_-]{20,}$/, 'link do painel, não o pacote');
+    // outra pessoa não usa o link de quem pediu (e o link continua valendo para quem pediu)
+    assert.equal((await s.req('GET', r.data.url)).status, 410);
+    const r2 = await tec('POST', `/api/admin/members/${node.id}/remote`);
+    const ida = await tec('GET', r2.data.url);
+    assert.equal(ida.status, 302);
+    assert.match(ida.location, /^http:\/\/vpn\.x\/guacamole\/\?data=/);
+    assert.equal(openGuacData(new URL(ida.location).searchParams.get('data'), Buffer.from(CHAVE, 'hex')).data.username, 'rgconnect-tec');
+    assert.equal((await tec('GET', r2.data.url)).status, 410, 'uso único');
+    assert.equal((await tec('GET', r.data.url)).status, 410, 'o primeiro foi gasto quando outra pessoa tentou');
     assert.equal((await cli('POST', `/api/admin/members/${node.id}/remote`)).status, 403);
     assert.equal((await cli('GET', '/api/admin/remote-desktop')).status, 403);
     node.online = false;
     assert.equal((await tec('POST', `/api/admin/members/${node.id}/remote`)).status, 409);
     assert.equal((await tec('POST', '/api/admin/members/999/remote')).status, 404);
     const audit = (await s.req('GET', '/api/admin/audit')).data.filter((x) => x.action === 'remote_open');
-    assert.equal(audit.length, 1);
+    assert.equal(audit.length, 2);
     assert.equal(audit[0].actor, 'tec');
     assert.match(audit[0].detail, /caixa01/);
     assert.doesNotMatch(JSON.stringify(audit), /data=/, 'o pacote não vai para o registro');
+  } finally { await s.close(); }
+});
+
+test('o link do painel vence em 1 minuto', async () => {
+  let agora = Date.parse('2026-12-20T19:00:00Z');
+  const s = await startServer({ GUACAMOLE_JSON_KEY: CHAVE }, { now: () => agora });
+  try {
+    await s.login();
+    await s.req('POST', '/api/admin/networks', { name: 'loja', password: SENHA });
+    const j = (await s.req('POST', '/api/join', { network: 'loja', password: SENHA, hostname: 'caixa01' }, { admin: false })).data;
+    const node = s.hs._registerWithKey(j.authKey, 'caixa01');
+    const r = await s.req('POST', `/api/admin/members/${node.id}/remote`);
+    agora += 61e3;
+    assert.equal((await s.req('GET', r.data.url)).status, 410);
   } finally { await s.close(); }
 });
 
