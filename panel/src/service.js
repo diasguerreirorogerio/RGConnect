@@ -553,7 +553,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       'autoreconnection enabled:i:1',
       `alternate full address:s:${m.ipv4}`,
     ];
-    return { filename: `${m.name}.rdp`, content: lines.join('\r\n') + '\r\n' };
+    return { filename: `${m.name}.rdp`, content: lines.join('\r\n') + '\r\n', name: m.name, network: node.user?.name || '' };
   }
 
   async function renameMember(nodeId, newName) {
