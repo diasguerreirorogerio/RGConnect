@@ -199,6 +199,19 @@ export function openDb(dataDir) {
       reported_at TEXT NOT NULL
     );
 
+    -- Qualidade da conexão informada pelo app (1.13.0+), a cada 15 minutos: latência até o retransmissor mais próximo, UDP,
+    -- NAT difícil e conexões ativas diretas ou pelo relé. Autodeclarado: só exibição. Guarda 31 dias.
+    CREATE TABLE IF NOT EXISTS conn_samples (
+      ip            TEXT NOT NULL,
+      at            TEXT NOT NULL,
+      derp_ms       INTEGER,
+      udp           INTEGER NOT NULL DEFAULT 1,
+      hard_nat      INTEGER NOT NULL DEFAULT 0,
+      direct_peers  INTEGER NOT NULL DEFAULT 0,
+      relay_peers   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS conn_samples_ip ON conn_samples (ip, at);
+
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,
       data        TEXT NOT NULL,

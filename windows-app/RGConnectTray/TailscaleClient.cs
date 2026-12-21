@@ -372,6 +372,14 @@ namespace RGConnectTray
             return Run(ExePath, "up", 30000);
         }
 
+        /// <summary>Testa o caminho até os servidores retransmissores (não precisa de administrador; leva alguns segundos).</summary>
+        public static NetQuality Netcheck()
+        {
+            if (ExePath == null) return null;
+            var r = Run(ExePath, "netcheck --format=json", 20000);
+            return NetQuality.ParseNetcheck(r.Output);
+        }
+
         /// <summary>Mede a latência até uma máquina da rede (não precisa de administrador).</summary>
         public static PingResult Ping(string ip)
         {

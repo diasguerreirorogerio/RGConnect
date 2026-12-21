@@ -588,6 +588,24 @@ static class StatusTest
         Check(Metrics.CpuPercent(new CpuSample(100, 1000, 500), new CpuSample(500, 1800, 700)) == 60, "CPU: 600 de 1000 ocupados = 60% (o kernel inclui o ocioso)");
         Check(Metrics.CpuPercent(new CpuSample(0, 0, 0), new CpuSample(1000, 1000, 0)) == 0, "CPU parada = 0%");
         Check(Metrics.CpuPercent(new CpuSample(5, 5, 5), new CpuSample(5, 5, 5)) == -1, "sem intervalo: sem medida");
+
+        // ---------- qualidade da conexão (1.13.0) ----------
+        var nc = NetQuality.ParseNetcheck("{\"UDP\":true,\"IPv4\":true,\"MappingVariesByDestIP\":false,\"PreferredDERP\":999,\"RegionLatency\":{\"999\":23456789,\"1\":150000000}}");
+        Check(nc != null && nc.Udp && !nc.HardNat && nc.DerpMs == 23, "netcheck: UDP, NAT e latência da região preferida em ms");
+        var ncRuim = NetQuality.ParseNetcheck("{\"UDP\":false,\"MappingVariesByDestIP\":true,\"PreferredDERP\":0}");
+        Check(ncRuim != null && !ncRuim.Udp && ncRuim.HardNat && ncRuim.DerpMs == -1, "netcheck sem região preferida: sem latência");
+        Check(NetQuality.ParseNetcheck("isto não é json") == null && NetQuality.ParseNetcheck("{}") == null, "saída estranha do netcheck: nada");
+        var stq = new Status();
+        stq.Peers.Add(new Peer { Online = true, Active = true, Direct = true });
+        stq.Peers.Add(new Peer { Online = true, Active = true, Direct = false, Relay = "sao" });
+        stq.Peers.Add(new Peer { Online = true, Active = false, Direct = false });
+        stq.Peers.Add(new Peer { Online = false, Active = true, Direct = true });
+        nc.CountPeers(stq);
+        Check(nc.DirectPeers == 1 && nc.RelayPeers == 1, "conta só as máquinas com tráfego agora");
+        var mq = new MachineMetrics { Cpu = 10, Net = nc };
+        var jq = Json.Serialize(mq.ToPayload());
+        Check(jq.Contains("\"net\":{") && jq.Contains("\"derpMs\":23") && jq.Contains("\"relay\":1"), "métricas levam a qualidade da conexão: " + jq);
+        Check(!Json.Serialize(new MachineMetrics { Cpu = 10 }.ToPayload()).Contains("net"), "sem netcheck nesta volta: sem o campo");
         Check(Metrics.CpuPercent(new CpuSample(900, 900, 900), new CpuSample(100, 100, 100)) == -1, "contador voltou: sem medida");
         var mt = new MachineMetrics { Cpu = 12, Mem = -1, UptimeS = 3600 }.ToPayload();
         Check(mt.Count == 2 && (int)mt["cpu"] == 12 && (long)mt["uptime"] == 3600 && !mt.ContainsKey("mem"), "métricas: só o que foi medido vai ao painel");

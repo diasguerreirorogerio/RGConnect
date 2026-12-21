@@ -161,6 +161,7 @@
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
                 <button id="btnMsgNet" class="secondary small staff-only" title="A mesma mensagem na tela de todas as máquinas desta rede">Mensagem para a loja</button>
+                <button id="btnQuality" class="secondary small" title="Latência, uso do relé da VPS e quedas de cada máquina desta loja">Conexão</button>
                 <button id="btnStale" class="secondary small admin-only">Limpar antigas</button>
                 <button id="btnRefresh" class="secondary small">Atualizar</button>
               </div>
@@ -499,6 +500,24 @@
     </form>
     <div id="my2faError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgQuality" style="max-width:860px">
+    <form method="dialog">
+      <h2>Qualidade da conexão: <span id="qName"></span></h2>
+      <label for="qDays" class="small">Período</label>
+      <select id="qDays"><option value="1">últimas 24 horas</option><option value="7" selected>últimos 7 dias</option><option value="30">últimos 30 dias</option></select>
+      <p class="muted small">Latência até o servidor retransmissor mais próximo, medida pelo app 1.13 ou mais novo a cada 15 minutos (informado pela própria
+        máquina). "Pelo relé" é quando a conexão não consegue ir direto e passa pela VPS: funciona, mas fica mais lenta. Quedas e tempo offline
+        vêm do painel.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Latência</th><th>Típica / pior</th><th>Pelo relé</th><th>Quedas</th><th>Offline</th></tr></thead>
+        <tbody id="qRows"></tbody>
+      </table></div>
+      <p class="muted small"><span class="q-dot"></span> direto &nbsp; <span class="q-dot relay"></span> pelo relé. Linhas sem gráfico: máquina sem o app 1.13.</p>
+      <div id="qError" class="error hidden"></div>
+      <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+    </form>
   </dialog>
 
   <dialog id="dlgInventory" style="max-width:760px">

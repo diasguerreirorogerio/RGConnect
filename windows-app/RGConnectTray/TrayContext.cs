@@ -49,6 +49,7 @@ namespace RGConnectTray
         int inventoryReporting;
         DateTime nextMetricsUtc = DateTime.MinValue;       // CPU, memória e tempo ligado: a cada 5 minutos
         CpuSample? cpuPrev;
+        DateTime nextNetcheckUtc = DateTime.MinValue;      // qualidade da conexão: a cada 15 minutos, junto com as métricas
         int metricsReporting;
         FileReceiver receiver;                             // recebe arquivos do suporte (se ligado nas Configurações)
         string receiverIp = "";
@@ -380,9 +381,15 @@ namespace RGConnectTray
             var ip = st.SelfIPv4;
             var url = cfg.PanelUrl;
             var prev = cpuPrev;
+            var withNet = !first && DateTime.UtcNow >= nextNetcheckUtc;
+            if (withNet) nextNetcheckUtc = DateTime.UtcNow.AddMinutes(15);
             Task.Run(() =>
             {
                 var m = Metrics.Collect(ref prev);
+                if (withNet)
+                {
+                    try { m.Net = TailscaleClient.Netcheck(); if (m.Net != null) m.Net.CountPeers(st); } catch (Exception) { m.Net = null; }
+                }
                 if (!first) try { PanelApi.ReportMetrics(url, ip, m); } catch (Exception) { }
                 ui.Post(_ => { cpuPrev = prev; Interlocked.Exchange(ref metricsReporting, 0); }, null);
             });

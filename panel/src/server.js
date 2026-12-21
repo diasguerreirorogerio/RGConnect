@@ -23,6 +23,7 @@ import { createSessionTracker, recordPeerSessions, listSessions } from './sessio
 import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from './availability.js';
 import { monthlyReport } from './monthly-report.js';
 import { createMetrics } from './metrics.js';
+import { qualityReport } from './conn-quality.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
@@ -77,7 +78,7 @@ export function createApp(opts = {}) {
   // motivo de cada acesso aberto pelo painel (registro e relatório mensal)
   const accessReasons = createAccessReasons(db, { now: opts.now || Date.now });
   // CPU, memória e tempo ligado (app 1.7.0+)
-  const metrics = createMetrics({ db, hs });
+  const metrics = createMetrics({ db, hs, now: opts.now });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
   const machineAlerts = createMachineAlerts({ db, hs, alerts, now: opts.now });
   // navegar pela internet de uma loja (exit node): só administrador liga, desliga sozinho
@@ -474,7 +475,7 @@ export function createApp(opts = {}) {
     ...NO_2FA_ROUTES, ['GET', '/me/recovery-codes'], ['POST', '/me/recovery-codes'],
     ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/], ['GET', '/access-reasons'],
     ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'], ['GET', '/availability'], ['GET', '/availability.csv'],
-    ['GET', /^\/networks\/\d+\/report$/],
+    ['GET', /^\/networks\/\d+\/report$/], ['GET', /^\/networks\/\d+\/quality$/],
   ];
   const inScope = (req, networkId) => !req.scope || req.scope.includes(Number(networkId));
 
@@ -822,6 +823,14 @@ export function createApp(opts = {}) {
     } catch (e) { if (e.status) throw new UserError(e.message, e.status); throw e; }
     log(req, 'monthly_report', { network: net.name, month: r.month });
     res.json({ ...r, months: monthOptions(t), generatedBy: req.admin.username });
+  }));
+
+  // qualidade da conexão de uma loja: latência, relé (app 1.13+) e quedas, nos últimos 1, 7 ou 30 dias
+  admin.get('/networks/:id/quality', wrap(async (req, res) => {
+    if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
+    const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    res.json(qualityReport(db, { network: net, nodes: await hs.listNodes(), days: req.query.days, nowMs: opts.now ? opts.now() : Date.now() }));
   }));
 
   // relatório mensal por e-mail para o cliente: só administradores configuram e mandam na hora
