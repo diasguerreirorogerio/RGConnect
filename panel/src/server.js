@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { openDb, audit } from './db.js';
 import { createNotifier, createMonitor, escHtml } from './notifier.js';
 import { createWhatsApp, createAlerts } from './whatsapp.js';
+import { createEmail } from './email.js';
+import { createReportEmail, ReportEmailError } from './report-email.js';
 import { createApprover, parseApproverIds } from './telegram-approval.js';
 import { searchAudit, auditActions, auditCsv } from './audit-search.js';
 import { createNoticeLog } from './notice-log.js';
@@ -26,6 +28,7 @@ import { createSpeedTests, SpeedError } from './speed-test.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
+import { createAccessReasons, cleanReason, ReasonError } from './access-reasons.js';
 import { createMachineAlerts, diskProblems, healthProblems, certProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
@@ -59,8 +62,11 @@ export function createApp(opts = {}) {
   // WhatsApp (opcional): recebe os avisos de offline, ou todos com WHATSAPP_AVISOS=todos
   const whatsapp = opts.whatsapp || createWhatsApp({ env });
   if (whatsapp.setListener) whatsapp.setListener((r) => noticeLog.record(r));
-  // todo aviso passa por aqui e vai para os canais configurados (Telegram e/ou WhatsApp)
-  const alerts = createAlerts({ telegram: notifier, whatsapp });
+  // e-mail (opcional): avisos para EMAIL_TO e o relatório mensal para os e-mails de cada loja
+  const email = opts.email || createEmail({ env });
+  if (email.setListener) email.setListener((r) => noticeLog.record(r));
+  // todo aviso passa por aqui e vai para os canais configurados (Telegram, WhatsApp e/ou e-mail)
+  const alerts = createAlerts({ telegram: notifier, whatsapp, email });
   // /offline, /ajuda e /status pelo Telegram: telegramCommands é criado mais abaixo (depende do helpDesk)
   const approver = opts.approver || createApprover({ notifier, svc, db, approverIds: parseApproverIds(env.TELEGRAM_APPROVER_IDS),
     commands: (cmd) => telegramCommands.run(cmd), now: opts.now });
@@ -70,6 +76,8 @@ export function createApp(opts = {}) {
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
   const notes = createNotes(db);
+  // motivo de cada acesso aberto pelo painel (registro e relatório mensal)
+  const accessReasons = createAccessReasons(db, { now: opts.now || Date.now });
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs, now: opts.now });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
@@ -85,6 +93,7 @@ export function createApp(opts = {}) {
   const alertPause = createAlertPause({ db, hs, alerts, now: opts.now });
   // teste de velocidade da internet da loja, de madrugada (uma máquina por loja, app 1.14+)
   const speedTests = createSpeedTests({ db, hs, alerts, now: opts.now });
+  const reportEmail = createReportEmail({ db, svc, hs, email, publicUrl, now: opts.now || Date.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -478,7 +487,7 @@ export function createApp(opts = {}) {
   ];
   const CLIENT_ROUTES = [
     ...NO_2FA_ROUTES, ['GET', '/me/recovery-codes'], ['POST', '/me/recovery-codes'],
-    ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/],
+    ['GET', '/networks'], ['GET', /^\/networks\/\d+\/members$/], ['GET', /^\/members\/[^/]+\/rdp$/], ['GET', '/access-reasons'],
     ['GET', '/machines'], ['GET', '/sessions'], ['GET', '/notifications'], ['GET', '/availability'], ['GET', '/availability.csv'],
     ['GET', /^\/networks\/\d+\/report$/], ['GET', /^\/networks\/\d+\/quality$/],
   ];
@@ -846,6 +855,32 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   }));
 
+  // relatório mensal por e-mail para o cliente: só administradores configuram e mandam na hora
+  const reportEmailErr = (e) => { if (e instanceof ReportEmailError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/networks/:id/report-emails', adminOnly, wrap(async (req, res) => {
+    let emails;
+    try { emails = reportEmail.get(req.params.id); } catch (e) { reportEmailErr(e); }
+    res.json({ emails, smtp: !!email.enabled, smtpProblem: email.problem || null });
+  }));
+  admin.put('/networks/:id/report-emails', adminOnly, wrap(async (req, res) => {
+    let emails;
+    try { emails = reportEmail.set(req.params.id, String((req.body || {}).emails ?? '')); } catch (e) { reportEmailErr(e); }
+    log(req, 'report_emails_set', { network: req.params.id, count: emails.length });
+    res.json({ emails });
+  }));
+  admin.post('/networks/:id/report/email', adminOnly, wrap(async (req, res) => {
+    const t = opts.now ? opts.now() : Date.now();
+    const month = (req.body || {}).month ? String(req.body.month).slice(0, 7) : currentMonth(t);
+    let r;
+    try { r = await reportEmail.sendFor(req.params.id, month); } catch (e) {
+      if (e.status && !(e instanceof ReportEmailError)) throw new UserError(e.message, e.status);
+      reportEmailErr(e);
+    }
+    log(req, 'monthly_report_email', { network: r.network, month: r.month, to: r.to.length, sent: r.sent });
+    if (!r.sent) throw new UserError('O servidor de e-mail recusou a mensagem. O motivo está em Avisos enviados.', 502);
+    res.json({ ok: true, to: r.to, month: r.month });
+  }));
+
   // limpeza de máquinas offline há muito tempo (primeiro lista, depois o administrador escolhe o que remover)
   admin.get('/networks/:id/stale', adminOnly, wrap(async (req, res) => {
     res.json(await svc.staleMembers(Number(req.params.id), req.query.days));
@@ -858,9 +893,23 @@ export function createApp(opts = {}) {
     res.json(r);
   }));
 
+  // Motivos já usados por esta pessoa e sugestões, para a caixa "Motivo do acesso".
+  admin.get('/access-reasons', (req, res) => {
+    res.json({ suggestions: accessReasons.suggestions(req.admin.username), required: req.admin.role !== 'cliente' });
+  });
+
+  // Área de Trabalho Remota: a equipe informa o motivo (?motivo=...), que vai para o registro e para o relatório mensal da loja.
+  // A conta cliente acessa as próprias máquinas sem precisar de motivo.
   admin.get('/members/:nodeId/rdp', wrap(async (req, res) => {
+    let reason;
+    try { reason = cleanReason(req.query.motivo === undefined ? undefined : String(req.query.motivo)); } catch (e) {
+      if (e instanceof ReasonError) throw new UserError(e.message, e.status);
+      throw e;
+    }
+    if (!reason && req.admin.role !== 'cliente') throw new UserError('Informe o motivo do acesso.', 400);
     const f = await svc.rdpFile(req.params.nodeId, { networks: req.scope });
-    log(req, 'rdp_download', { node: req.params.nodeId, name: f.filename.replace(/\.rdp$/, '') });
+    accessReasons.record({ actor: req.admin.username, kind: 'rdp', nodeId: req.params.nodeId, nodeName: f.name, network: f.network, reason });
+    log(req, 'rdp_download', { node: req.params.nodeId, name: f.name, ...(reason ? { motivo: reason } : {}) });
     res.type('application/x-rdp')
       .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
       .send(f.content);
@@ -919,20 +968,22 @@ export function createApp(opts = {}) {
     telegram: notifier.enabled, telegramApproval: approver.enabled,
     whatsapp: !!whatsapp.enabled, whatsappProvider: whatsapp.provider || null, whatsappProblem: whatsapp.problem || null,
     whatsappAll: !!(whatsapp.enabled && whatsapp.all), alerts: alerts.enabled,
+    email: !!email.enabled, emailAlerts: !!email.alertsOn, emailProblem: email.problem || null, emailAll: !!(email.alertsOn && email.all),
     telegramHealth: alerts.enabled ? noticeLog.health() : null, offlineMinutes: Number(env.OFFLINE_ALERT_MINUTES || 10),
   }));
   admin.get('/notifications/history', adminOnly, (req, res) => res.json({
-    telegram: notifier.enabled, whatsapp: !!whatsapp.enabled, health: noticeLog.health(), rows: noticeLog.list(req.query.limit),
+    telegram: notifier.enabled, whatsapp: !!whatsapp.enabled, email: !!email.alertsOn, health: noticeLog.health(), rows: noticeLog.list(req.query.limit),
   }));
   admin.post('/notifications/test', adminOnly, wrap(async (req, res) => {
-    if (!alerts.enabled) throw new UserError('Nenhum canal de aviso configurado no .env (Telegram ou WhatsApp).');
+    if (!alerts.enabled) throw new UserError('Nenhum canal de aviso configurado no .env (Telegram, WhatsApp ou e-mail).');
     const r = await alerts.sendEach(`🧪 Teste de aviso do RGConnect (${escHtml(publicUrl)})`, { kind: 'teste' });
-    const falhou = [r.telegram === false && 'o Telegram (confira o token e o chat id)', r.whatsapp === false && 'o WhatsApp (confira WHATSAPP_PHONE e WHATSAPP_API_KEY)'].filter(Boolean);
+    const falhou = [r.telegram === false && 'o Telegram (confira o token e o chat id)', r.whatsapp === false && 'o WhatsApp (confira WHATSAPP_PHONE e WHATSAPP_API_KEY)',
+      r.email === false && 'o e-mail (confira SMTP_HOST, SMTP_USER e SMTP_PASSWORD)'].filter(Boolean);
     if (falhou.length) {
-      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
       throw new UserError(`${foi.length ? `Enviado pelo ${foi.join(' e ')}, mas ` : ''}${falhou.join(' e ')} recusou a mensagem. O motivo está em Avisos enviados.`, 502);
     }
-    res.json({ ok: true, telegram: r.telegram === true, whatsapp: r.whatsapp === true });
+    res.json({ ok: true, telegram: r.telegram === true, whatsapp: r.whatsapp === true, email: r.email === true });
   }));
 
   // resumo semanal: ver como está agora e mandar na hora (o envio automático é no horário de RESUMO_SEMANAL)
@@ -941,11 +992,11 @@ export function createApp(opts = {}) {
     res.json({ html: s.html, attention: s.attention, schedule: weekly.describe(), enabled: !!weekly.schedule, channels: alerts.enabled });
   }));
   admin.post('/weekly-summary/send', adminOnly, wrap(async (req, res) => {
-    if (!alerts.enabled) throw new UserError('Nenhum canal de aviso configurado no .env (Telegram ou WhatsApp).');
+    if (!alerts.enabled) throw new UserError('Nenhum canal de aviso configurado no .env (Telegram, WhatsApp ou e-mail).');
     const r = await weekly.sendNow();
     log(req, 'weekly_summary_send', { attention: r.attention, telegram: r.sent.telegram, whatsapp: r.sent.whatsapp });
-    if (r.sent.telegram !== true && r.sent.whatsapp !== true) throw new UserError('O resumo não foi aceito por nenhum canal. O motivo está em Avisos enviados.', 502);
-    res.json({ ok: true, telegram: r.sent.telegram === true, whatsapp: r.sent.whatsapp === true });
+    if (r.sent.telegram !== true && r.sent.whatsapp !== true && r.sent.email !== true) throw new UserError('O resumo não foi aceito por nenhum canal. O motivo está em Avisos enviados.', 502);
+    res.json({ ok: true, telegram: r.sent.telegram === true, whatsapp: r.sent.whatsapp === true, email: r.sent.email === true });
   }));
 
   admin.get('/audit', adminOnly, (req, res) => {
@@ -983,12 +1034,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1028,6 +1079,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const tick = guarded('Resumo semanal', () => weekly.tick());
       setTimeout(tick, first(60e3)).unref();
       setInterval(tick, 5 * 60e3).unref();
+    }
+    if (email.enabled) {
+      console.log(`E-mail ativado${email.alertsOn ? ` (avisos para ${email.to.length} endereço(s), ${email.all ? 'todos os avisos' : 'os mesmos do WhatsApp'})` : ' (só relatórios mensais)'}.`);
+      // relatório mensal para os e-mails de cada loja: todo dia 1º a partir das 8h de Brasília
+      const reports = guarded('Relatório por e-mail', () => reportEmail.sweep());
+      setTimeout(reports, first(90e3)).unref();
+      setInterval(reports, 10 * 60e3).unref();
     }
     if (whatsapp.enabled) console.log(`Avisos pelo WhatsApp ativados (${whatsapp.provider}, ${whatsapp.all ? 'todos os avisos' : 'só máquinas e redes offline'}).`);
     if (notifier.enabled) {

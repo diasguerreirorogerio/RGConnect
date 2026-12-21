@@ -65,6 +65,14 @@
           <td class="small">${esc(fmtDur(x.seconds))}</td></tr>`).join('')}</tbody>
       </table></div>` : '';
 
+    const mo = r.reasons || { count: 0, items: [] };
+    const motivos = mo.items.length ? `
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Máquina</th><th>Motivo</th>${r.staff ? '<th>Quem</th>' : ''}</tr></thead>
+        <tbody>${mo.items.map((x) => `<tr><td class="small">${esc(dia(x.at))}</td><td>${esc(x.name)}</td><td>${esc(x.reason || 'sem motivo informado')}</td>
+          ${r.staff ? `<td class="small">${esc(x.by || '')}</td>` : ''}</tr>`).join('')}</tbody>
+      </table></div>` : '';
+
     $('#rpBody').innerHTML = `
       <h1>${esc(r.network.displayName)}</h1>
       <p class="muted">Relatório de ${esc(nomeMes(r.month))}. Gerado em ${esc(dia(r.generatedAt))} por ${esc(r.generatedBy)}.</p>
@@ -81,11 +89,44 @@
       <p>${h.total === 0 ? 'Nenhum pedido de ajuda no mês.' : `${esc(h.total)} pedido(s) no mês: ${esc(h.resolved)} resolvido(s) e ${esc(h.open)} em aberto.`}</p>
       ${pedidos}
 
+      <h2>Motivos dos acessos</h2>
+      <p>${mo.count === 0 ? 'Nenhum acesso aberto pelo painel no mês.' : `${esc(mo.count)} acesso(s) aberto(s) pelo painel, com o motivo informado pela equipe.`}</p>
+      ${motivos}
+
       <h2>Acessos de suporte</h2>
       <p>${s.count === 0 ? 'Nenhum acesso informado no mês.' : `${esc(s.count)} acesso(s) às máquinas da loja, somando ${esc(fmtDur(s.seconds))}.`}</p>
       <p class="small muted">Informado pelo app RGConnect das máquinas (versão 1.5 ou mais nova).</p>
       ${conexoes}`;
   }
+
+  // e-mails do relatório (só administradores; a rota responde 403 para os outros e a seção fica escondida)
+  async function loadEmails() {
+    if (!/^\d+$/.test(rede)) return;
+    let r;
+    try { r = await api('GET', `/api/admin/networks/${encodeURIComponent(rede)}/report-emails`); } catch { return; }
+    $('#reEmails').value = r.emails.join(', ');
+    $('#reSmtp').textContent = r.smtp ? '' : `O e-mail não está configurado no .env (SMTP_HOST e o resto)${r.smtpProblem ? `: ${r.smtpProblem}` : ''}. Dá para salvar os e-mails agora e enviar depois.`;
+    $('#btnReSend').disabled = !r.smtp;
+    $('#rpEmail').classList.remove('hidden');
+  }
+  const reMsg = (ok, text) => {
+    $('#reError').classList.toggle('hidden', ok); $('#reOk').classList.toggle('hidden', !ok);
+    (ok ? $('#reOk') : $('#reError')).textContent = text;
+  };
+  $('#btnReSave').addEventListener('click', async () => {
+    try {
+      const r = await api('PUT', `/api/admin/networks/${encodeURIComponent(rede)}/report-emails`, { emails: $('#reEmails').value });
+      $('#reEmails').value = r.emails.join(', ');
+      reMsg(true, r.emails.length ? `Salvo: ${r.emails.length} e-mail(s).` : 'Salvo: nenhum e-mail (o relatório não vai sozinho).');
+    } catch (e) { reMsg(false, e.message); }
+  });
+  $('#btnReSend').addEventListener('click', async () => {
+    try {
+      await api('PUT', `/api/admin/networks/${encodeURIComponent(rede)}/report-emails`, { emails: $('#reEmails').value });
+      const r = await api('POST', `/api/admin/networks/${encodeURIComponent(rede)}/report/email`, { month: mes });
+      reMsg(true, `Enviado para ${r.to.join(', ')}.`);
+    } catch (e) { reMsg(false, e.message); }
+  });
 
   $('#rpMonth').addEventListener('change', () => {
     mes = $('#rpMonth').value;
@@ -94,4 +135,5 @@
   });
   $('#btnPrint').addEventListener('click', () => window.print());
   load();
+  loadEmails();
 })();

@@ -663,6 +663,21 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgReason">
+    <form id="reasonForm" method="dialog">
+      <h2>Área de Trabalho Remota: <span id="rsName"></span></h2>
+      <label for="rsText">Motivo do acesso</label>
+      <input id="rsText" list="rsList" maxlength="200" autocomplete="off" placeholder="Ex.: erro na emissão de nota no caixa 2">
+      <datalist id="rsList"></datalist>
+      <p id="rsHint" class="muted small">Vai para o registro de atividades e para o relatório mensal da loja (o cliente vê o motivo, sem o nome de quem acessou).</p>
+      <div id="reasonError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Baixar o arquivo .rdp</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgNote">
     <form id="noteForm" method="dialog">
       <h2>Anotação: <span id="ntName"></span></h2>

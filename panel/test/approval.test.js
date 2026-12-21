@@ -45,7 +45,7 @@ test('aprovação manual de novos membros', async () => {
     // arquivo .rdp da máquina
     {
       const node = hs.state.nodes.at(-1);
-      const rdp = await req('GET', `/api/admin/members/${node.id}/rdp`);
+      const rdp = await req('GET', `/api/admin/members/${node.id}/rdp?motivo=teste`);
       assert.equal(rdp.status, 200);
       assert.match(rdp.data, /^full address:s:100\.64\.0\.\d+\r\n/);
       assert.match(rdp.data, /prompt for credentials:i:1/);
