@@ -394,8 +394,13 @@ o resumo diz que ainda não tem notícia do backup.
 
 ### 8. Área de Trabalho Remota pelo painel
 
-Na lista de membros, o botão **RDP** baixa um arquivo `.rdp` já apontando para o IP da máquina na VPN.
-Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma rede).
+Na lista de membros (e na busca), o botão **RDP** pede o **motivo do acesso** e baixa um arquivo `.rdp` já apontando para o IP da
+máquina na VPN. Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma rede).
+
+- Administradores e técnicos precisam escrever o motivo (de 3 a 200 caracteres). A caixa sugere os últimos motivos da própria pessoa e
+  alguns comuns ("Problema na impressora", "Erro na emissão de nota").
+- Contas cliente acessam as próprias máquinas sem precisar de motivo (se escreverem, fica registrado do mesmo jeito).
+- O motivo vai para o registro de atividades (ação `rdp_download`) e para o **relatório do mês** da loja. Fica guardado por cerca de 13 meses.
 
 ### 9. Contas para a equipe e busca
 
@@ -556,10 +561,12 @@ aparecem. Uma **queda** é cada vez que a máquina saiu da VPN, mesmo que por po
 (**Imprimir ou salvar em PDF**, e no navegador escolha "Salvar como PDF") e mandar ao cliente. Ela traz, para o mês escolhido:
 - a disponibilidade de cada máquina (a mesma conta acima);
 - os pedidos de ajuda do mês, quantos foram resolvidos e quantos estão em aberto;
+- os acessos abertos pelo painel (botão **RDP**), com quando, a máquina e o motivo informado pela equipe;
 - os acessos de suporte às máquinas da loja e o tempo somado (informados pelo app 1.5 ou mais novo, autodeclarados).
 
-Administradores e técnicos veem o detalhe: o texto de cada pedido, quem resolveu, e de qual máquina veio cada acesso. Contas cliente abrem
-o relatório só das redes delas, com os números, sem o texto dos pedidos nem os nomes de quem acessou. Cada relatório aberto vai para o
+Administradores e técnicos veem o detalhe: o texto de cada pedido, quem resolveu, quem abriu cada acesso e de qual máquina veio cada
+conexão. Contas cliente abrem o relatório só das redes delas, com os números, sem o texto dos pedidos nem os nomes de quem acessou; dos
+acessos abertos pelo painel, o cliente vê quando, a máquina e o motivo. Cada relatório aberto vai para o
 registro de atividades.
 
 ### Atualização sem perguntar (versões assinadas)

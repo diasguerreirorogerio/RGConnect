@@ -65,6 +65,14 @@
           <td class="small">${esc(fmtDur(x.seconds))}</td></tr>`).join('')}</tbody>
       </table></div>` : '';
 
+    const mo = r.reasons || { count: 0, items: [] };
+    const motivos = mo.items.length ? `
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Máquina</th><th>Motivo</th>${r.staff ? '<th>Quem</th>' : ''}</tr></thead>
+        <tbody>${mo.items.map((x) => `<tr><td class="small">${esc(dia(x.at))}</td><td>${esc(x.name)}</td><td>${esc(x.reason || 'sem motivo informado')}</td>
+          ${r.staff ? `<td class="small">${esc(x.by || '')}</td>` : ''}</tr>`).join('')}</tbody>
+      </table></div>` : '';
+
     $('#rpBody').innerHTML = `
       <h1>${esc(r.network.displayName)}</h1>
       <p class="muted">Relatório de ${esc(nomeMes(r.month))}. Gerado em ${esc(dia(r.generatedAt))} por ${esc(r.generatedBy)}.</p>
@@ -80,6 +88,10 @@
       <h2>Pedidos de ajuda</h2>
       <p>${h.total === 0 ? 'Nenhum pedido de ajuda no mês.' : `${esc(h.total)} pedido(s) no mês: ${esc(h.resolved)} resolvido(s) e ${esc(h.open)} em aberto.`}</p>
       ${pedidos}
+
+      <h2>Motivos dos acessos</h2>
+      <p>${mo.count === 0 ? 'Nenhum acesso aberto pelo painel no mês.' : `${esc(mo.count)} acesso(s) aberto(s) pelo painel, com o motivo informado pela equipe.`}</p>
+      ${motivos}
 
       <h2>Acessos de suporte</h2>
       <p>${s.count === 0 ? 'Nenhum acesso informado no mês.' : `${esc(s.count)} acesso(s) às máquinas da loja, somando ${esc(fmtDur(s.seconds))}.`}</p>

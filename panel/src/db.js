@@ -298,6 +298,19 @@ export function openDb(dataDir) {
       updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
       updated_by  TEXT NOT NULL DEFAULT ''
     );
+
+    -- Motivo de cada acesso aberto pelo painel (Área de Trabalho Remota): quem, quando, qual máquina e por quê.
+    CREATE TABLE IF NOT EXISTS access_reasons (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      actor      TEXT NOT NULL DEFAULT '',
+      kind       TEXT NOT NULL DEFAULT 'rdp',
+      node_id    TEXT NOT NULL DEFAULT '',
+      node_name  TEXT NOT NULL DEFAULT '',
+      network    TEXT NOT NULL DEFAULT '',
+      reason     TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS access_reasons_net ON access_reasons (network, at);
   `);
   return db;
 }
