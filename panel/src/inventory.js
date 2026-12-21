@@ -19,6 +19,10 @@ const RELAY_MAX_AGE_MS = 48 * 3600e3;        // máquina que informou o app nas 
 const MAC_RE = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const LOW_DISK = 0.10;
+const MAX_CERTS = 20;
+const THUMB_RE = /^[0-9A-F]{40}$/;
+export const CERT_WARN_DAYS = 30;              // certificado digital: avisa a partir de 30 dias antes de vencer
+const DAY = 86400e3;
 
 const str = (v, max = MAX_STR) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const int = (v, max) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n >= 0 && n <= max ? n : null; };
@@ -64,17 +68,40 @@ export function cleanInventory(raw) {
     if (out.programs.length >= MAX_PROGRAMS) break;
   }
   out.programs.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  const empty = !out.os && !out.cpu && !out.disks.length && !out.nics.length && !out.programs.length;
+  // certificados digitais ICP-Brasil (A1) instalados no Windows: nome, CNPJ/CPF, validade e a impressão digital (app 1.12+)
+  out.certs = [];
+  const thumbs = new Set();
+  for (const c of Array.isArray(raw.certs) ? raw.certs.slice(0, MAX_CERTS * 2) : []) {
+    const thumb = String(c?.thumb || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+    const notAfter = Date.parse(String(c?.notAfter || ''));
+    if (!THUMB_RE.test(thumb) || thumbs.has(thumb) || !Number.isFinite(notAfter)) continue;
+    thumbs.add(thumb);
+    const doc = String(c.doc || '').replace(/\D/g, '');
+    out.certs.push({ name: str(c.name) || 'certificado sem nome', doc: doc.length === 14 || doc.length === 11 ? doc : '', notAfter: new Date(notAfter).toISOString(), thumb });
+    if (out.certs.length >= MAX_CERTS) break;
+  }
+  out.certs.sort((a, b) => a.notAfter.localeCompare(b.notAfter));
+  const empty = !out.os && !out.cpu && !out.disks.length && !out.nics.length && !out.programs.length && !out.certs.length;
   return empty ? null : out;
 }
 
+/** Dias inteiros até o certificado vencer (negativo = já venceu). */
+export const certDays = (notAfterIso, t = Date.now()) => Math.floor((Date.parse(notAfterIso) - t) / DAY);
+
+/** Certificados que vencem em até 30 dias (ou já venceram), do mais próximo para o mais distante. */
+export function expiringCerts(inv, t = Date.now()) {
+  return (inv?.certs || []).map((c) => ({ ...c, days: certDays(c.notAfter, t) })).filter((c) => c.days <= CERT_WARN_DAYS);
+}
+
 /** Resumo para a lista de máquinas: o que cabe num selo. */
-export function inventorySummary(inv, reportedAt) {
+export function inventorySummary(inv, reportedAt, t = Date.now()) {
   if (!inv) return null;
   const lowDisks = inv.disks.filter((d) => d.freeMb / d.totalMb < LOW_DISK).map((d) => d.name);
   return {
     os: inv.os, ramMb: inv.ramMb, lowDisks, programCount: inv.programs.length,
     canWake: inv.nics.some((n) => !n.wireless), hasMac: inv.nics.length > 0, reportedAt,
+    certCount: (inv.certs || []).length,
+    certsExpiring: expiringCerts(inv, t).map((c) => ({ name: c.name, days: c.days, notAfter: c.notAfter })),
   };
 }
 

@@ -374,6 +374,7 @@
           ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}
           ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}
           ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
+          ${m.inventory && m.inventory.certsExpiring && m.inventory.certsExpiring.length ? m.inventory.certsExpiring.map((c) => `<br><span class="badge warn" title="Certificado digital instalado nesta máquina (informado pelo app). Renove antes de vencer para não parar a emissão de notas.">🔐 ${esc(c.name)}: ${c.days < 0 ? 'certificado vencido' : c.days === 0 ? 'vence hoje' : `vence em ${c.days} dia${c.days === 1 ? '' : 's'}`}</span>`).join('') : ''}
           ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
           ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
@@ -635,6 +636,12 @@
     $('#invNics').innerHTML = inv.nics.map((n) => `<tr><td>${esc(n.name)}${n.wireless ? ' <span class="badge">Wi-Fi</span>' : ''}</td><td><code>${esc(n.mac)}</code></td><td><code>${esc(n.lanIp)}</code></td></tr>`).join('')
       || '<tr><td colspan="3" class="muted">Nenhuma placa informada.</td></tr>';
     show($('#invWifiOnly'), inv.nics.length > 0 && inv.nics.every((n) => n.wireless));
+    const dias = (iso) => Math.floor((Date.parse(iso) - Date.now()) / 86400e3);
+    $('#invCerts').innerHTML = (inv.certs || []).map((c) => {
+      const d = dias(c.notAfter);
+      const quando = `${new Date(c.notAfter).toLocaleDateString('pt-BR')} (${d < 0 ? 'vencido' : d === 0 ? 'hoje' : `${d} dia${d === 1 ? '' : 's'}`})`;
+      return `<tr><td>${esc(c.name)}</td><td><code>${esc(c.doc)}</code></td><td>${d <= 30 ? `<span class="badge warn">${esc(quando)}</span>` : esc(quando)}</td></tr>`;
+    }).join('') || '<tr><td colspan="3" class="muted">Nenhum certificado informado (precisa do app 1.12 ou mais novo).</td></tr>';
     $('#invProgCount').textContent = inv.programs.length;
     $('#invFilter').value = '';
     const draw = () => {

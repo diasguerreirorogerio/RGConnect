@@ -257,7 +257,10 @@ O painel pode avisar num chat ou grupo do Telegram quando:
   no firewall, aviso do Tailscale). O aviso sai uma vez; se o problema continuar, lembra de novo depois de 7 dias; quando ele
   some, chega um aviso curto ("o disco C: voltou a ter espaço"). "RDP desligado" e "usa o servidor antigo" não avisam. Essa
   informação é **autodeclarada** pelo app: serve de pista para o suporte, não decide acesso. Máquinas com app anterior ao 1.6.0
-  não mandam o inventário, então não avisam de disco.
+  não mandam o inventário, então não avisam de disco;
+- numa rede marcada assim, um **certificado digital A1** (ICP-Brasil, e-CNPJ ou e-CPF) instalado no Windows de uma máquina vence em
+  **30 dias ou menos** (ou já venceu). O mesmo certificado em várias máquinas da loja avisa uma vez só; se continuar, lembra a cada
+  7 dias; quando ele sai da máquina (renovado ou removido), chega um aviso curto. Precisa do app 1.12 ou mais novo.
 
 **Loja inteira offline: um aviso só.** Máquinas da mesma rede que caem quase juntas (até 2 minutos de diferença) chegam num
 aviso só, com os nomes ("3 máquinas da rede Loja Centro estão offline há 10 min: caixa01, caixa02 e servidor"). Quando **todas**
@@ -624,6 +627,12 @@ fabricante e modelo, processador, memória, discos (tamanho e espaço livre), pl
 programas instalados (até 400). Na lista de **Membros** aparece o botão **Inventário** (equipe; contas cliente não veem) e o selo
 **disco quase cheio** quando um disco tem menos de 10% livre. É **autodeclarado**: serve para consulta e para o Wake-on-LAN, nunca
 para decidir acesso. Um inventário com mais de 30 dias deixa de aparecer.
+
+**Certificados digitais (app 1.12+).** O inventário traz também os certificados ICP-Brasil com chave privada dos repositórios
+"Pessoal" do usuário e da máquina no Windows: só o nome do titular, o CNPJ/CPF, a data de vencimento e a impressão digital (o
+certificado em si e a senha nunca saem da máquina). Eles aparecem numa tabela do **Inventário**, e a lista de **Membros** mostra o selo
+**🔐 vence em N dias** a partir de 30 dias antes. Certificados guardados só como arquivo `.pfx` numa pasta (sem instalar no Windows)
+não aparecem.
 
 ### Ligar uma máquina desligada (Wake-on-LAN)
 

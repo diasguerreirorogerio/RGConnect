@@ -27,7 +27,7 @@ import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
 import { createAccessReasons, cleanReason, ReasonError } from './access-reasons.js';
-import { createMachineAlerts, diskProblems, healthProblems } from './machine-alerts.js';
+import { createMachineAlerts, diskProblems, healthProblems, certProblems } from './machine-alerts.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
 } from './auth.js';
@@ -337,7 +337,13 @@ export function createApp(opts = {}) {
     const lim = inventoryLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, inventory: inv } = req.body || {};
-    if (await inventory.record(ip, inv)) machineAlerts.evaluate(ip, 'disco:', diskProblems(inventory.forIp(ip))).catch(() => {});
+    if (await inventory.record(ip, inv)) {
+      const saved = inventory.forIp(ip);
+      machineAlerts.evaluate(ip, 'disco:', diskProblems(saved))
+        // certificados digitais: só o app 1.12+ manda a lista; sem ela (app antigo), nada muda nos avisos de certificado
+        .then(() => (Array.isArray(inv?.certs) ? machineAlerts.evaluate(ip, 'cert:', certProblems(saved, opts.now ? opts.now() : Date.now())) : null))
+        .catch(() => {});
+    }
     res.json({ ok: true });
   }));
 

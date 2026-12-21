@@ -354,6 +354,21 @@ static class StatusTest
         var payload = Json.Parse(Json.Serialize(invTeste.ToPayload()));
         Check(Json.Str(payload, "os") == "Windows 11 Pro" && Json.Long(payload, "ramMb") == 8192, "inventário vira o JSON que o painel espera");
         Check(Json.Serialize(invTeste.ToPayload()).Contains("\"mac\":\"A4:BB:6D:12:34:56\""), "MAC no JSON");
+        // ---------- certificados digitais (1.12.0) ----------
+        var venc = new DateTime(2027, 3, 10, 15, 0, 0, DateTimeKind.Utc);
+        var ecnpj = Inventory.ParseIcp("CN=PADARIA BOM PAO LTDA:12345678000199, OU=Certificado PJ A1, O=ICP-Brasil, C=BR", "CN=AC SOLUTI v5, O=ICP-Brasil, C=BR", venc, "ab cd ef 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef 01");
+        Check(ecnpj != null && ecnpj.Name == "PADARIA BOM PAO LTDA" && ecnpj.Doc == "12345678000199" && ecnpj.Thumb == "ABCDEF0123456789ABCDEF0123456789ABCDEF01", "e-CNPJ: nome, CNPJ e impressão digital");
+        var ecpf = Inventory.ParseIcp("CN=\"SILVA, JOAO:12345678901\", OU=RFB e-CPF A1", "CN=AC Certisign RFB G5", venc, new string('1', 40));
+        Check(ecpf != null && ecpf.Name == "SILVA, JOAO" && ecpf.Doc == "12345678901", "e-CPF com vírgula no nome (entre aspas)");
+        Check(Inventory.ParseIcp("CN=localhost", "CN=localhost", venc, new string('2', 40)) == null, "certificado comum (não ICP-Brasil) fica de fora");
+        Check(Inventory.ParseIcp("CN=EMPRESA:12345678000199", "CN=x", venc, "curta") == null, "impressão digital inválida: fora");
+        Check(Inventory.ParseIcp("CN=Loja", "OU=x, O=ICP-Brasil", venc, new string('3', 40)).Doc == "", "ICP-Brasil sem CNPJ no nome: entra sem documento");
+        var invCert = new MachineInventory();
+        invCert.Certs.Add(ecnpj);
+        var jsCert = Json.Serialize(invCert.ToPayload());
+        Check(jsCert.Contains("\"notAfter\":\"2027-03-10T15:00:00Z\"") && jsCert.Contains("\"doc\":\"12345678000199\""), "certificado no JSON do inventário: " + jsCert);
+        Check(Inventory.ReadCerts() != null, "leitura dos certificados não falha fora do Windows");
+
         var coletado = Inventory.Collect();
         Check(coletado != null && coletado.Cores > 0 && coletado.Nics.All(n => n.Mac.Length == 17), "coleta não falha fora do Windows");
 
