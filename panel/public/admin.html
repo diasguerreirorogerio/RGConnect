@@ -231,6 +231,7 @@
       <label class="check"><input id="nfJoin" type="checkbox" checked> Aceitando novos membros</label>
       <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
       <label class="check"><input id="nfNotify" type="checkbox"> Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline, com disco quase cheio ou com problema</label>
+      <label class="check" title="Antes da Área de Trabalho Remota ou da tela pelo navegador, aparece na máquina &quot;O suporte quer acessar, permitir?&quot; (app 1.17+). A loja tem 2 minutos; o aceite fica no registro com o usuário do Windows. É um aviso com registro, não bloqueia a VPN."><input id="nfConsent" type="checkbox"> Pedir a autorização da loja antes de cada acesso remoto da equipe</label>
       <label class="check" title="Uma máquina da loja com o app 1.14+ mede download e upload (uns 35 MB por dia, num servidor público de teste). Avisa se o download cair para menos da metade do normal."><input id="nfSpeed" type="checkbox"> Testar a velocidade da internet de madrugada (entre 2h e 5h) e avisar se cair muito</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
       <label>Portas liberadas nesta rede (vazio = todas)
@@ -702,14 +703,16 @@
 
   <dialog id="dlgReason">
     <form id="reasonForm" method="dialog">
-      <h2>Área de Trabalho Remota: <span id="rsName"></span></h2>
+      <h2><span id="rsWhat">Área de Trabalho Remota</span>: <span id="rsName"></span></h2>
       <label for="rsText">Motivo do acesso</label>
       <input id="rsText" list="rsList" maxlength="200" autocomplete="off" placeholder="Ex.: erro na emissão de nota no caixa 2">
       <datalist id="rsList"></datalist>
       <p id="rsHint" class="muted small">Vai para o registro de atividades e para o relatório mensal da loja (o cliente vê o motivo, sem o nome de quem acessou).</p>
+      <p id="rsWait" class="small hidden" role="status"></p>
       <div id="reasonError" class="error hidden"></div>
       <div class="actions">
-        <button type="submit" value="ok">Baixar o arquivo .rdp</button>
+        <button type="submit" id="rsGo" value="ok">Baixar o arquivo .rdp</button>
+        <button type="button" id="rsSkip" class="secondary admin-only hidden" title="Só em emergência: abre sem o Permitir da loja. Pede o motivo, que vai para o registro e para o Telegram/WhatsApp.">Pular a autorização</button>
         <button type="button" class="secondary" data-close>Cancelar</button>
       </div>
     </form>

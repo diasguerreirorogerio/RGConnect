@@ -46,6 +46,11 @@ static class UiSnapshot
         Application.DoEvents();
         Save(sa, args[0] + "-print.png");
 
+        var ca = new ConsentForm(new ConsentOrder { Id = 1, By = "tec", What = "pela Área de Trabalho Remota", Reason = "erro na emissão de nota fiscal no caixa 2, cliente esperando no balcão", Seconds = 120 });
+        ca.Show();
+        Application.DoEvents();
+        Save(ca, args[0] + "-autorizacao.png");
+
         var busy = new BusyForm("Aguardando a aprovação do administrador (2 min)...");
         busy.AllowCancel();
         busy.Show();

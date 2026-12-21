@@ -615,6 +615,21 @@ static class StatusTest
             Check(Screenshot.Question(so).Contains("(tec)") && Screenshot.Question(so).EndsWith("Enviar?"), "texto da pergunta");
         }
 
+        // ---------- autorização da loja antes do acesso (1.17.0) ----------
+        {
+            var co = Consent.Parse(Json.Parse("{\"consent\":{\"id\":7,\"by\":\"tec\",\"kind\":\"rdp\",\"what\":\"pela Área de Trabalho Remota\",\"reason\":\"nota\\nfiscal\\u0007 travada\",\"seconds\":120}}"));
+            Check(co != null && co.Id == 7 && co.By == "tec" && co.Seconds == 120, "pedido de acesso lido da consulta");
+            Check(co.Reason == "nota fiscal travada", "motivo sem quebras nem caracteres de controle");
+            Check(Consent.Question(co) == "O suporte (tec) quer acessar este computador pela Área de Trabalho Remota. Permitir?", "texto da pergunta");
+            Check(Consent.ReasonLine(co) == "Motivo informado: nota fiscal travada", "linha do motivo");
+            Check(Consent.Parse(Json.Parse("{\"consent\":null}")) == null && Consent.Parse(Json.Parse("{}")) == null && Consent.Parse(Json.Parse("{\"consent\":{\"id\":0}}")) == null, "sem pedido: nada");
+            var semNada = Consent.Parse(Json.Parse("{\"consent\":{\"id\":8,\"seconds\":99999}}"));
+            Check(semNada.Seconds == 120 && Consent.Question(semNada) == "O suporte quer acessar este computador remotamente. Permitir?" && Consent.ReasonLine(semNada) == "", "painel sem detalhes: texto genérico e 2 minutos");
+            Check(Consent.Clean(new string('x', 500), Consent.MaxText).Length == 200, "texto longo cortado");
+            var pedidoApp = PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"wake\":[],\"consent\":{\"id\":9,\"by\":\"ana\"}}"));
+            Check(pedidoApp.Consent != null && pedidoApp.Consent.Id == 9, "consulta do painel traz o pedido de acesso");
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));

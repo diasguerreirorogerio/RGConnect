@@ -403,13 +403,35 @@ Enter, é não enviar). **Sem resposta em 1 minuto, nada sai.** Se a loja aceita
   (`screenshot_sent` ou `screenshot_declined`, informado pelo app) e cada vez que alguém abre a imagem (`screenshot_view`).
 - Precisa do app 1.16 ou mais novo. Pedido que a máquina não recebe em 10 minutos vence.
 
+### Autorização da loja antes do acesso (opcional, por rede)
+
+Na configuração da rede (só administradores), a opção **Pedir a autorização da loja antes de cada acesso remoto da equipe** vem
+desligada. Ligada, quando alguém da equipe clica em **RDP** ou **Tela** numa máquina dessa rede, o painel pede o motivo do acesso e
+manda a pergunta para a máquina: "O suporte (fulano) quer acessar este computador pela Área de Trabalho Remota. Permitir?", com o
+motivo informado, por cima das outras janelas. **Negar** é o padrão se alguém apertar Enter. O painel espera na própria janela:
+
+- A máquina recebe o pedido na próxima consulta do app (até 1 minuto) e a loja tem **2 minutos** para responder. Sem resposta, o
+  acesso não é liberado; dá para pedir de novo.
+- Com o **Permitir**, quem pediu tem 10 minutos para baixar o `.rdp` ou abrir a tela, **uma vez**, só naquela máquina e só naquele tipo
+  de acesso. Outra pessoa da equipe não usa a autorização.
+- **Emergência:** o administrador pode clicar em **Pular a autorização** e escrever o motivo. O pulo vai para o registro de atividades
+  (`consent_skip`) e para o Telegram/WhatsApp.
+- Registro de atividades: o pedido (`consent_request`), a resposta da loja com o usuário do Windows (`consent_allowed`,
+  `consent_denied` ou `consent_no_answer`, informado pelo app) e, no `rdp_download` ou `remote_open`, qual autorização foi usada.
+- O **print da tela** já exige o **Enviar** da loja, que vale como autorização. A conta **cliente** (a própria loja) não precisa pedir.
+- Precisa do app 1.17 ou mais novo na máquina. Com um app mais antigo, o pedido fica sem resposta e só o pulo do administrador libera.
+
+**Limite:** isto é um aviso com registro, **não um bloqueio da VPN**. O aceite vem do app da máquina (que se identifica só pelo IP da
+VPN) e quem já está no PC de suporte consegue abrir a Área de Trabalho Remota direto pelo IP, sem o painel. O que o painel garante é que
+o arquivo `.rdp` e o link da tela só saem com o aceite daquela máquina (ou o pulo registrado do administrador).
+
 ### Ver a tela pelo navegador (opcional)
 
 O botão **Tela** (administradores e técnicos, máquinas online) abre a Área de Trabalho Remota numa aba do navegador, sem baixar `.rdp` e
 sem estar na rede de suporte: quem faz a conexão RDP é o **Apache Guacamole**, rodando no próprio VPS. O Guacamole pede o usuário e a
 senha do Windows na tela; o painel não guarda nenhuma senha. A cada clique, o painel gera um **link de uso único, só para quem clicou,
 que vale 1 minuto**; ele leva ao Guacamole com um pacote assinado e criptografado com `GUACAMOLE_JSON_KEY`, só com aquela máquina, que
-também vence em 1 minuto (o Guacamole aceita o mesmo pacote mais de uma vez dentro desse minuto; o uso único é garantido pelo link do painel). Contas cliente não têm o botão. Cada abertura vai para o registro
+também vence em 1 minuto (o Guacamole aceita o mesmo pacote mais de uma vez dentro desse minuto; o uso único é garantido pelo link do painel). Contas cliente não têm o botão. Como no RDP, o painel pede antes o motivo do acesso, que vai para o relatório mensal da loja. Cada abertura vai para o registro
 de atividades (`remote_open`, com quem abriu e qual máquina); a duração aparece no **registro de sessões** da máquina quando o app dela
 informa as conexões (1.5+). Não há gravação de vídeo.
 

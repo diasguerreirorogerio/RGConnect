@@ -25,6 +25,7 @@ import { qualityReport } from './conn-quality.js';
 import { createSpeedTests, SpeedError } from './speed-test.js';
 import { createReboots, RebootError } from './reboots.js';
 import { createScreenshots, ShotError } from './screenshots.js';
+import { createConsents, ConsentError, CONSENT_KINDS } from './consents.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
@@ -99,6 +100,7 @@ export function createApp(opts = {}) {
   const reboots = createReboots({ db, hs, alerts, now: opts.now });
   // print da tela sob pedido (a loja aceita na tela; app 1.16+)
   const screenshots = createScreenshots({ db, hs, now: opts.now });
+  const consents = createConsents({ db, hs, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -382,6 +384,8 @@ export function createApp(opts = {}) {
       reboot: await reboots.orderFor(ip),
       // screenshot: pedido de print da tela (a loja precisa aceitar), ou null
       screenshot: await screenshots.orderFor(ip),
+      // consent: a equipe pede para acessar esta máquina; a loja precisa clicar em Permitir (redes com a opção ligada), ou null
+      consent: await consents.orderFor(ip),
     });
   }));
 
@@ -401,6 +405,20 @@ export function createApp(opts = {}) {
     const r = screenshots.answer((req.body || {}).ip, req.body);
     if (r) audit(db, { actor: `app:${r.name}`, action: r.status === 'enviado' ? 'screenshot_sent' : 'screenshot_declined', ip: req.ip,
       detail: { id: r.id, name: r.name, pedidoPor: r.by, usuarioWindows: r.windowsUser || '', resposta: r.status } });
+    res.json({ ok: true });
+  }));
+
+  // Resposta da loja ao pedido de acesso (Permitir, Negar ou sem resposta), com o usuário do Windows. Só vale para o pedido entregue
+  // a este IP. Responde sempre igual.
+  app.post('/api/app/consent', wrap(async (req, res) => {
+    const lim = checksLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const r = consents.answer((req.body || {}).ip, req.body);
+    if (r) {
+      const action = { permitido: 'consent_allowed', negado: 'consent_denied' }[r.status] || 'consent_no_answer';
+      audit(db, { actor: `app:${r.name}`, action, ip: req.ip,
+        detail: { id: r.id, name: r.name, network: r.network, acesso: r.kind, pedidoPor: r.by, usuarioWindows: r.windowsUser || '', resposta: r.status } });
+    }
     res.json({ ok: true });
   }));
 
@@ -902,6 +920,39 @@ export function createApp(opts = {}) {
     res.json({ suggestions: accessReasons.suggestions(req.admin.username), required: req.admin.role !== 'cliente' });
   });
 
+  // Autorização da loja antes do acesso (redes com a opção ligada): administrador e técnico pedem; a loja clica em Permitir na máquina.
+  const consentErr = (e) => { if (e instanceof ConsentError) throw new UserError(e.message, e.status); throw e; };
+  const useConsent = (id, what) => { try { return consents.use(id, what); } catch (e) { return consentErr(e); } };
+  const consentLog = (c) => (c ? { autorizacao: c.id, ...(c.status === 'pulado' ? { pulado: c.skipReason } : { usuarioWindows: c.windowsUser || '' }) } : {});
+  const reasonFrom = (v) => {
+    try { return cleanReason(v === undefined ? undefined : String(v)); } catch (e) {
+      if (e instanceof ReasonError) throw new UserError(e.message, e.status);
+      throw e;
+    }
+  };
+  admin.post('/members/:nodeId/consent', wrap(async (req, res) => {
+    const b = req.body || {};
+    const reason = reasonFrom(b.motivo);
+    if (!reason) throw new UserError('Informe o motivo do acesso.', 400);
+    let r;
+    try { r = await consents.request(req.params.nodeId, { kind: b.kind, actor: req.admin.username, reason }); } catch (e) { consentErr(e); }
+    if (!r.required) return res.json(r);
+    log(req, 'consent_request', { id: r.id, node: req.params.nodeId, name: r.name, network: r.network, acesso: r.kind, motivo: reason });
+    res.status(201).json(r);
+  }));
+  admin.get('/consents/:id', (req, res) => { try { res.json(consents.get(req.params.id)); } catch (e) { consentErr(e); } });
+  // Emergência: só o administrador pula o aceite, com o motivo; vai para o registro e para o Telegram/WhatsApp.
+  admin.post('/members/:nodeId/consent/skip', adminOnly, wrap(async (req, res) => {
+    const b = req.body || {};
+    const reason = reasonFrom(b.motivo);
+    if (!reason) throw new UserError('Informe o motivo do acesso.', 400);
+    let r;
+    try { r = await consents.skip(req.params.nodeId, { kind: b.kind, actor: req.admin.username, reason, skipReason: b.skipReason }); } catch (e) { consentErr(e); }
+    log(req, 'consent_skip', { id: r.id, node: req.params.nodeId, name: r.name, network: r.network, acesso: r.kind, motivo: reason, pulado: r.skipReason });
+    alerts.send(`⚠️ <b>${escHtml(req.admin.username)}</b> pulou a autorização da loja para abrir a ${escHtml(CONSENT_KINDS[r.kind])} de <b>${escHtml(r.name)}</b> (rede <b>${escHtml(r.network)}</b>). Motivo: ${escHtml(r.skipReason)}`, { kind: 'autorizacao_pulada' });
+    res.status(201).json(r);
+  }));
+
   // Área de Trabalho Remota: a equipe informa o motivo (?motivo=...), que vai para o registro e para o relatório mensal da loja.
   // A conta cliente acessa as próprias máquinas sem precisar de motivo.
   admin.get('/members/:nodeId/rdp', wrap(async (req, res) => {
@@ -912,8 +963,12 @@ export function createApp(opts = {}) {
     }
     if (!reason && req.admin.role !== 'cliente') throw new UserError('Informe o motivo do acesso.', 400);
     const f = await svc.rdpFile(req.params.nodeId, { networks: req.scope });
+    let consent = null;
+    if (req.admin.role !== 'cliente' && consents.requiredFor(f.network)) {
+      consent = useConsent(req.query.consent, { nodeId: req.params.nodeId, kind: 'rdp', actor: req.admin.username });
+    }
     accessReasons.record({ actor: req.admin.username, kind: 'rdp', nodeId: req.params.nodeId, nodeName: f.name, network: f.network, reason });
-    log(req, 'rdp_download', { node: req.params.nodeId, name: f.name, ...(reason ? { motivo: reason } : {}) });
+    log(req, 'rdp_download', { node: req.params.nodeId, name: f.name, ...(reason ? { motivo: reason } : {}), ...consentLog(consent) });
     res.type('application/x-rdp')
       .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
       .send(f.content);
@@ -952,6 +1007,9 @@ export function createApp(opts = {}) {
   // Ver a tela pelo navegador: administrador e técnico. Devolve o endereço do Guacamole com um pacote de uso único que vale 1 minuto.
   admin.get('/remote-desktop', (req, res) => res.json({ enabled: guac.enabled && req.admin.role !== 'cliente', problem: guac.problem || null }));
   admin.post('/members/:nodeId/remote', wrap(async (req, res) => {
+    const b = req.body || {};
+    const reason = reasonFrom(b.motivo);
+    if (!reason) throw new UserError('Informe o motivo do acesso.', 400);
     const node = await svc.findNode(req.params.nodeId);
     const ip = (node.ipAddresses || []).find((a) => a.includes('.'));
     const name = node.givenName || node.name;
@@ -963,12 +1021,16 @@ export function createApp(opts = {}) {
       if (e instanceof RemoteError) throw new UserError(e.message, e.status);
       throw e;
     }
+    const network = node.user?.name || '';
+    const consent = consents.requiredFor(network)
+      ? useConsent(b.consent, { nodeId: req.params.nodeId, kind: 'tela', actor: req.admin.username }) : null;
+    accessReasons.record({ actor: req.admin.username, kind: 'tela', nodeId: req.params.nodeId, nodeName: name, network, reason });
     // O Guacamole aceita o mesmo pacote mais de uma vez enquanto ele vale (1 minuto): por isso o painel entrega um link próprio, de
     // uso único e só para quem pediu, que redireciona para o Guacamole.
     for (const [k, v] of remoteLinks) if (v.exp < t) remoteLinks.delete(k);
     const nonce = crypto.randomBytes(18).toString('base64url');
     remoteLinks.set(nonce, { url: r.url, actor: req.admin.username, exp: t + GUAC_LINK_MS });
-    log(req, 'remote_open', { node: req.params.nodeId, name, network: node.user?.name || '' });
+    log(req, 'remote_open', { node: req.params.nodeId, name, network, motivo: reason, ...consentLog(consent) });
     res.json({ url: `/api/admin/remote/${nonce}`, expires: r.expires });
   }));
   admin.get('/remote/:nonce', (req, res) => {

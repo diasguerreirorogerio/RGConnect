@@ -118,6 +118,10 @@ export function openDb(dataDir) {
     // 1 = testar a velocidade da internet da loja de madrugada (veja speed-test.js)
     db.exec('ALTER TABLE networks ADD COLUMN speed_test INTEGER NOT NULL DEFAULT 0');
   }
+  if (!cols.includes('require_consent')) {
+    // 1 = a loja precisa clicar em Permitir antes do RDP ou da tela pelo navegador (veja consents.js)
+    db.exec('ALTER TABLE networks ADD COLUMN require_consent INTEGER NOT NULL DEFAULT 0');
+  }
   const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
   if (!reqCols.includes('auth_id')) {
     // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular
@@ -260,6 +264,25 @@ export function openDb(dataDir) {
       has_image     INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS screenshot_requests_open ON screenshot_requests (status, ip);
+
+    CREATE TABLE IF NOT EXISTS consent_requests (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id       TEXT NOT NULL,
+      node_name     TEXT NOT NULL DEFAULT '',
+      network       TEXT NOT NULL DEFAULT '',
+      ip            TEXT NOT NULL,
+      kind          TEXT NOT NULL,
+      requested_by  TEXT NOT NULL DEFAULT '',
+      reason        TEXT NOT NULL DEFAULT '',
+      created_at    TEXT NOT NULL,
+      delivered_at  TEXT,
+      answered_at   TEXT,
+      status        TEXT NOT NULL DEFAULT 'pendente',
+      win_user      TEXT NOT NULL DEFAULT '',
+      skip_reason   TEXT NOT NULL DEFAULT '',
+      used_at       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS consent_requests_open ON consent_requests (status, ip);
 
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,
