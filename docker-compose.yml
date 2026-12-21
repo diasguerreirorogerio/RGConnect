@@ -64,12 +64,37 @@ services:
       EMAIL_TO: ${EMAIL_TO:-}
       EMAIL_AVISOS: ${EMAIL_AVISOS:-}
       RESUMO_SEMANAL: ${RESUMO_SEMANAL:-}
+      GUACAMOLE_JSON_KEY: ${GUACAMOLE_JSON_KEY:-}
+      GUACAMOLE_URL: ${GUACAMOLE_URL:-}
       TRUST_PROXY: "1"
     # deixa o painel alcançar um serviço do próprio VPS (ex.: Evolution API) em http://host.docker.internal:PORTA
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./data/panel:/data
+
+  # Ver a tela pelo navegador (opcional): Apache Guacamole. Só sobe com COMPOSE_PROFILES=tela no .env (veja o README).
+  # O guacd faz a conexão RDP com as lojas pelo IP da VPN: o VPS precisa estar na rede de suporte pelo Tailscale.
+  guacd:
+    image: docker.io/guacamole/guacd:${GUACAMOLE_VERSION:-1.5.5}
+    container_name: rgconnect-guacd
+    restart: unless-stopped
+    profiles: ["tela"]
+
+  guacamole:
+    image: docker.io/guacamole/guacamole:${GUACAMOLE_VERSION:-1.5.5}
+    container_name: rgconnect-guacamole
+    restart: unless-stopped
+    profiles: ["tela"]
+    depends_on:
+      - guacd
+    environment:
+      GUACD_HOSTNAME: guacd
+      # login só pelos pacotes de uso único que o painel gera (extensão JSON auth); sem banco e sem usuários próprios
+      JSON_SECRET_KEY: ${GUACAMOLE_JSON_KEY:-}
+    # só no próprio VPS: quem publica na internet é o Caddy (caminho /guacamole/ do painel)
+    ports:
+      - "127.0.0.1:8085:8080"
 
   caddy:
     image: docker.io/library/caddy:2-alpine

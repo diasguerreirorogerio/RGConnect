@@ -405,6 +405,41 @@ máquina na VPN. Basta abrir o arquivo num computador que esteja na rede de supo
 - Contas cliente acessam as próprias máquinas sem precisar de motivo (se escreverem, fica registrado do mesmo jeito).
 - O motivo vai para o registro de atividades (ação `rdp_download`) e para o **relatório do mês** da loja. Fica guardado por cerca de 13 meses.
 
+### Ver a tela pelo navegador (opcional)
+
+O botão **Tela** (administradores e técnicos, máquinas online) abre a Área de Trabalho Remota numa aba do navegador, sem baixar `.rdp` e
+sem estar na rede de suporte: quem faz a conexão RDP é o **Apache Guacamole**, rodando no próprio VPS. O Guacamole pede o usuário e a
+senha do Windows na tela; o painel não guarda nenhuma senha. A cada clique, o painel gera um **link de uso único, só para quem clicou,
+que vale 1 minuto**; ele leva ao Guacamole com um pacote assinado e criptografado com `GUACAMOLE_JSON_KEY`, só com aquela máquina, que
+também vence em 1 minuto (o Guacamole aceita o mesmo pacote mais de uma vez dentro desse minuto; o uso único é garantido pelo link do painel). Contas cliente não têm o botão. Cada abertura vai para o registro
+de atividades (`remote_open`, com quem abriu e qual máquina); a duração aparece no **registro de sessões** da máquina quando o app dela
+informa as conexões (1.5+). Não há gravação de vídeo.
+
+Para ligar, no VPS:
+
+1. O VPS precisa estar **na rede de suporte** pelo Tailscale (é ele que alcança as lojas). Confira com `tailscale status`; se ainda não
+   estiver, crie uma chave na rede de suporte (Chaves, no painel) e rode
+   `sudo tailscale up --login-server https://SEU_HS_HOST --authkey CHAVE --hostname vps-rgconnect`.
+2. No `.env`: `COMPOSE_PROFILES=tela` e `GUACAMOLE_JSON_KEY=` com o resultado de `openssl rand -hex 16` (instalações novas já vêm com a chave).
+3. `cd /opt/rgconnect && sudo docker compose up -d` (baixa e sobe o `guacd` e o `guacamole`; o Guacamole escuta só em `127.0.0.1:8085`).
+4. **Caddy do servidor**: no bloco do painel (`VPN_HOST`), coloque o caminho do Guacamole antes do painel, assim:
+
+   ```
+   handle /guacamole/* {
+   	reverse_proxy 127.0.0.1:8085
+   }
+   handle {
+   	reverse_proxy ENDEREÇO_ATUAL_DO_PAINEL
+   }
+   ```
+
+   e rode `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`. (Com o Caddy do compose, o `caddy/Caddyfile`
+   do repositório já tem esse caminho.)
+5. Na máquina da loja, a **Área de Trabalho Remota precisa estar ligada** e a porta 3389 liberada para a rede de suporte (as regras por
+   porta da rede, se houver, precisam incluir 3389).
+
+Sem `GUACAMOLE_JSON_KEY`, o botão não aparece e nada muda.
+
 ### 9. Contas para a equipe e busca
 
 **Usuários** (botão no topo, só para administradores): cada técnico tem seu próprio login, e o registro de atividades

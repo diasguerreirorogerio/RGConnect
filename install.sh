@@ -78,6 +78,7 @@ if [[ ! -f .env ]]; then
   printf "ADMIN_PASSWORD='%s'\n" "$pw" >> .env.tmp
   mv .env.tmp .env
   sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -hex 32)|" .env
+  sed -i "s|^GUACAMOLE_JSON_KEY=.*|GUACAMOLE_JSON_KEY=$(openssl rand -hex 16)|" .env
   chmod 600 .env
   c_ok ".env criado."
 fi
