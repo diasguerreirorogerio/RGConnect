@@ -114,6 +114,14 @@ export function openDb(dataDir) {
     // avisos da loja pausados até esta hora (UTC, 'YYYY-MM-DD HH:MM:SS'); '' = não pausados (veja alert-pause.js)
     db.exec("ALTER TABLE networks ADD COLUMN alerts_paused_until TEXT NOT NULL DEFAULT ''");
   }
+  if (!cols.includes('speed_test')) {
+    // 1 = testar a velocidade da internet da loja de madrugada (veja speed-test.js)
+    db.exec('ALTER TABLE networks ADD COLUMN speed_test INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!cols.includes('report_emails')) {
+    // e-mails que recebem o relatório mensal desta rede (separados por vírgula; '' = nenhum). Veja report-email.js
+    db.exec("ALTER TABLE networks ADD COLUMN report_emails TEXT NOT NULL DEFAULT ''");
+  }
   const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
   if (!reqCols.includes('auth_id')) {
     // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular
@@ -194,6 +202,32 @@ export function openDb(dataDir) {
       uptime_s    INTEGER,
       reported_at TEXT NOT NULL
     );
+
+    -- Qualidade da conexão informada pelo app (1.13.0+), a cada 15 minutos: latência até o retransmissor mais próximo, UDP,
+    -- NAT difícil e conexões ativas diretas ou pelo relé. Autodeclarado: só exibição. Guarda 31 dias.
+    CREATE TABLE IF NOT EXISTS conn_samples (
+      ip            TEXT NOT NULL,
+      at            TEXT NOT NULL,
+      derp_ms       INTEGER,
+      udp           INTEGER NOT NULL DEFAULT 1,
+      hard_nat      INTEGER NOT NULL DEFAULT 0,
+      direct_peers  INTEGER NOT NULL DEFAULT 0,
+      relay_peers   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS conn_samples_ip ON conn_samples (ip, at);
+
+    -- Testes de velocidade da internet das lojas (app 1.14.0+), um por dia de madrugada. Autodeclarado: só exibição e aviso.
+    CREATE TABLE IF NOT EXISTS speed_tests (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      network    TEXT NOT NULL,
+      ip         TEXT NOT NULL,
+      node_name  TEXT NOT NULL DEFAULT '',
+      day        TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      down_mbps  REAL NOT NULL,
+      up_mbps    REAL
+    );
+    CREATE INDEX IF NOT EXISTS speed_tests_net ON speed_tests (network, at);
 
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,
@@ -294,6 +328,19 @@ export function openDb(dataDir) {
       updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
       updated_by  TEXT NOT NULL DEFAULT ''
     );
+
+    -- Motivo de cada acesso aberto pelo painel (Área de Trabalho Remota): quem, quando, qual máquina e por quê.
+    CREATE TABLE IF NOT EXISTS access_reasons (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      actor      TEXT NOT NULL DEFAULT '',
+      kind       TEXT NOT NULL DEFAULT 'rdp',
+      node_id    TEXT NOT NULL DEFAULT '',
+      node_name  TEXT NOT NULL DEFAULT '',
+      network    TEXT NOT NULL DEFAULT '',
+      reason     TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS access_reasons_net ON access_reasons (network, at);
   `);
   return db;
 }

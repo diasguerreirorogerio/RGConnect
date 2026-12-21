@@ -161,6 +161,7 @@
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
                 <button id="btnMsgNet" class="secondary small staff-only" title="A mesma mensagem na tela de todas as máquinas desta rede">Mensagem para a loja</button>
+                <button id="btnQuality" class="secondary small" title="Latência, uso do relé da VPS e quedas de cada máquina desta loja">Conexão</button>
                 <button id="btnStale" class="secondary small admin-only">Limpar antigas</button>
                 <button id="btnRefresh" class="secondary small">Atualizar</button>
               </div>
@@ -230,6 +231,7 @@
       <label class="check"><input id="nfJoin" type="checkbox" checked> Aceitando novos membros</label>
       <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
       <label class="check"><input id="nfNotify" type="checkbox"> Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline, com disco quase cheio ou com problema</label>
+      <label class="check" title="Uma máquina da loja com o app 1.14+ mede download e upload (uns 35 MB por dia, num servidor público de teste). Avisa se o download cair para menos da metade do normal."><input id="nfSpeed" type="checkbox"> Testar a velocidade da internet de madrugada (entre 2h e 5h) e avisar se cair muito</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
       <label>Portas liberadas nesta rede (vazio = todas)
         <input id="nfPorts" placeholder="ex.: 3389, 5432, udp:53, 8000-8010" autocomplete="off" spellcheck="false">
@@ -501,6 +503,31 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgQuality" style="max-width:860px">
+    <form method="dialog">
+      <h2>Qualidade da conexão: <span id="qName"></span></h2>
+      <label for="qDays" class="small">Período</label>
+      <select id="qDays"><option value="1">últimas 24 horas</option><option value="7" selected>últimos 7 dias</option><option value="30">últimos 30 dias</option></select>
+      <p class="muted small">Latência até o servidor retransmissor mais próximo, medida pelo app 1.13 ou mais novo a cada 15 minutos (informado pela própria
+        máquina). "Pelo relé" é quando a conexão não consegue ir direto e passa pela VPS: funciona, mas fica mais lenta. Quedas e tempo offline
+        vêm do painel.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Latência</th><th>Típica / pior</th><th>Pelo relé</th><th>Quedas</th><th>Offline</th></tr></thead>
+        <tbody id="qRows"></tbody>
+      </table></div>
+      <p class="muted small"><span class="q-dot"></span> direto &nbsp; <span class="q-dot relay"></span> pelo relé. Linhas sem gráfico: máquina sem o app 1.13.</p>
+      <h3>Velocidade da internet</h3>
+      <p id="qSpeedInfo" class="muted small"></p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Download</th><th>Upload</th><th>Medido em</th></tr></thead>
+        <tbody id="qSpeed"></tbody>
+      </table></div>
+      <div class="actions"><button type="button" id="btnSpeedNow" class="small secondary staff-only">Testar velocidade agora</button></div>
+      <div id="qError" class="error hidden"></div>
+      <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+    </form>
+  </dialog>
+
   <dialog id="dlgInventory" style="max-width:760px">
     <h2>Inventário de <span id="invName"></span></h2>
     <p id="invWhen" class="small muted"></p>
@@ -519,6 +546,12 @@
       <tbody id="invNics"></tbody>
     </table></div>
     <p id="invWifiOnly" class="small muted hidden">Esta máquina só tem Wi-Fi: o Wake-on-LAN quase nunca funciona sem o cabo de rede.</p>
+    <h3>Certificados digitais</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Certificado</th><th>CNPJ/CPF</th><th>Vence em</th></tr></thead>
+      <tbody id="invCerts"></tbody>
+    </table></div>
+    <p class="small muted">Certificados ICP-Brasil (A1) instalados no Windows desta máquina, lidos pelo app 1.12 ou mais novo. Arquivos .pfx soltos numa pasta não aparecem.</p>
     <h3>Programas instalados (<span id="invProgCount"></span>)</h3>
     <input id="invFilter" placeholder="Procurar programa" autocomplete="off">
     <div class="table-wrap" style="max-height:34vh;overflow:auto;margin-top:8px"><table>
@@ -628,6 +661,21 @@
     <div id="avNets"></div>
     <div id="avError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgReason">
+    <form id="reasonForm" method="dialog">
+      <h2>Área de Trabalho Remota: <span id="rsName"></span></h2>
+      <label for="rsText">Motivo do acesso</label>
+      <input id="rsText" list="rsList" maxlength="200" autocomplete="off" placeholder="Ex.: erro na emissão de nota no caixa 2">
+      <datalist id="rsList"></datalist>
+      <p id="rsHint" class="muted small">Vai para o registro de atividades e para o relatório mensal da loja (o cliente vê o motivo, sem o nome de quem acessou).</p>
+      <div id="reasonError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Baixar o arquivo .rdp</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlgNote">

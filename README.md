@@ -257,7 +257,10 @@ O painel pode avisar num chat ou grupo do Telegram quando:
   no firewall, aviso do Tailscale). O aviso sai uma vez; se o problema continuar, lembra de novo depois de 7 dias; quando ele
   some, chega um aviso curto ("o disco C: voltou a ter espaço"). "RDP desligado" e "usa o servidor antigo" não avisam. Essa
   informação é **autodeclarada** pelo app: serve de pista para o suporte, não decide acesso. Máquinas com app anterior ao 1.6.0
-  não mandam o inventário, então não avisam de disco.
+  não mandam o inventário, então não avisam de disco;
+- numa rede marcada assim, um **certificado digital A1** (ICP-Brasil, e-CNPJ ou e-CPF) instalado no Windows de uma máquina vence em
+  **30 dias ou menos** (ou já venceu). O mesmo certificado em várias máquinas da loja avisa uma vez só; se continuar, lembra a cada
+  7 dias; quando ele sai da máquina (renovado ou removido), chega um aviso curto. Precisa do app 1.12 ou mais novo.
 
 **Loja inteira offline: um aviso só.** Máquinas da mesma rede que caem quase juntas (até 2 minutos de diferença) chegam num
 aviso só, com os nomes ("3 máquinas da rede Loja Centro estão offline há 10 min: caixa01, caixa02 e servidor"). Quando **todas**
@@ -332,6 +335,33 @@ Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou Wha
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
 
+### Avisos e relatório mensal por e-mail (opcional)
+
+O e-mail é um terceiro canal, com dois usos que funcionam juntos ou separados:
+- **avisos** para a equipe (`EMAIL_TO`): por padrão os mesmos do WhatsApp (offline, volta, disco, problemas, pedidos de ajuda, resumo semanal);
+  com `EMAIL_AVISOS=todos`, os mesmos do Telegram;
+- **relatório do mês para o cliente**: no relatório da loja (Disponibilidade > Relatório do mês), um administrador cadastra até 20 e-mails.
+  Todo dia 1º, a partir das 8h (Brasília), o relatório do mês anterior vai sozinho para eles; se o painel estava fora do ar, sai até o dia 3.
+  O botão **Enviar este mês agora** manda na hora. O e-mail leva a versão do cliente (disponibilidade, quedas, quantos pedidos de ajuda e
+  quantos acessos, sem o texto dos pedidos nem os nomes de quem acessou) e o link para o relatório no painel.
+
+Serve qualquer servidor SMTP (o da hospedagem do seu domínio, Gmail com uma "senha de app", Microsoft 365 etc.). No `.env`:
+
+```bash
+SMTP_HOST=smtp.seudominio.com.br
+SMTP_PORT=                     # vazio = 587 (starttls) ou 465 (ssl)
+SMTP_SEGURANCA=                # starttls (padrão), ssl ou nenhuma (só servidor no próprio VPS, sem senha)
+SMTP_USER=avisos@seudominio.com.br
+SMTP_PASSWORD=...
+EMAIL_FROM=                    # vazio = SMTP_USER
+EMAIL_TO=voce@seudominio.com.br  # quem recebe os avisos, separados por vírgula; vazio = só os relatórios das lojas
+EMAIL_AVISOS=                  # vazio = os mesmos do WhatsApp; "todos" = os mesmos do Telegram
+```
+
+Depois rode `sudo docker compose up -d panel` e use **Testar aviso**. O painel só manda a senha depois de ligar a criptografia (STARTTLS ou SSL)
+e confere o certificado do servidor; com `SMTP_SEGURANCA=nenhuma`, usuário e senha são recusados. Os envios aparecem em **Avisos enviados**
+com `[E-mail]` na frente, inclusive as falhas com a resposta do servidor; a senha nunca é gravada.
+
 ### Pausar avisos de uma loja
 
 Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os
@@ -367,8 +397,13 @@ o resumo diz que ainda não tem notícia do backup.
 
 ### 8. Área de Trabalho Remota pelo painel
 
-Na lista de membros, o botão **RDP** baixa um arquivo `.rdp` já apontando para o IP da máquina na VPN.
-Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma rede).
+Na lista de membros (e na busca), o botão **RDP** pede o **motivo do acesso** e baixa um arquivo `.rdp` já apontando para o IP da
+máquina na VPN. Basta abrir o arquivo num computador que esteja na rede de suporte (ou na mesma rede).
+
+- Administradores e técnicos precisam escrever o motivo (de 3 a 200 caracteres). A caixa sugere os últimos motivos da própria pessoa e
+  alguns comuns ("Problema na impressora", "Erro na emissão de nota").
+- Contas cliente acessam as próprias máquinas sem precisar de motivo (se escreverem, fica registrado do mesmo jeito).
+- O motivo vai para o registro de atividades (ação `rdp_download`) e para o **relatório do mês** da loja. Fica guardado por cerca de 13 meses.
 
 ### Ver a tela pelo navegador (opcional)
 
@@ -564,10 +599,12 @@ aparecem. Uma **queda** é cada vez que a máquina saiu da VPN, mesmo que por po
 (**Imprimir ou salvar em PDF**, e no navegador escolha "Salvar como PDF") e mandar ao cliente. Ela traz, para o mês escolhido:
 - a disponibilidade de cada máquina (a mesma conta acima);
 - os pedidos de ajuda do mês, quantos foram resolvidos e quantos estão em aberto;
+- os acessos abertos pelo painel (botão **RDP**), com quando, a máquina e o motivo informado pela equipe;
 - os acessos de suporte às máquinas da loja e o tempo somado (informados pelo app 1.5 ou mais novo, autodeclarados).
 
-Administradores e técnicos veem o detalhe: o texto de cada pedido, quem resolveu, e de qual máquina veio cada acesso. Contas cliente abrem
-o relatório só das redes delas, com os números, sem o texto dos pedidos nem os nomes de quem acessou. Cada relatório aberto vai para o
+Administradores e técnicos veem o detalhe: o texto de cada pedido, quem resolveu, quem abriu cada acesso e de qual máquina veio cada
+conexão. Contas cliente abrem o relatório só das redes delas, com os números, sem o texto dos pedidos nem os nomes de quem acessou; dos
+acessos abertos pelo painel, o cliente vê quando, a máquina e o motivo. Cada relatório aberto vai para o
 registro de atividades.
 
 ### Atualização sem perguntar (versões assinadas)
@@ -626,6 +663,12 @@ programas instalados (até 400). Na lista de **Membros** aparece o botão **Inve
 **disco quase cheio** quando um disco tem menos de 10% livre. É **autodeclarado**: serve para consulta e para o Wake-on-LAN, nunca
 para decidir acesso. Um inventário com mais de 30 dias deixa de aparecer.
 
+**Certificados digitais (app 1.12+).** O inventário traz também os certificados ICP-Brasil com chave privada dos repositórios
+"Pessoal" do usuário e da máquina no Windows: só o nome do titular, o CNPJ/CPF, a data de vencimento e a impressão digital (o
+certificado em si e a senha nunca saem da máquina). Eles aparecem numa tabela do **Inventário**, e a lista de **Membros** mostra o selo
+**🔐 vence em N dias** a partir de 30 dias antes. Certificados guardados só como arquivo `.pfx` numa pasta (sem instalar no Windows)
+não aparecem.
+
 ### Ligar uma máquina desligada (Wake-on-LAN)
 
 Numa máquina **offline** cujo inventário já trouxe o MAC, o botão **Ligar** (equipe) pede a outra máquina **ligada** da mesma rede,
@@ -646,6 +689,31 @@ memória e há quanto tempo o Windows está ligado. Na lista de **Membros**, a m
 `CPU 12% · memória 48% · ligada há 3 dias`. Ele fica destacado com CPU ou memória a partir de 90% ou com a máquina ligada há
 30 dias ou mais (reiniciar costuma resolver lentidão e atualizações pendentes). Número com mais de 15 minutos não aparece. É
 **autodeclarado**: só exibição, nunca decide acesso.
+
+### Qualidade da conexão por loja
+
+O botão **Conexão**, acima da lista de membros, mostra para cada máquina da loja, nas últimas 24 horas, 7 ou 30 dias:
+- um gráfico da **latência** até o servidor retransmissor mais próximo (ponto verde = conexão direta; laranja = **pelo relé** da VPS),
+  com a latência típica (mediana) e a pior (95%);
+- quanto do tempo as conexões passaram **pelo relé** (funciona, mas fica mais lento), e os selos **sem UDP** (a internet da loja bloqueia
+  UDP e tudo passa pelo relé) e **NAT difícil** (o roteador muda a porta a cada destino);
+- as **quedas** e o tempo offline, contados pelo próprio painel (os mesmos de Disponibilidade).
+
+A latência e o relé vêm do app 1.13 ou mais novo, que roda `tailscale netcheck` a cada 15 minutos e manda junto com CPU e memória
+(autodeclarado: só exibição). O painel guarda 31 dias. Contas cliente veem só as redes delas.
+
+### Teste de velocidade da internet da loja
+
+Em **Configurar** a rede, marque **Testar a velocidade da internet de madrugada**. Uma vez por dia, entre 2h e 5h (Brasília, num minuto
+fixo para cada loja, para não testarem todas juntas), o painel pede a **uma** máquina da loja com o app 1.14 ou mais novo (a de menor IP
+entre as ligadas) que meça a internet: ela baixa até 25 MB e envia 10 MB a um servidor público de teste (`speed.cloudflare.com`), com
+limite de 30 segundos em cada sentido, e manda o resultado. Isso gasta uns 35 MB por dia da internet da loja (cerca de 1 GB por mês):
+pense nisso em lojas com internet 4G limitada.
+
+O resultado aparece no diálogo **Conexão** (seção Velocidade da internet), com download, upload e a máquina que mediu. Se o download
+cair para **menos da metade do normal** da loja (mediana dos últimos 7 testes, com pelo menos 3), sai um aviso (Telegram, WhatsApp e
+e-mail, nas redes marcadas com "Avisar"). O botão **Testar velocidade agora** (equipe) pede um teste fora do horário, mesmo com o teste
+diário desligado; a máquina escolhida recebe o pedido em até 1 minuto. O painel guarda 90 dias. Autodeclarado: só exibe e avisa.
 
 ### Enviar arquivos para uma máquina
 

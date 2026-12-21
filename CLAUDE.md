@@ -73,6 +73,10 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 
 - Nada foi exercitado no VPS real de ponta a ponta: backup externo, monitoramento, restauração.
 - Sem testes com Telegram, cliente Tailscale ou celular reais. Os avisos pelo WhatsApp (CallMeBot e Evolution API v2) só foram testados contra servidores simulados, com o formato das documentações; a resposta de recusa da CallMeBot é reconhecida pelo texto.
+- App 1.12 (certificados digitais A1 no inventário): a interpretação do certificado tem teste; a leitura do repositório do Windows (`X509Store`) não foi exercitada num Windows real.
+- App 1.13 (qualidade da conexão): a interpretação do `tailscale netcheck --format=json` tem teste com o formato da documentação; o comando num Windows real e com o DERP embutido do Headscale não foi exercitado. O gráfico não foi aberto no navegador.
+- App 1.14 (teste de velocidade): medido no Linux (Mono) contra um servidor HTTP local; o servidor da Cloudflare de verdade, um Windows real e o consumo de dados numa internet 4G não foram exercitados.
+- E-mail (SMTP próprio em `src/email.js`, sem dependência nova): testado contra um servidor SMTP simulado (STARTTLS, SSL, login e recusas); nenhum provedor real (Gmail, Microsoft 365, hospedagem) foi exercitado.
 - Tela pelo navegador (Guacamole): o CI confere contra um Guacamole real que o pacote do painel é aceito e vence (o Guacamole aceita o mesmo pacote de novo dentro do minuto: o uso único é do link do painel); a conexão RDP de verdade (guacd alcançando a loja pelo Tailscale do VPS através da rede do Docker), o Caddy do servidor e a tela no navegador não foram exercitados.
 - O exe não é assinado digitalmente (o Windows pode avisar na primeira execução).
 - Windows 7 e 8 não são suportados (o Tailscale atual exige Windows 10+); o app avisa e sai. A leitura da versão pelo registro não foi exercitada num Windows real.

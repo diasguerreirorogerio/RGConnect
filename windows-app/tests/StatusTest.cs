@@ -354,6 +354,21 @@ static class StatusTest
         var payload = Json.Parse(Json.Serialize(invTeste.ToPayload()));
         Check(Json.Str(payload, "os") == "Windows 11 Pro" && Json.Long(payload, "ramMb") == 8192, "inventário vira o JSON que o painel espera");
         Check(Json.Serialize(invTeste.ToPayload()).Contains("\"mac\":\"A4:BB:6D:12:34:56\""), "MAC no JSON");
+        // ---------- certificados digitais (1.12.0) ----------
+        var venc = new DateTime(2027, 3, 10, 15, 0, 0, DateTimeKind.Utc);
+        var ecnpj = Inventory.ParseIcp("CN=PADARIA BOM PAO LTDA:12345678000199, OU=Certificado PJ A1, O=ICP-Brasil, C=BR", "CN=AC SOLUTI v5, O=ICP-Brasil, C=BR", venc, "ab cd ef 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef 01");
+        Check(ecnpj != null && ecnpj.Name == "PADARIA BOM PAO LTDA" && ecnpj.Doc == "12345678000199" && ecnpj.Thumb == "ABCDEF0123456789ABCDEF0123456789ABCDEF01", "e-CNPJ: nome, CNPJ e impressão digital");
+        var ecpf = Inventory.ParseIcp("CN=\"SILVA, JOAO:12345678901\", OU=RFB e-CPF A1", "CN=AC Certisign RFB G5", venc, new string('1', 40));
+        Check(ecpf != null && ecpf.Name == "SILVA, JOAO" && ecpf.Doc == "12345678901", "e-CPF com vírgula no nome (entre aspas)");
+        Check(Inventory.ParseIcp("CN=localhost", "CN=localhost", venc, new string('2', 40)) == null, "certificado comum (não ICP-Brasil) fica de fora");
+        Check(Inventory.ParseIcp("CN=EMPRESA:12345678000199", "CN=x", venc, "curta") == null, "impressão digital inválida: fora");
+        Check(Inventory.ParseIcp("CN=Loja", "OU=x, O=ICP-Brasil", venc, new string('3', 40)).Doc == "", "ICP-Brasil sem CNPJ no nome: entra sem documento");
+        var invCert = new MachineInventory();
+        invCert.Certs.Add(ecnpj);
+        var jsCert = Json.Serialize(invCert.ToPayload());
+        Check(jsCert.Contains("\"notAfter\":\"2027-03-10T15:00:00Z\"") && jsCert.Contains("\"doc\":\"12345678000199\""), "certificado no JSON do inventário: " + jsCert);
+        Check(Inventory.ReadCerts() != null, "leitura dos certificados não falha fora do Windows");
+
         var coletado = Inventory.Collect();
         Check(coletado != null && coletado.Cores > 0 && coletado.Nics.All(n => n.Mac.Length == 17), "coleta não falha fora do Windows");
 
@@ -533,6 +548,46 @@ static class StatusTest
             http.Stop();
         }
 
+        // ---------- teste de velocidade (1.14.0) ----------
+        {
+            Check(SpeedTest.Mbps(25000000, 2.0) == 100.0 && SpeedTest.Mbps(1250000, 1.0) == 10.0, "Mbps: bytes x 8 / segundos");
+            Check(SpeedTest.Mbps(0, 1) == -1 && SpeedTest.Mbps(100, 0) == -1, "sem dados ou sem tempo: sem medida");
+            Check(Json.Bool(Json.Parse("{\"speedTest\":true}"), "speedTest") && !Json.Bool(Json.Parse("{\"ok\":true}"), "speedTest"), "pedido de teste na consulta (painel antigo: sem pedido)");
+            // servidor de teste simulado: download de 2 MB e upload; o resultado vai para /api/app/speed
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            long subiu = 0; string relatado = null;
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    var c = http.GetContext();
+                    byte[] b;
+                    if (c.Request.Url.AbsolutePath == "/down") b = new byte[2000000];
+                    else if (c.Request.Url.AbsolutePath == "/up") { var buf = new byte[65536]; int n; while ((n = c.Request.InputStream.Read(buf, 0, buf.Length)) > 0) subiu += n; b = new byte[0]; }
+                    else { using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) relatado = sr.ReadToEnd(); b = System.Text.Encoding.UTF8.GetBytes("{\"ok\":true}"); }
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            var vel = SpeedTest.Run("http://127.0.0.1:" + porta + "/down", "http://127.0.0.1:" + porta + "/up");
+            Check(vel.DownMbps > 0 && vel.UpMbps > 0, "mediu download e upload: " + vel.DownMbps + " / " + vel.UpMbps);
+            Check(subiu == SpeedTest.UpBytes, "enviou os 10 MB: " + subiu);
+            PanelApi.ReportSpeed("http://127.0.0.1:" + porta, "100.64.0.5", new SpeedResult { DownMbps = 95.4, UpMbps = -1 });
+            Check(relatado == "{\"ip\":\"100.64.0.5\",\"down\":95.4}", "resultado chega ao painel sem o que não mediu: " + relatado);
+            t.Join(3000);
+            http.Stop();
+            Check(SpeedTest.Download("http://127.0.0.1:1/nada", 1000, 2000) == -1, "servidor fora do ar: sem medida, sem erro");
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));
@@ -573,6 +628,24 @@ static class StatusTest
         Check(Metrics.CpuPercent(new CpuSample(100, 1000, 500), new CpuSample(500, 1800, 700)) == 60, "CPU: 600 de 1000 ocupados = 60% (o kernel inclui o ocioso)");
         Check(Metrics.CpuPercent(new CpuSample(0, 0, 0), new CpuSample(1000, 1000, 0)) == 0, "CPU parada = 0%");
         Check(Metrics.CpuPercent(new CpuSample(5, 5, 5), new CpuSample(5, 5, 5)) == -1, "sem intervalo: sem medida");
+
+        // ---------- qualidade da conexão (1.13.0) ----------
+        var nc = NetQuality.ParseNetcheck("{\"UDP\":true,\"IPv4\":true,\"MappingVariesByDestIP\":false,\"PreferredDERP\":999,\"RegionLatency\":{\"999\":23456789,\"1\":150000000}}");
+        Check(nc != null && nc.Udp && !nc.HardNat && nc.DerpMs == 23, "netcheck: UDP, NAT e latência da região preferida em ms");
+        var ncRuim = NetQuality.ParseNetcheck("{\"UDP\":false,\"MappingVariesByDestIP\":true,\"PreferredDERP\":0}");
+        Check(ncRuim != null && !ncRuim.Udp && ncRuim.HardNat && ncRuim.DerpMs == -1, "netcheck sem região preferida: sem latência");
+        Check(NetQuality.ParseNetcheck("isto não é json") == null && NetQuality.ParseNetcheck("{}") == null, "saída estranha do netcheck: nada");
+        var stq = new Status();
+        stq.Peers.Add(new Peer { Online = true, Active = true, Direct = true });
+        stq.Peers.Add(new Peer { Online = true, Active = true, Direct = false, Relay = "sao" });
+        stq.Peers.Add(new Peer { Online = true, Active = false, Direct = false });
+        stq.Peers.Add(new Peer { Online = false, Active = true, Direct = true });
+        nc.CountPeers(stq);
+        Check(nc.DirectPeers == 1 && nc.RelayPeers == 1, "conta só as máquinas com tráfego agora");
+        var mq = new MachineMetrics { Cpu = 10, Net = nc };
+        var jq = Json.Serialize(mq.ToPayload());
+        Check(jq.Contains("\"net\":{") && jq.Contains("\"derpMs\":23") && jq.Contains("\"relay\":1"), "métricas levam a qualidade da conexão: " + jq);
+        Check(!Json.Serialize(new MachineMetrics { Cpu = 10 }.ToPayload()).Contains("net"), "sem netcheck nesta volta: sem o campo");
         Check(Metrics.CpuPercent(new CpuSample(900, 900, 900), new CpuSample(100, 100, 100)) == -1, "contador voltou: sem medida");
         var mt = new MachineMetrics { Cpu = 12, Mem = -1, UptimeS = 3600 }.ToPayload();
         Check(mt.Count == 2 && (int)mt["cpu"] == 12 && (long)mt["uptime"] == 3600 && !mt.ContainsKey("mem"), "métricas: só o que foi medido vai ao painel");

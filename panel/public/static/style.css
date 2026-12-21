@@ -185,3 +185,11 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
   body.report-page .table-wrap { overflow: visible; }
   body.report-page tr { break-inside: avoid; }
 }
+
+/* qualidade da conexão: mini gráfico de latência (verde = direto, laranja = pelo relé) */
+.q-spark { width: 220px; height: 36px; display: block; }
+.q-spark .line { fill: none; stroke: var(--muted, #6b7280); stroke-width: 1; }
+.q-spark .pt { fill: #16a34a; }
+.q-spark .pt.relay { fill: #ea580c; }
+.q-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #16a34a; vertical-align: middle; }
+.q-dot.relay { background: #ea580c; }

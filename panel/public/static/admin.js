@@ -121,14 +121,14 @@
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
-      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp'].filter(Boolean);
+      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp', n.emailAlerts && 'e-mail'].filter(Boolean);
       show($('#btnTestNotify'), canais.length > 0 && me.role === 'admin');
       show($('#btnNotices'), canais.length > 0 && me.role === 'admin');
       markNoticeHealth(n.telegramHealth);
       $('#nfNotify').disabled = !canais.length;
       $('#nfNotify').parentElement.title = canais.length
         ? `Avisa pelo ${canais.join(' e ')} depois de ${n.offlineMinutes} minutos offline. Se todas as máquinas da rede caírem, chega um aviso só.`
-        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID) ou o WhatsApp (WHATSAPP_PROVIDER etc.) no .env para ativar';
+        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID), o WhatsApp (WHATSAPP_PROVIDER etc.) ou o e-mail (SMTP_HOST e EMAIL_TO) no .env para ativar';
     } catch { /* ignora */ }
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
@@ -253,6 +253,96 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
   });
 
+  // ---------- qualidade da conexão da loja ----------
+  function spark(samples, maxMs) {
+    const pts = samples.filter((p) => p.ms !== null);
+    if (pts.length < 2) return pts.length ? `<span class="small">${esc(pts[0].ms)} ms</span>` : '';
+    const t0 = Date.parse(samples[0].at); const t1 = Date.parse(samples[samples.length - 1].at) || t0 + 1;
+    const W = 220; const H = 36; const top = Math.max(maxMs, 1);
+    const xy = (p) => [((Date.parse(p.at) - t0) / Math.max(t1 - t0, 1)) * (W - 4) + 2, H - 2 - (Math.min(p.ms, top) / top) * (H - 4)];
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${xy(p).map((n) => n.toFixed(1)).join(' ')}`).join(' ');
+    const dots = pts.map((p) => { const [x, y] = xy(p); return `<circle class="pt${p.relay ? ' relay' : ''}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.6"></circle>`; }).join('');
+    return `<svg class="q-spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="latência no período"><path class="line" d="${path}"></path>${dots}</svg>`;
+  }
+  async function loadQuality() {
+    showErr($('#qError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/networks/${current.id}/quality?days=${encodeURIComponent($('#qDays').value)}`); } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#qError'), e);
+      return;
+    }
+    const maxMs = Math.max(50, ...r.machines.flatMap((m) => m.samples.map((p) => p.ms || 0)));
+    const ms = (v) => (v === null || v === undefined ? '' : `${v} ms`);
+    $('#qRows').innerHTML = r.machines.map((m) => `<tr>
+      <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>${m.udp === false ? '<br><span class="badge warn" title="A internet desta loja bloqueia UDP: tudo passa pelo relé da VPS">sem UDP</span>' : ''}${m.hardNat ? '<br><span class="badge" title="O roteador muda a porta a cada destino: conexão direta fica difícil">NAT difícil</span>' : ''}</td>
+      <td>${m.count ? spark(m.samples, maxMs) : '<span class="muted small">sem medição</span>'}</td>
+      <td class="small">${m.count ? `${esc(ms(m.medianMs))} / ${esc(ms(m.p95Ms))}` : ''}</td>
+      <td class="small">${m.relayPct === null ? '' : `${m.relayPct >= 50 ? '<span class="badge warn">' : ''}${esc(m.relayPct)}%${m.relayPct >= 50 ? '</span>' : ''}`}</td>
+      <td>${esc(m.drops)}</td>
+      <td class="small">${m.offlineMs === null ? 'sem medição' : esc(fmtOffline(m.offlineMs))}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">Nenhuma máquina nesta rede.</td></tr>';
+    const num = (v) => (v === null || v === undefined ? '' : `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} Mbps`);
+    $('#qSpeedInfo').textContent = r.speedTest
+      ? 'Teste diário de madrugada ligado nesta rede (precisa de uma máquina com o app 1.14 ou mais novo ligada).'
+      : 'O teste diário está desligado nesta rede (ligue em Configurar). Dá para testar agora mesmo assim.';
+    $('#qSpeed').innerHTML = [...r.speed].reverse().map((x) => `<tr><td class="small">${esc(fmtDate(x.at))}</td><td>${esc(num(x.down))}</td><td>${esc(num(x.up))}</td><td class="small">${esc(x.name)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">Nenhum teste no período.</td></tr>';
+  }
+  $('#btnSpeedNow').addEventListener('click', async () => {
+    try {
+      await api('POST', `/api/admin/networks/${current.id}/speed-test`);
+      $('#qSpeedInfo').textContent = 'Pedido enviado: a máquina escolhida da loja testa em até 1 minuto e o resultado aparece aqui (leva cerca de 1 minuto para medir). Atualize o período para ver.';
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#qError'), e); }
+  });
+  const fmtOffline = (msv) => {
+    const m = Math.round(msv / 60e3);
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} dias e ${h % 24} h`;
+  };
+  $('#btnQuality').addEventListener('click', () => {
+    if (!current) return;
+    $('#qName').textContent = current.displayName;
+    $('#qRows').innerHTML = '';
+    $('#dlgQuality').showModal();
+    loadQuality();
+  });
+  $('#qDays').addEventListener('change', loadQuality);
+  // ---------- Área de Trabalho Remota com o motivo do acesso ----------
+  let rdpNode = null;
+  async function openReason(nodeId, name) {
+    rdpNode = nodeId;
+    $('#rsName').textContent = name;
+    $('#rsText').value = '';
+    showErr($('#reasonError'), null);
+    $('#dlgReason').showModal();
+    $('#rsText').focus();
+    try {
+      const r = await api('GET', '/api/admin/access-reasons');
+      $('#rsList').innerHTML = r.suggestions.map((x) => `<option value="${esc(x)}"></option>`).join('');
+      $('#rsText').required = !!r.required;
+      $('#rsText').placeholder = r.required ? 'Ex.: erro na emissão de nota no caixa 2' : 'Opcional';
+    } catch (e) { await handleAuthError(e); }
+  }
+  $('#reasonForm').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const motivo = $('#rsText').value.replace(/\s+/g, ' ').trim();
+    if ($('#rsText').required && motivo.length < 3) { showErr($('#reasonError'), new Error('Escreva o motivo do acesso (pelo menos 3 letras).')); return; }
+    const a = document.createElement('a');
+    a.href = `/api/admin/members/${encodeURIComponent(rdpNode)}/rdp${motivo ? `?motivo=${encodeURIComponent(motivo)}` : ''}`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    $('#dlgReason').close();
+  });
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-rdp]');
+    if (!b) return;
+    ev.preventDefault();
+    openReason(b.dataset.rdp, b.dataset.name);
+  });
+
   // ---------- mensagem para a tela da máquina ----------
   let msgNode = null;
   // para quem vai: 'node' (uma máquina), 'net' (todas as máquinas da rede aberta) ou 'all' (todas as lojas, só administrador)
@@ -359,6 +449,7 @@
           ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}
           ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}
           ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
+          ${m.inventory && m.inventory.certsExpiring && m.inventory.certsExpiring.length ? m.inventory.certsExpiring.map((c) => `<br><span class="badge warn" title="Certificado digital instalado nesta máquina (informado pelo app). Renove antes de vencer para não parar a emissão de notas.">🔐 ${esc(c.name)}: ${c.days < 0 ? 'certificado vencido' : c.days === 0 ? 'vence hoje' : `vence em ${c.days} dia${c.days === 1 ? '' : 's'}`}</span>`).join('') : ''}
           ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
           ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
@@ -376,8 +467,7 @@
           ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
           <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
           ${m.expired ? '' : `<button class="small secondary admin-only" data-revoke="${esc(m.id)}" data-name="${esc(m.name)}" title="Computador perdido ou roubado: só esta máquina para de conectar">Revogar chave</button>`}
-          <a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp"
-             download title="Baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</a>
+          <button class="small secondary" data-rdp="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede o motivo do acesso e baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</button>
           ${current.isSupport ? '' : m.exitUntil
             ? `<button class="small secondary admin-only" data-exit-off="${esc(m.id)}" data-name="${esc(m.name)}">Desligar internet</button>`
             : `<button class="small secondary admin-only" data-exit="${esc(m.id)}" data-name="${esc(m.name)}" title="Deixa a rede de suporte acessar sites pela internet desta máquina, por algumas horas">Navegar pela internet</button>`}
@@ -622,6 +712,12 @@
     $('#invNics').innerHTML = inv.nics.map((n) => `<tr><td>${esc(n.name)}${n.wireless ? ' <span class="badge">Wi-Fi</span>' : ''}</td><td><code>${esc(n.mac)}</code></td><td><code>${esc(n.lanIp)}</code></td></tr>`).join('')
       || '<tr><td colspan="3" class="muted">Nenhuma placa informada.</td></tr>';
     show($('#invWifiOnly'), inv.nics.length > 0 && inv.nics.every((n) => n.wireless));
+    const dias = (iso) => Math.floor((Date.parse(iso) - Date.now()) / 86400e3);
+    $('#invCerts').innerHTML = (inv.certs || []).map((c) => {
+      const d = dias(c.notAfter);
+      const quando = `${new Date(c.notAfter).toLocaleDateString('pt-BR')} (${d < 0 ? 'vencido' : d === 0 ? 'hoje' : `${d} dia${d === 1 ? '' : 's'}`})`;
+      return `<tr><td>${esc(c.name)}</td><td><code>${esc(c.doc)}</code></td><td>${d <= 30 ? `<span class="badge warn">${esc(quando)}</span>` : esc(quando)}</td></tr>`;
+    }).join('') || '<tr><td colspan="3" class="muted">Nenhum certificado informado (precisa do app 1.12 ou mais novo).</td></tr>';
     $('#invProgCount').textContent = inv.programs.length;
     $('#invFilter').value = '';
     const draw = () => {
@@ -751,7 +847,7 @@
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td><a href="#" data-goto-net="${m.networkId}">${esc(m.networkDisplay)}</a></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
-        <td><a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp" download>RDP</a></td>
+        <td><button class="small secondary" data-rdp="${esc(m.id)}" data-name="${esc(m.name)}">RDP</button></td>
       </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhuma máquina encontrada.</td></tr>';
   }
 
@@ -882,6 +978,7 @@
     $('#nfJoin').checked = net ? net.joinEnabled : true;
     $('#nfApproval').checked = net ? net.requireApproval : false;
     $('#nfNotify').checked = net ? net.notifyOffline : false;
+    $('#nfSpeed').checked = net ? !!net.speedTest : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
     $('#nfPorts').value = net ? (net.allowedPorts || []).join(', ') : '';
     // horário de acesso: só ao configurar uma rede que já existe
@@ -932,6 +1029,7 @@
       joinEnabled: $('#nfJoin').checked,
       requireApproval: $('#nfApproval').checked,
       notifyOffline: $('#nfNotify').checked,
+      speedTest: $('#nfSpeed').checked,
       isSupport: $('#nfSupport').checked,
       allowedPorts: $('#nfPorts').value,
     };
@@ -1138,7 +1236,7 @@
   $('#weeklySend').addEventListener('click', async () => {
     try {
       const r = await api('POST', '/api/admin/weekly-summary/send', {});
-      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
       alert(`Resumo enviado pelo ${foi.join(' e ')}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
     loadNotices();
@@ -1147,7 +1245,7 @@
   $('#btnTestNotify').addEventListener('click', async () => {
     try {
       const r = await api('POST', '/api/admin/notifications/test', {});
-      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
       alert(`Mensagem de teste enviada${foi.length ? ` pelo ${foi.join(' e ')}` : ''}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
