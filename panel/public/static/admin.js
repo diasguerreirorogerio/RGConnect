@@ -121,14 +121,14 @@
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
-      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp'].filter(Boolean);
+      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp', n.emailAlerts && 'e-mail'].filter(Boolean);
       show($('#btnTestNotify'), canais.length > 0 && me.role === 'admin');
       show($('#btnNotices'), canais.length > 0 && me.role === 'admin');
       markNoticeHealth(n.telegramHealth);
       $('#nfNotify').disabled = !canais.length;
       $('#nfNotify').parentElement.title = canais.length
         ? `Avisa pelo ${canais.join(' e ')} depois de ${n.offlineMinutes} minutos offline. Se todas as máquinas da rede caírem, chega um aviso só.`
-        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID) ou o WhatsApp (WHATSAPP_PROVIDER etc.) no .env para ativar';
+        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID), o WhatsApp (WHATSAPP_PROVIDER etc.) ou o e-mail (SMTP_HOST e EMAIL_TO) no .env para ativar';
     } catch { /* ignora */ }
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
@@ -451,7 +451,6 @@
     loadQuality();
   });
   $('#qDays').addEventListener('change', loadQuality);
-
 
   // ---------- Área de Trabalho Remota e tela pelo navegador: motivo do acesso e, se a loja exigir, o Permitir dela ----------
   let rdpNode = null;
@@ -1504,7 +1503,7 @@
   $('#weeklySend').addEventListener('click', async () => {
     try {
       const r = await api('POST', '/api/admin/weekly-summary/send', {});
-      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
       alert(`Resumo enviado pelo ${foi.join(' e ')}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
     loadNotices();
@@ -1513,7 +1512,7 @@
   $('#btnTestNotify').addEventListener('click', async () => {
     try {
       const r = await api('POST', '/api/admin/notifications/test', {});
-      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
       alert(`Mensagem de teste enviada${foi.length ? ` pelo ${foi.join(' e ')}` : ''}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });

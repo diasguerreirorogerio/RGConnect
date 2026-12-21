@@ -118,6 +118,10 @@ export function openDb(dataDir) {
     // 1 = testar a velocidade da internet da loja de madrugada (veja speed-test.js)
     db.exec('ALTER TABLE networks ADD COLUMN speed_test INTEGER NOT NULL DEFAULT 0');
   }
+  if (!cols.includes('report_emails')) {
+    // e-mails que recebem o relatório mensal desta rede (separados por vírgula; '' = nenhum). Veja report-email.js
+    db.exec("ALTER TABLE networks ADD COLUMN report_emails TEXT NOT NULL DEFAULT ''");
+  }
   if (!cols.includes('require_consent')) {
     // 1 = a loja precisa clicar em Permitir antes do RDP ou da tela pelo navegador (veja consents.js)
     db.exec('ALTER TABLE networks ADD COLUMN require_consent INTEGER NOT NULL DEFAULT 0');

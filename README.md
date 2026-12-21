@@ -335,6 +335,33 @@ Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou Wha
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
 
+### Avisos e relatório mensal por e-mail (opcional)
+
+O e-mail é um terceiro canal, com dois usos que funcionam juntos ou separados:
+- **avisos** para a equipe (`EMAIL_TO`): por padrão os mesmos do WhatsApp (offline, volta, disco, problemas, pedidos de ajuda, resumo semanal);
+  com `EMAIL_AVISOS=todos`, os mesmos do Telegram;
+- **relatório do mês para o cliente**: no relatório da loja (Disponibilidade > Relatório do mês), um administrador cadastra até 20 e-mails.
+  Todo dia 1º, a partir das 8h (Brasília), o relatório do mês anterior vai sozinho para eles; se o painel estava fora do ar, sai até o dia 3.
+  O botão **Enviar este mês agora** manda na hora. O e-mail leva a versão do cliente (disponibilidade, quedas, quantos pedidos de ajuda e
+  quantos acessos, sem o texto dos pedidos nem os nomes de quem acessou) e o link para o relatório no painel.
+
+Serve qualquer servidor SMTP (o da hospedagem do seu domínio, Gmail com uma "senha de app", Microsoft 365 etc.). No `.env`:
+
+```bash
+SMTP_HOST=smtp.seudominio.com.br
+SMTP_PORT=                     # vazio = 587 (starttls) ou 465 (ssl)
+SMTP_SEGURANCA=                # starttls (padrão), ssl ou nenhuma (só servidor no próprio VPS, sem senha)
+SMTP_USER=avisos@seudominio.com.br
+SMTP_PASSWORD=...
+EMAIL_FROM=                    # vazio = SMTP_USER
+EMAIL_TO=voce@seudominio.com.br  # quem recebe os avisos, separados por vírgula; vazio = só os relatórios das lojas
+EMAIL_AVISOS=                  # vazio = os mesmos do WhatsApp; "todos" = os mesmos do Telegram
+```
+
+Depois rode `sudo docker compose up -d panel` e use **Testar aviso**. O painel só manda a senha depois de ligar a criptografia (STARTTLS ou SSL)
+e confere o certificado do servidor; com `SMTP_SEGURANCA=nenhuma`, usuário e senha são recusados. Os envios aparecem em **Avisos enviados**
+com `[E-mail]` na frente, inclusive as falhas com a resposta do servidor; a senha nunca é gravada.
+
 ### Pausar avisos de uma loja
 
 Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os
