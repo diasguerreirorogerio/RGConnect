@@ -120,14 +120,14 @@
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
-      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp'].filter(Boolean);
+      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp', n.emailAlerts && 'e-mail'].filter(Boolean);
       show($('#btnTestNotify'), canais.length > 0 && me.role === 'admin');
       show($('#btnNotices'), canais.length > 0 && me.role === 'admin');
       markNoticeHealth(n.telegramHealth);
       $('#nfNotify').disabled = !canais.length;
       $('#nfNotify').parentElement.title = canais.length
         ? `Avisa pelo ${canais.join(' e ')} depois de ${n.offlineMinutes} minutos offline. Se todas as máquinas da rede caírem, chega um aviso só.`
-        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID) ou o WhatsApp (WHATSAPP_PROVIDER etc.) no .env para ativar';
+        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID), o WhatsApp (WHATSAPP_PROVIDER etc.) ou o e-mail (SMTP_HOST e EMAIL_TO) no .env para ativar';
     } catch { /* ignora */ }
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
@@ -276,6 +276,40 @@
     loadQuality();
   });
   $('#qDays').addEventListener('change', loadQuality);
+  // ---------- Área de Trabalho Remota com o motivo do acesso ----------
+  let rdpNode = null;
+  async function openReason(nodeId, name) {
+    rdpNode = nodeId;
+    $('#rsName').textContent = name;
+    $('#rsText').value = '';
+    showErr($('#reasonError'), null);
+    $('#dlgReason').showModal();
+    $('#rsText').focus();
+    try {
+      const r = await api('GET', '/api/admin/access-reasons');
+      $('#rsList').innerHTML = r.suggestions.map((x) => `<option value="${esc(x)}"></option>`).join('');
+      $('#rsText').required = !!r.required;
+      $('#rsText').placeholder = r.required ? 'Ex.: erro na emissão de nota no caixa 2' : 'Opcional';
+    } catch (e) { await handleAuthError(e); }
+  }
+  $('#reasonForm').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const motivo = $('#rsText').value.replace(/\s+/g, ' ').trim();
+    if ($('#rsText').required && motivo.length < 3) { showErr($('#reasonError'), new Error('Escreva o motivo do acesso (pelo menos 3 letras).')); return; }
+    const a = document.createElement('a');
+    a.href = `/api/admin/members/${encodeURIComponent(rdpNode)}/rdp${motivo ? `?motivo=${encodeURIComponent(motivo)}` : ''}`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    $('#dlgReason').close();
+  });
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-rdp]');
+    if (!b) return;
+    ev.preventDefault();
+    openReason(b.dataset.rdp, b.dataset.name);
+  });
 
   // ---------- mensagem para a tela da máquina ----------
   let msgNode = null;
@@ -400,8 +434,7 @@
           ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
           <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
           ${m.expired ? '' : `<button class="small secondary admin-only" data-revoke="${esc(m.id)}" data-name="${esc(m.name)}" title="Computador perdido ou roubado: só esta máquina para de conectar">Revogar chave</button>`}
-          <a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp"
-             download title="Baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</a>
+          <button class="small secondary" data-rdp="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede o motivo do acesso e baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</button>
           ${current.isSupport ? '' : m.exitUntil
             ? `<button class="small secondary admin-only" data-exit-off="${esc(m.id)}" data-name="${esc(m.name)}">Desligar internet</button>`
             : `<button class="small secondary admin-only" data-exit="${esc(m.id)}" data-name="${esc(m.name)}" title="Deixa a rede de suporte acessar sites pela internet desta máquina, por algumas horas">Navegar pela internet</button>`}
@@ -778,7 +811,7 @@
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td><a href="#" data-goto-net="${m.networkId}">${esc(m.networkDisplay)}</a></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
-        <td><a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp" download>RDP</a></td>
+        <td><button class="small secondary" data-rdp="${esc(m.id)}" data-name="${esc(m.name)}">RDP</button></td>
       </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhuma máquina encontrada.</td></tr>';
   }
 
@@ -1165,7 +1198,7 @@
   $('#weeklySend').addEventListener('click', async () => {
     try {
       const r = await api('POST', '/api/admin/weekly-summary/send', {});
-      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
       alert(`Resumo enviado pelo ${foi.join(' e ')}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
     loadNotices();
@@ -1174,7 +1207,7 @@
   $('#btnTestNotify').addEventListener('click', async () => {
     try {
       const r = await api('POST', '/api/admin/notifications/test', {});
-      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp'].filter(Boolean);
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
       alert(`Mensagem de teste enviada${foi.length ? ` pelo ${foi.join(' e ')}` : ''}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
