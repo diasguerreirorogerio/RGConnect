@@ -52,13 +52,28 @@ jobs:
           key="$(docker exec headscale headscale apikeys create --expiration 1d | tail -n1)"
           echo "::add-mask::$key"
           echo "HEADSCALE_API_KEY=$key" >> "$GITHUB_ENV"
+      - name: "Subir o Guacamole (tela pelo navegador: confere o login por pacote de uso único)"
+        run: |
+          gv="$(grep '^GUACAMOLE_VERSION=' .env.example | cut -d= -f2)"
+          key="$(openssl rand -hex 16)"
+          echo "::add-mask::$key"
+          echo "GUAC_TEST_KEY=$key" >> "$GITHUB_ENV"
+          docker run -d --name guacamole -e GUACD_HOSTNAME=127.0.0.1 -e JSON_SECRET_KEY="$key" -p 8085:8080 "docker.io/guacamole/guacamole:${gv}"
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8085/guacamole/ >/dev/null 2>&1; then echo "Guacamole no ar"; exit 0; fi
+            sleep 2
+          done
+          echo "O Guacamole não subiu a tempo"; docker logs guacamole | tail -n 60; exit 1
       - run: npm ci
         working-directory: panel
       - name: Testes de integração
         working-directory: panel
         env:
           HEADSCALE_URL: http://127.0.0.1:8080
+          GUAC_TEST_URL: http://127.0.0.1:8085/guacamole
         run: npm run test:integration
-      - name: Logs do Headscale (se falhou)
+      - name: Logs do Headscale e do Guacamole (se falhou)
         if: failure()
-        run: docker logs headscale | tail -n 80
+        run: |
+          docker logs headscale | tail -n 80
+          docker logs guacamole 2>&1 | tail -n 80 || true
