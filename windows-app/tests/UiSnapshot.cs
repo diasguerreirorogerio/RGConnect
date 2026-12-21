@@ -51,6 +51,11 @@ static class UiSnapshot
         Application.DoEvents();
         Save(ca, args[0] + "-autorizacao.png");
 
+        var qp = new QuickPrepareForm(new QuickOrder { Id = 1, By = "tec", Action = "fila_impressao" });
+        qp.Show();
+        Application.DoEvents();
+        Save(qp, args[0] + "-acoes.png");
+
         var busy = new BusyForm("Aguardando a aprovação do administrador (2 min)...");
         busy.AllowCancel();
         busy.Show();

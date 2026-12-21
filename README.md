@@ -403,6 +403,28 @@ Enter, é não enviar). **Sem resposta em 1 minuto, nada sai.** Se a loja aceita
   (`screenshot_sent` ou `screenshot_declined`, informado pelo app) e cada vez que alguém abre a imagem (`screenshot_view`).
 - Precisa do app 1.16 ou mais novo. Pedido que a máquina não recebe em 10 minutos vence.
 
+### Ações rápidas: fila de impressão e serviços
+
+O botão **Ações** (administradores e técnicos, máquina online) oferece **Limpar a fila de impressão** (para o serviço Spooler, apaga os
+trabalhos presos e liga de novo) e **Reiniciar o serviço** de cada serviço que o administrador cadastrou na configuração da rede, no campo
+**Serviços que a equipe pode reiniciar** (o nome do serviço no Windows, como aparece em `services.msc` > Propriedades > Nome do serviço;
+ex.: o serviço do PDV ou do ERP, `MSSQL$NCA`). Até 10 por rede. Serviço fora da lista não pode ser pedido.
+
+- O app roda sem administrador. Na **primeira vez** (e quando um serviço novo é cadastrado), a máquina pergunta "O suporte quer usar as
+  ações rápidas neste computador... Preparar agora?". Com **Preparar**, o Windows mostra o aviso de administrador (UAC) uma vez e o app
+  cria em `C:\ProgramData\RGConnect\acoes` um script fixo, a lista dos serviços daquele momento e a tarefa do Windows
+  `RGConnect\Acoes Rapidas`, que roda como SYSTEM a cada minuto e só abre o PowerShell quando há pedido. Sem preparo, o painel mostra
+  "Falta preparar na loja" e nada é feito.
+- O script só sabe limpar a fila de impressão e reiniciar um serviço da lista preparada. Nada do pedido é executado. Só administradores e
+  o sistema gravam a pasta; o usuário só deixa pedidos e lê os resultados.
+- O painel mostra o resultado (feito, falhou, falta preparar, a máquina não buscou) e as ações anteriores da máquina. Registro de
+  atividades: `quick_action_request` (quem pediu) e `quick_action_result` (o resultado contado pelo app).
+- Para desfazer numa máquina: `schtasks /delete /tn "RGConnect\Acoes Rapidas" /f` como administrador e apagar a pasta.
+- Precisa do app 1.18 ou mais novo. Pedido que a máquina não busca em 10 minutos vence.
+
+**Limite:** qualquer programa do usuário da máquina pode pedir uma dessas mesmas ações (limpar a fila ou reiniciar um serviço da lista),
+porque a pasta de pedidos é dele. O resultado vem do app (autodeclarado).
+
 ### Autorização da loja antes do acesso (opcional, por rede)
 
 Na configuração da rede (só administradores), a opção **Pedir a autorização da loja antes de cada acesso remoto da equipe** vem

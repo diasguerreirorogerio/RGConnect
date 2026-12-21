@@ -122,6 +122,10 @@ export function openDb(dataDir) {
     // 1 = a loja precisa clicar em Permitir antes do RDP ou da tela pelo navegador (veja consents.js)
     db.exec('ALTER TABLE networks ADD COLUMN require_consent INTEGER NOT NULL DEFAULT 0');
   }
+  if (!cols.includes('quick_services')) {
+    // serviços do Windows que a equipe pode reiniciar pelas ações rápidas, "A, B" (veja quick-actions.js)
+    db.exec("ALTER TABLE networks ADD COLUMN quick_services TEXT NOT NULL DEFAULT ''");
+  }
   const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
   if (!reqCols.includes('auth_id')) {
     // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular
@@ -283,6 +287,23 @@ export function openDb(dataDir) {
       used_at       TEXT
     );
     CREATE INDEX IF NOT EXISTS consent_requests_open ON consent_requests (status, ip);
+
+    CREATE TABLE IF NOT EXISTS quick_actions (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id       TEXT NOT NULL,
+      node_name     TEXT NOT NULL DEFAULT '',
+      network       TEXT NOT NULL DEFAULT '',
+      ip            TEXT NOT NULL,
+      action        TEXT NOT NULL,
+      service       TEXT NOT NULL DEFAULT '',
+      requested_by  TEXT NOT NULL DEFAULT '',
+      created_at    TEXT NOT NULL,
+      delivered_at  TEXT,
+      finished_at   TEXT,
+      status        TEXT NOT NULL DEFAULT 'pendente',
+      detail        TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS quick_actions_open ON quick_actions (status, ip);
 
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,

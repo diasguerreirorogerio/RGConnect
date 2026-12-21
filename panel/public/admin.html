@@ -234,6 +234,9 @@
       <label class="check" title="Antes da Área de Trabalho Remota ou da tela pelo navegador, aparece na máquina &quot;O suporte quer acessar, permitir?&quot; (app 1.17+). A loja tem 2 minutos; o aceite fica no registro com o usuário do Windows. É um aviso com registro, não bloqueia a VPN."><input id="nfConsent" type="checkbox"> Pedir a autorização da loja antes de cada acesso remoto da equipe</label>
       <label class="check" title="Uma máquina da loja com o app 1.14+ mede download e upload (uns 35 MB por dia, num servidor público de teste). Avisa se o download cair para menos da metade do normal."><input id="nfSpeed" type="checkbox"> Testar a velocidade da internet de madrugada (entre 2h e 5h) e avisar se cair muito</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
+      <label>Serviços que a equipe pode reiniciar pelas ações rápidas (nome do serviço no Windows, separados por vírgula; vazio = só a fila de impressão)
+        <input id="nfServices" placeholder="ex.: NCAServicoPDV, MSSQL$NCA" autocomplete="off" spellcheck="false" maxlength="900">
+      </label>
       <label>Portas liberadas nesta rede (vazio = todas)
         <input id="nfPorts" placeholder="ex.: 3389, 5432, udp:53, 8000-8010" autocomplete="off" spellcheck="false">
       </label>
@@ -519,6 +522,27 @@
       <div id="shotError" class="error hidden"></div>
       <div class="actions">
         <button type="button" id="btnShotAgain" class="secondary small">Pedir outro print</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgActions">
+    <form id="actionsForm" method="dialog">
+      <h2>Ações rápidas: <span id="qaName"></span></h2>
+      <div id="qaChoices"></div>
+      <p id="qaStatus" class="small" role="status"></p>
+      <h3>Ações anteriores desta máquina</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Ação</th><th>Pedido por</th><th>Resultado</th></tr></thead>
+        <tbody id="qaRows"></tbody>
+      </table></div>
+      <p class="muted small">Precisa do app RGConnect 1.18 ou mais novo. Na primeira vez, alguém na loja precisa clicar em <b>Preparar</b> e aceitar o
+        aviso de administrador do Windows uma vez; o app cria uma tarefa que só limpa a fila de impressão e reinicia os serviços cadastrados.
+        Serviço cadastrado depois precisa de um novo Preparar.</p>
+      <div id="actionsError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" id="qaGo">Fazer agora</button>
         <button type="button" class="secondary" data-close>Fechar</button>
       </div>
     </form>

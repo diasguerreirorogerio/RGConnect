@@ -26,6 +26,7 @@ import { createSpeedTests, SpeedError } from './speed-test.js';
 import { createReboots, RebootError } from './reboots.js';
 import { createScreenshots, ShotError } from './screenshots.js';
 import { createConsents, ConsentError, CONSENT_KINDS } from './consents.js';
+import { createQuickActions, QuickError } from './quick-actions.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
@@ -101,6 +102,7 @@ export function createApp(opts = {}) {
   // print da tela sob pedido (a loja aceita na tela; app 1.16+)
   const screenshots = createScreenshots({ db, hs, now: opts.now });
   const consents = createConsents({ db, hs, now: opts.now });
+  const quickActions = createQuickActions({ db, hs, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -386,6 +388,8 @@ export function createApp(opts = {}) {
       screenshot: await screenshots.orderFor(ip),
       // consent: a equipe pede para acessar esta máquina; a loja precisa clicar em Permitir (redes com a opção ligada), ou null
       consent: await consents.orderFor(ip),
+      // action: ação rápida (limpar a fila de impressão ou reiniciar um serviço cadastrado), ou null
+      action: await quickActions.orderFor(ip),
     });
   }));
 
@@ -419,6 +423,16 @@ export function createApp(opts = {}) {
       audit(db, { actor: `app:${r.name}`, action, ip: req.ip,
         detail: { id: r.id, name: r.name, network: r.network, acesso: r.kind, pedidoPor: r.by, usuarioWindows: r.windowsUser || '', resposta: r.status } });
     }
+    res.json({ ok: true });
+  }));
+
+  // Resultado da ação rápida contado pelo app (feito, falhou ou sem_preparo). Só vale para o pedido entregue a este IP. Responde sempre igual.
+  app.post('/api/app/action', wrap(async (req, res) => {
+    const lim = checksLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const r = quickActions.report((req.body || {}).ip, req.body);
+    if (r) audit(db, { actor: `app:${r.name}`, action: 'quick_action_result', ip: req.ip,
+      detail: { id: r.id, name: r.name, network: r.network, acao: r.label, pedidoPor: r.by, resultado: r.status, detalhe: r.detail || '' } });
     res.json({ ok: true });
   }));
 
@@ -990,6 +1004,21 @@ export function createApp(opts = {}) {
     res.type(img.mime).set('Content-Disposition', `inline; filename="print-${Number(req.params.id)}.${img.mime === 'image/png' ? 'png' : 'jpg'}"`).send(img.data);
   });
 
+  // Ações rápidas: administrador e técnico (cliente não). Só a fila de impressão e os serviços cadastrados na rede.
+  const quickErr = (e) => { if (e instanceof QuickError) throw new UserError(e.message, e.status); throw e; };
+  admin.post('/members/:nodeId/action', wrap(async (req, res) => {
+    const b = req.body || {};
+    let r;
+    try { r = await quickActions.request(req.params.nodeId, { action: b.action, service: b.service, actor: req.admin.username }); } catch (e) { quickErr(e); }
+    log(req, 'quick_action_request', { id: r.id, node: req.params.nodeId, name: r.name, network: r.network, acao: r.label });
+    res.status(201).json(r);
+  }));
+  admin.get('/members/:nodeId/actions', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    res.json({ services: quickActions.servicesOf(node.user?.name || ''), actions: quickActions.list(req.params.nodeId) });
+  }));
+  admin.get('/actions/:id', (req, res) => { try { res.json(quickActions.get(req.params.id)); } catch (e) { quickErr(e); } });
+
   // Reiniciar pelo painel: administrador e técnico (cliente não). Corpo { at } vazio = agora; ou um horário até 7 dias à frente.
   const rebootErr = (e) => { if (e instanceof RebootError) throw new UserError(e.message, e.status); throw e; };
   admin.post('/members/:nodeId/reboot', wrap(async (req, res) => {
@@ -1160,12 +1189,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, reboots, screenshots, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, reboots, screenshots, consents, quickActions, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, reboots, screenshots, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, reboots, screenshots, consents, quickActions, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1196,6 +1225,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       sweepPause().catch((e) => console.error(`Pausa de avisos: ${e.message}`));
       try { reboots.sweep(); } catch (e) { console.error(`Reinícios: ${e.message}`); }
       try { screenshots.sweep(); } catch (e) { console.error(`Prints: ${e.message}`); }
+      try { quickActions.sweep(); consents.sweep(); } catch (e) { console.error(`Ações rápidas: ${e.message}`); }
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });

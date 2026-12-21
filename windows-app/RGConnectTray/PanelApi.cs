@@ -153,7 +153,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; public QuickOrder Action; }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -166,7 +166,7 @@ namespace RGConnectTray
         /// <summary>Lê a resposta da consulta de cada minuto (separado para os testes).</summary>
         public static AppOrders ParseOrders(Dictionary<string, object> d)
         {
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d) };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d), Action = QuickActions.Parse(d) };
         }
 
         /// <summary>
@@ -189,6 +189,14 @@ namespace RGConnectTray
             if (jpeg != null) { body["ok"] = true; body["image"] = Convert.ToBase64String(jpeg); }
             else { body["ok"] = false; body["reason"] = reason; }
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/screenshot", body);
+        }
+
+        /// <summary>Resultado da ação rápida: "feito", "falhou" ou "sem_preparo", com um detalhe curto.</summary>
+        public static void ReportAction(string panelUrl, string ip, long id, QuickResult r)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip; body["id"] = id; body["status"] = r.Status; body["detail"] = r.Detail ?? "";
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/action", body);
         }
 
         /// <summary>Resposta da loja ao pedido de acesso: permitiu (ok) ou o motivo ("negou", "sem_resposta"), com o usuário do Windows.</summary>

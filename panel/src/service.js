@@ -2,6 +2,7 @@ import { buildPolicy, policyToString, routesFromNodes, normalizePorts, portList 
 import { normalizeSchedule, parseSchedule, describeSchedule, accessState, ScheduleError, OPEN_DEFAULT_HOURS, OPEN_MAX_HOURS } from './schedule.js';
 import { sqlTime, isoTime } from './sessions-log.js';
 import { pausedUntilMs } from './alert-pause.js';
+import { parseServices, QuickError } from './quick-actions.js';
 import { parseIPv4Cidr, toVia, fromVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
 import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
@@ -37,6 +38,10 @@ export function normalizeHostname(name) {
   return h;
 }
 
+function servicesOrError(input) {
+  try { return parseServices(input); } catch (e) { if (e instanceof QuickError) throw new UserError(e.message); throw e; }
+}
+
 function parsePorts(input) {
   try { return normalizePorts(input); } catch (e) { throw new UserError(e.message); }
 }
@@ -58,6 +63,7 @@ function toNetworkDto(n, t = Date.now()) {
     // testar a velocidade da internet de madrugada (app 1.14+)
     speedTest: !!n.speed_test,
     requireConsent: !!n.require_consent,
+    quickServices: n.quick_services || '',
     // [] = todas as portas
     allowedPorts: portList(n),
     maxMembers: n.max_members,
@@ -276,7 +282,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     });
   }
 
-  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false, allowedPorts = '', speedTest = false, requireConsent = false }) {
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false, allowedPorts = '', speedTest = false, requireConsent = false, quickServices = '' }) {
     // A rede de suporte alcança todas as outras: por padrão, entrar nela exige aprovação.
     if (requireApproval === undefined) requireApproval = !!isSupport;
     name = String(name || '').trim().toLowerCase();
@@ -289,14 +295,15 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     if (!Number.isInteger(maxMembers) || maxMembers < 1 || maxMembers > 1000) throw new UserError('Limite de membros inválido.');
     displayName = String(displayName || name).trim().slice(0, 80);
     const ports = parsePorts(allowedPorts);
+    const services = servicesOrError(quickServices);
 
     const existing = (await hs.listUsers()).find((u) => u.name === name);
     const user = existing || (await hs.createUser(name, displayName));
     const info = db.prepare(`
-      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline, allowed_ports, speed_test, require_consent)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline, allowed_ports, speed_test, require_consent, quick_services)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
-      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0, ports, speedTest ? 1 : 0, requireConsent ? 1 : 0);
+      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0, ports, speedTest ? 1 : 0, requireConsent ? 1 : 0, services);
     await syncPolicy();
     return toNetworkDto(getNetwork(info.lastInsertRowid), now());
   }
@@ -312,6 +319,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     if (patch.notifyOffline !== undefined) { fields.push('notify_offline = ?'); values.push(patch.notifyOffline ? 1 : 0); }
     if (patch.speedTest !== undefined) { fields.push('speed_test = ?'); values.push(patch.speedTest ? 1 : 0); }
     if (patch.requireConsent !== undefined) { fields.push('require_consent = ?'); values.push(patch.requireConsent ? 1 : 0); }
+    if (patch.quickServices !== undefined) { fields.push('quick_services = ?'); values.push(servicesOrError(patch.quickServices)); }
     if (patch.requireApproval !== undefined) { fields.push('require_approval = ?'); values.push(patch.requireApproval ? 1 : 0); }
     if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
     const ports = patch.allowedPorts !== undefined ? parsePorts(patch.allowedPorts) : null;

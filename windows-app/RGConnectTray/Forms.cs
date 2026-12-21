@@ -372,6 +372,47 @@ namespace RGConnectTray
         protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
     }
 
+    /// <summary>Primeira ação rápida nesta máquina (ou serviço novo): pergunta se pode preparar a tarefa do Windows (pede o UAC).</summary>
+    public class QuickPrepareForm : Form
+    {
+        public bool? Answer;
+        int left = 120;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 24), Font = UI.Small, ForeColor = SystemColors.GrayText };
+        readonly Timer timer = new Timer { Interval = 1000 };
+
+        public QuickPrepareForm(QuickOrder o)
+        {
+            UI.Dialog(this, "Ações rápidas do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = QuickActions.Question(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Base, UseMnemonic = false });
+            clock.Text = Tick();
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(380, 40), WrapContents = false, Margin = new Padding(0, 12, 0, 0) };
+            var yes = UI.Button("Preparar");
+            var no = UI.Button("Agora não");
+            yes.Click += (s, e) => { Answer = true; Close(); };
+            no.Click += (s, e) => { Answer = false; Close(); };
+            buttons.Controls.Add(yes);
+            buttons.Controls.Add(no);
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            AutoSize = false;
+            ClientSize = new Size(420, 230);
+            AcceptButton = no;
+            CancelButton = no;
+            timer.Tick += (s, e) => { left--; clock.Text = Tick(); if (left <= 0) { Answer = null; Close(); } };
+            Shown += (s, e) => timer.Start();
+            FormClosed += (s, e) => timer.Stop();
+        }
+
+        string Tick() { return "Sem resposta em " + Reboot.Countdown(left) + ", nada é feito."; }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
+    }
+
     /// <summary>Pedido de acesso da equipe (redes com a autorização da loja ligada): Permitir ou Negar, com 2 minutos para responder.</summary>
     public class ConsentForm : Form
     {

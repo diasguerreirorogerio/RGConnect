@@ -25,6 +25,9 @@ jobs:
       - name: Testar os arquivos de assinatura (Windows PowerShell, confere com o próprio app)
         shell: powershell
         run: ./ferramentas/assinatura-windows/testes/teste-assinatura.ps1 -Exe windows-app/RGConnectTray/bin/Release/net48/RGConnect.exe
+      - name: Testar as ações rápidas (prepara como administrador, confere as permissões e faz a tarefa SYSTEM atender pedidos)
+        shell: powershell
+        run: ./windows-app/tests/acoes-rapidas.ps1 -Exe windows-app/RGConnectTray/bin/Release/net48/RGConnect.exe
 
   # Garante que o RGConnect.exe versionado em panel/clients/windows é exatamente o que o código-fonte gera.
   # A compilação com o Mono é determinística: o mesmo código produz o mesmo exe, byte a byte.
