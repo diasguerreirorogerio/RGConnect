@@ -117,6 +117,7 @@
     show($('#btnLogout'), true);
     show($('#btnAudit'), me.role === 'admin');
     show($('#btnMap'), me.role === 'admin');
+    await loadRemoteStatus();
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
@@ -209,6 +210,25 @@
       `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
       current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
     ].join(' ');
+  }
+
+  // ---------- ver a tela pelo navegador (Guacamole no VPS) ----------
+  let remoteOn = false;
+  async function loadRemoteStatus() {
+    if (!me || me.role === 'cliente') { remoteOn = false; return; }
+    try { remoteOn = !!(await api('GET', '/api/admin/remote-desktop')).enabled; } catch { remoteOn = false; }
+  }
+  async function openRemote(nodeId) {
+    // abre a aba já no clique (o navegador bloqueia abas abertas depois de esperar a resposta)
+    const w = window.open('', '_blank');
+    try {
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(nodeId)}/remote`);
+      const abs = new URL(r.url, location.href).href;
+      if (w) { w.opener = null; w.location.href = abs; } else location.href = abs;
+    } catch (e) {
+      if (w) w.close();
+      if (!(await handleAuthError(e))) alert(e.message);
+    }
   }
 
   // ---------- anotações da equipe ----------
@@ -522,6 +542,7 @@
           ${m.online ? `<button class="small secondary staff-only" data-shot="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede uma imagem da tela; a loja precisa aceitar (app 1.16+)">Print</button>` : ''}
           ${m.reboot ? `<button class="small secondary staff-only" data-reboot-cancel="${esc(m.reboot.id)}" data-name="${esc(m.name)}">Cancelar reinício</button>`
             : `<button class="small secondary staff-only" data-reboot="${esc(m.id)}" data-name="${esc(m.name)}" title="Reinicia o Windows desta máquina agora ou num horário marcado, com aviso de 5 minutos na tela (app 1.15+)">Reiniciar</button>`}
+          ${m.online && remoteOn ? `<button class="small secondary staff-only" data-remote="${esc(m.id)}" data-name="${esc(m.name)}" title="Abre a Área de Trabalho Remota numa aba do navegador, pelo VPS, sem baixar arquivo (pede o usuário e a senha do Windows)">Tela</button>` : ''}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
           ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
           <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
@@ -807,8 +828,11 @@
     const sh = ev.target.closest('[data-shot]');
     const rb = ev.target.closest('[data-reboot]');
     const rc = ev.target.closest('[data-reboot-cancel]');
+    const rm = ev.target.closest('[data-remote]');
     try {
-      if (sh) {
+      if (rm) {
+        await openRemote(rm.dataset.remote);
+      } else if (sh) {
         openShot(sh.dataset.shot, sh.dataset.name);
       } else if (rb) {
         openReboot(rb.dataset.reboot, rb.dataset.name);
