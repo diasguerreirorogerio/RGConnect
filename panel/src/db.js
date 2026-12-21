@@ -118,6 +118,10 @@ export function openDb(dataDir) {
     // 1 = testar a velocidade da internet da loja de madrugada (veja speed-test.js)
     db.exec('ALTER TABLE networks ADD COLUMN speed_test INTEGER NOT NULL DEFAULT 0');
   }
+  if (!cols.includes('report_emails')) {
+    // e-mails que recebem o relatório mensal desta rede (separados por vírgula; '' = nenhum). Veja report-email.js
+    db.exec("ALTER TABLE networks ADD COLUMN report_emails TEXT NOT NULL DEFAULT ''");
+  }
   const reqCols = db.prepare('PRAGMA table_info(join_requests)').all().map((c) => c.name);
   if (!reqCols.includes('auth_id')) {
     // pedido de entrada de um celular: o código de registro (hskey-authreq-...) que o Headscale mostrou no celular
@@ -341,6 +345,19 @@ export function openDb(dataDir) {
       updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
       updated_by  TEXT NOT NULL DEFAULT ''
     );
+
+    -- Motivo de cada acesso aberto pelo painel (Área de Trabalho Remota): quem, quando, qual máquina e por quê.
+    CREATE TABLE IF NOT EXISTS access_reasons (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      actor      TEXT NOT NULL DEFAULT '',
+      kind       TEXT NOT NULL DEFAULT 'rdp',
+      node_id    TEXT NOT NULL DEFAULT '',
+      node_name  TEXT NOT NULL DEFAULT '',
+      network    TEXT NOT NULL DEFAULT '',
+      reason     TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS access_reasons_net ON access_reasons (network, at);
   `);
   return db;
 }

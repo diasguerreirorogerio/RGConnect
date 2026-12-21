@@ -51,7 +51,7 @@ test('contas de técnico: login, permissões, 2FA, desativar e remover', async (
     assert.equal(r.data.total, 1);
     assert.equal(r.data.results[0].networkDisplay, 'Loja Centro');
     const nodeId = r.data.results[0].id;
-    assert.equal((await tech('GET', `/api/admin/members/${nodeId}/rdp`)).status, 200);
+    assert.equal((await tech('GET', `/api/admin/members/${nodeId}/rdp?motivo=suporte`)).status, 200);
     assert.equal((await tech('POST', `/api/admin/networks/${net.id}/invites`, { hours: 1 })).status, 201);
 
     // técnico não pode: criar/alterar/excluir redes, remover máquinas, sub-redes, chaves, usuários, auditoria
