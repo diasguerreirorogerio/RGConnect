@@ -99,6 +99,35 @@
       ${conexoes}`;
   }
 
+  // e-mails do relatório (só administradores; a rota responde 403 para os outros e a seção fica escondida)
+  async function loadEmails() {
+    if (!/^\d+$/.test(rede)) return;
+    let r;
+    try { r = await api('GET', `/api/admin/networks/${encodeURIComponent(rede)}/report-emails`); } catch { return; }
+    $('#reEmails').value = r.emails.join(', ');
+    $('#reSmtp').textContent = r.smtp ? '' : `O e-mail não está configurado no .env (SMTP_HOST e o resto)${r.smtpProblem ? `: ${r.smtpProblem}` : ''}. Dá para salvar os e-mails agora e enviar depois.`;
+    $('#btnReSend').disabled = !r.smtp;
+    $('#rpEmail').classList.remove('hidden');
+  }
+  const reMsg = (ok, text) => {
+    $('#reError').classList.toggle('hidden', ok); $('#reOk').classList.toggle('hidden', !ok);
+    (ok ? $('#reOk') : $('#reError')).textContent = text;
+  };
+  $('#btnReSave').addEventListener('click', async () => {
+    try {
+      const r = await api('PUT', `/api/admin/networks/${encodeURIComponent(rede)}/report-emails`, { emails: $('#reEmails').value });
+      $('#reEmails').value = r.emails.join(', ');
+      reMsg(true, r.emails.length ? `Salvo: ${r.emails.length} e-mail(s).` : 'Salvo: nenhum e-mail (o relatório não vai sozinho).');
+    } catch (e) { reMsg(false, e.message); }
+  });
+  $('#btnReSend').addEventListener('click', async () => {
+    try {
+      await api('PUT', `/api/admin/networks/${encodeURIComponent(rede)}/report-emails`, { emails: $('#reEmails').value });
+      const r = await api('POST', `/api/admin/networks/${encodeURIComponent(rede)}/report/email`, { month: mes });
+      reMsg(true, `Enviado para ${r.to.join(', ')}.`);
+    } catch (e) { reMsg(false, e.message); }
+  });
+
   $('#rpMonth').addEventListener('change', () => {
     mes = $('#rpMonth').value;
     history.replaceState(null, '', `/relatorio?rede=${encodeURIComponent(rede)}&mes=${encodeURIComponent(mes)}`);
@@ -106,4 +135,5 @@
   });
   $('#btnPrint').addEventListener('click', () => window.print());
   load();
+  loadEmails();
 })();

@@ -116,7 +116,7 @@ test('createAlerts: Telegram recebe tudo; WhatsApp só os avisos de offline, ou 
   assert.equal(todos.enabled, true, 'só WhatsApp, sem Telegram, já liga os avisos');
   assert.equal(await todos.send('🖥️ entrou', { kind: 'maquina_nova' }), true);
   assert.equal(wa2.calls.length, 1);
-  assert.deepEqual(await todos.sendEach('x', { kind: 'teste' }), { telegram: null, whatsapp: true });
+  assert.deepEqual(await todos.sendEach('x', { kind: 'teste' }), { telegram: null, whatsapp: true, email: null });
   assert.equal(createAlerts({ telegram: createNotifier({}), whatsapp: createWhatsApp({}) }).enabled, false);
 });
 
@@ -236,7 +236,7 @@ test('API: só com WhatsApp configurado, o teste e a caixa de aviso de offline f
     assert.ok(n.telegramHealth, 'o histórico vale para o WhatsApp também');
     const r = await s.req('POST', '/api/admin/notifications/test', {});
     assert.equal(r.status, 200);
-    assert.deepEqual(r.data, { ok: true, telegram: false, whatsapp: true });
+    assert.deepEqual(r.data, { ok: true, telegram: false, whatsapp: true, email: false });
     assert.match(new URL(wa.calls[0].url).searchParams.get('text'), /Teste de aviso/);
     const h = (await s.req('GET', '/api/admin/notifications/history')).data;
     assert.match(h.rows[0].text, /^\[WhatsApp\] .*Teste de aviso/);
@@ -266,7 +266,7 @@ test('API: sem nenhum canal, o teste explica que falta configurar', async () => 
     await s.login();
     const r = await s.req('POST', '/api/admin/notifications/test', {});
     assert.equal(r.status, 400);
-    assert.match(r.data.error, /Telegram ou WhatsApp/);
+    assert.match(r.data.error, /Telegram, WhatsApp ou e-mail/);
     assert.equal((await s.req('GET', '/api/admin/notifications')).data.whatsapp, false);
   } finally { s.close(); }
 });
