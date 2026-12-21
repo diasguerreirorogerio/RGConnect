@@ -92,16 +92,19 @@ test('o painel sobe com node src/server.js só com o .env mínimo', { timeout: 3
   } finally { await p.stop(); }
 });
 
-test('o painel sobe com Telegram e WhatsApp configurados', { timeout: 30000 }, async () => {
+test('o painel sobe com Telegram, WhatsApp e e-mail configurados', { timeout: 30000 }, async () => {
   const p = await bootPanel({
     TELEGRAM_BOT_TOKEN: '123:abc', TELEGRAM_CHAT_ID: '1', TELEGRAM_APPROVER_IDS: '1',
     WHATSAPP_PROVIDER: 'callmebot', WHATSAPP_PHONE: '5562999990000', WHATSAPP_API_KEY: '123456',
     RESUMO_SEMANAL: 'sex 17:00',
+    // e-mail para um servidor que não existe: a varredura dos relatórios roda (STARTUP_TIMERS_MS) e não pode derrubar o painel
+    SMTP_HOST: '127.0.0.1', SMTP_PORT: '9', SMTP_SEGURANCA: 'nenhuma', EMAIL_FROM: 'painel@rgconnect.tech', EMAIL_TO: 'eu@rgconnect.tech',
   });
   try {
     const out = await assertStaysUp(p);
     assert.match(out, /Avisos pelo WhatsApp ativados/);
     assert.match(out, /Avisos pelo Telegram ativados/);
     assert.match(out, /Resumo semanal ativado/);
+    assert.match(out, /E-mail ativado \(avisos para 1 endereço/);
   } finally { await p.stop(); }
 });

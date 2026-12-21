@@ -337,7 +337,7 @@ test('registro de sessões: períodos online pelo Headscale e conexões informad
     void a; void fora;
 
     // baixar o .rdp fica registrado
-    await s.req('GET', `/api/admin/members/${srv.id}/rdp`);
+    await s.req('GET', `/api/admin/members/${srv.id}/rdp?motivo=Conferir%20o%20servidor`);
     assert.ok((await s.req('GET', '/api/admin/audit')).data.some((x) => x.action === 'rdp_download'));
   } finally { s.close(); }
 });

@@ -90,28 +90,32 @@ export function createWhatsApp({ env = {}, fetchImpl = fetch, log = console } = 
 }
 
 /**
- * Junta os canais: cada aviso vai para o Telegram (se configurado) e, conforme WHATSAPP_AVISOS, para o WhatsApp.
- * Tem a mesma cara do notifier do Telegram para quem só manda avisos (enabled, send).
+ * Junta os canais: cada aviso vai para o Telegram (se configurado) e, conforme WHATSAPP_AVISOS e EMAIL_AVISOS, para o WhatsApp e o
+ * e-mail (os dois recebem, por padrão, a mesma seleção de avisos). Tem a mesma cara do notifier do Telegram para quem só manda
+ * avisos (enabled, send).
  */
-export function createAlerts({ telegram, whatsapp }) {
+export function createAlerts({ telegram, whatsapp, email = null }) {
   const tgOn = !!telegram?.enabled;
   const waOn = !!whatsapp?.enabled;
+  const emOn = !!email?.alertsOn;
   const goesToWhatsApp = (kind) => waOn && (whatsapp.all || WHATSAPP_OFFLINE_KINDS.has(kind));
+  const goesToEmail = (kind) => emOn && (email.all || WHATSAPP_OFFLINE_KINDS.has(kind));
 
   /** Resultado por canal: true (enviou), false (falhou) ou null (canal desligado ou não recebe esse aviso). */
   async function sendEach(html, opts = {}) {
     const kind = opts.kind || 'aviso';
-    const [tg, wa] = await Promise.all([
+    const [tg, wa, em] = await Promise.all([
       tgOn ? telegram.send(html, opts) : null,
       goesToWhatsApp(kind) ? whatsapp.send(toWhatsAppText(html), { kind }) : null,
+      goesToEmail(kind) ? email.send(html, { kind }) : null,
     ]);
-    return { telegram: tg, whatsapp: wa };
+    return { telegram: tg, whatsapp: wa, email: em };
   }
 
   async function send(html, opts = {}) {
     const r = await sendEach(html, opts);
-    return r.telegram === true || r.whatsapp === true;
+    return r.telegram === true || r.whatsapp === true || r.email === true;
   }
 
-  return { enabled: tgOn || waOn, telegram: tgOn, whatsapp: waOn, send, sendEach };
+  return { enabled: tgOn || waOn || emOn, telegram: tgOn, whatsapp: waOn, email: emOn, send, sendEach };
 }
