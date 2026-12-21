@@ -73,6 +73,7 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 
 - Nada foi exercitado no VPS real de ponta a ponta: backup externo, monitoramento, restauração.
 - Sem testes com Telegram, cliente Tailscale ou celular reais. Os avisos pelo WhatsApp (CallMeBot e Evolution API v2) só foram testados contra servidores simulados, com o formato das documentações; a resposta de recusa da CallMeBot é reconhecida pelo texto.
+- E-mail (SMTP próprio em `src/email.js`, sem dependência nova): testado contra um servidor SMTP simulado (STARTTLS, SSL, login e recusas); nenhum provedor real (Gmail, Microsoft 365, hospedagem) foi exercitado.
 - O exe não é assinado digitalmente (o Windows pode avisar na primeira execução).
 - Windows 7 e 8 não são suportados (o Tailscale atual exige Windows 10+); o app avisa e sai. A leitura da versão pelo registro não foi exercitada num Windows real.
 - Funcionalidades que só funcionam no Windows (registro, firewall, porta 3389 em "Verificar esta máquina") têm a lógica testada, mas a leitura em si não.
