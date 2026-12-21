@@ -482,6 +482,7 @@ namespace RGConnectTray
                 var messages = new List<SupportMessage>();
                 RebootOrder reboot = null;
                 ScreenshotOrder shot = null;
+                ConsentOrder consent = null;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
@@ -490,6 +491,7 @@ namespace RGConnectTray
                     messages = poll.Messages;
                     reboot = poll.Reboot;
                     shot = poll.Screenshot;
+                    consent = poll.Consent;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -534,8 +536,24 @@ namespace RGConnectTray
                     foreach (var m in messages) ShowSupportMessage(m);
                     if (reboot != null) ShowReboot(reboot, url, ip);
                     if (shot != null) AskScreenshot(shot, url, ip);
+                    if (consent != null) AskConsent(consent, url, ip);
                 }, null);
             });
+        }
+
+        /// <summary>Pedido de acesso da equipe: o painel só libera o RDP ou a tela pelo navegador se a pessoa na loja clicar em Permitir.</summary>
+        void AskConsent(ConsentOrder o, string url, string ip)
+        {
+            var f = new ConsentForm(o);
+            f.FormClosed += (s, e) =>
+            {
+                var answer = f.Answer;
+                f.Dispose();
+                var user = Environment.UserDomainName + "\\" + Environment.UserName;
+                Task.Run(() => { try { PanelApi.ReportConsent(url, ip, o.Id, answer == true, answer == false ? "negou" : "sem_resposta", user); } catch (Exception) { } });
+            };
+            f.Show();
+            f.Activate();
         }
 
         /// <summary>Print pedido pelo suporte: só sai se a pessoa na loja clicar em Enviar.</summary>

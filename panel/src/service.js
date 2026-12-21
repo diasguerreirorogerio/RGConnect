@@ -57,6 +57,7 @@ function toNetworkDto(n, t = Date.now()) {
     notifyOffline: !!n.notify_offline,
     // testar a velocidade da internet de madrugada (app 1.14+)
     speedTest: !!n.speed_test,
+    requireConsent: !!n.require_consent,
     // [] = todas as portas
     allowedPorts: portList(n),
     maxMembers: n.max_members,
@@ -275,7 +276,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     });
   }
 
-  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false, allowedPorts = '', speedTest = false }) {
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false, allowedPorts = '', speedTest = false, requireConsent = false }) {
     // A rede de suporte alcança todas as outras: por padrão, entrar nela exige aprovação.
     if (requireApproval === undefined) requireApproval = !!isSupport;
     name = String(name || '').trim().toLowerCase();
@@ -292,10 +293,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     const existing = (await hs.listUsers()).find((u) => u.name === name);
     const user = existing || (await hs.createUser(name, displayName));
     const info = db.prepare(`
-      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline, allowed_ports, speed_test)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline, allowed_ports, speed_test, require_consent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
-      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0, ports, speedTest ? 1 : 0);
+      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0, ports, speedTest ? 1 : 0, requireConsent ? 1 : 0);
     await syncPolicy();
     return toNetworkDto(getNetwork(info.lastInsertRowid), now());
   }
@@ -310,6 +311,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     if (patch.joinEnabled !== undefined) { fields.push('join_enabled = ?'); values.push(patch.joinEnabled ? 1 : 0); }
     if (patch.notifyOffline !== undefined) { fields.push('notify_offline = ?'); values.push(patch.notifyOffline ? 1 : 0); }
     if (patch.speedTest !== undefined) { fields.push('speed_test = ?'); values.push(patch.speedTest ? 1 : 0); }
+    if (patch.requireConsent !== undefined) { fields.push('require_consent = ?'); values.push(patch.requireConsent ? 1 : 0); }
     if (patch.requireApproval !== undefined) { fields.push('require_approval = ?'); values.push(patch.requireApproval ? 1 : 0); }
     if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
     const ports = patch.allowedPorts !== undefined ? parsePorts(patch.allowedPorts) : null;

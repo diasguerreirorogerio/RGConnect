@@ -148,6 +148,6 @@ test('tela: RDP pede o motivo antes de baixar; relatório mostra os motivos', ()
   assert.match(html, /id="rsText"[^>]*list="rsList"/);
   assert.doesNotMatch(js, /\/rdp" download/, 'nenhum link direto para o .rdp sem motivo');
   assert.match(js, /data-rdp=/);
-  assert.match(js, /\?motivo=\$\{encodeURIComponent\(motivo\)\}/);
+  assert.match(js, /q.set\('motivo', motivo\)/);
   assert.match(fs.readFileSync(path.join(pub, 'static', 'relatorio.js'), 'utf8'), /Motivos dos acessos/);
 });

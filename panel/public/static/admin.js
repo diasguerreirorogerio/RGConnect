@@ -218,11 +218,10 @@
     if (!me || me.role === 'cliente') { remoteOn = false; return; }
     try { remoteOn = !!(await api('GET', '/api/admin/remote-desktop')).enabled; } catch { remoteOn = false; }
   }
-  async function openRemote(nodeId) {
-    // abre a aba já no clique (o navegador bloqueia abas abertas depois de esperar a resposta)
-    const w = window.open('', '_blank');
+  // w: aba aberta já no clique (o navegador bloqueia abas abertas depois de esperar a resposta)
+  async function openRemote(nodeId, body, w) {
     try {
-      const r = await api('POST', `/api/admin/members/${encodeURIComponent(nodeId)}/remote`);
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(nodeId)}/remote`, body);
       const abs = new URL(r.url, location.href).href;
       if (w) { w.opener = null; w.location.href = abs; } else location.href = abs;
     } catch (e) {
@@ -382,12 +381,30 @@
     loadQuality();
   });
   $('#qDays').addEventListener('change', loadQuality);
-  // ---------- Área de Trabalho Remota com o motivo do acesso ----------
+
+  // ---------- Área de Trabalho Remota e tela pelo navegador: motivo do acesso e, se a loja exigir, o Permitir dela ----------
   let rdpNode = null;
-  async function openReason(nodeId, name) {
+  let rdpKind = 'rdp';
+  let rdpConsent = null;   // { id, ok } do pedido de autorização desta abertura
+  let rdpTimer = null;
+  const goText = () => (rdpKind === 'rdp' ? 'Baixar o arquivo .rdp' : 'Abrir a tela');
+  function resetConsent() {
+    clearTimeout(rdpTimer);
+    rdpTimer = null;
+    rdpConsent = null;
+    $('#rsText').disabled = false;
+    $('#rsWait').classList.add('hidden');
+    $('#rsSkip').classList.add('hidden');
+    $('#rsGo').textContent = goText();
+    $('#rsGo').disabled = false;
+  }
+  async function openReason(nodeId, name, kind = 'rdp') {
     rdpNode = nodeId;
+    rdpKind = kind;
+    $('#rsWhat').textContent = kind === 'rdp' ? 'Área de Trabalho Remota' : 'Tela pelo navegador';
     $('#rsName').textContent = name;
     $('#rsText').value = '';
+    resetConsent();
     showErr($('#reasonError'), null);
     $('#dlgReason').showModal();
     $('#rsText').focus();
@@ -398,18 +415,101 @@
       $('#rsText').placeholder = r.required ? 'Ex.: erro na emissão de nota no caixa 2' : 'Opcional';
     } catch (e) { await handleAuthError(e); }
   }
-  $('#reasonForm').addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const motivo = $('#rsText').value.replace(/\s+/g, ' ').trim();
-    if ($('#rsText').required && motivo.length < 3) { showErr($('#reasonError'), new Error('Escreva o motivo do acesso (pelo menos 3 letras).')); return; }
-    const a = document.createElement('a');
-    a.href = `/api/admin/members/${encodeURIComponent(rdpNode)}/rdp${motivo ? `?motivo=${encodeURIComponent(motivo)}` : ''}`;
-    a.download = '';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  const motivoNow = () => $('#rsText').value.replace(/\s+/g, ' ').trim();
+  function proceed(w) {
+    const motivo = motivoNow();
+    const consent = rdpConsent && rdpConsent.ok ? rdpConsent.id : null;
+    if (rdpKind === 'tela') {
+      openRemote(rdpNode, { motivo, ...(consent ? { consent } : {}) }, w);
+    } else {
+      const q = new URLSearchParams();
+      if (motivo) q.set('motivo', motivo);
+      if (consent) q.set('consent', consent);
+      const a = document.createElement('a');
+      a.href = `/api/admin/members/${encodeURIComponent(rdpNode)}/rdp${q.toString() ? `?${q}` : ''}`;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
     $('#dlgReason').close();
+  }
+  function consentReady(text) {
+    clearTimeout(rdpTimer);
+    rdpConsent.ok = true;
+    $('#rsWait').textContent = text;
+    $('#rsSkip').classList.add('hidden');
+    $('#rsGo').textContent = goText();
+    $('#rsGo').disabled = false;
+  }
+  async function waitConsent() {
+    if (!rdpConsent || !$('#dlgReason').open) return;
+    try {
+      const c = await api('GET', `/api/admin/consents/${rdpConsent.id}`);
+      if (c.status === 'permitido') {
+        consentReady(`A loja permitiu${c.windowsUser ? ` (usuário ${c.windowsUser})` : ''}. Clique em "${goText()}" nos próximos 10 minutos.`);
+        return;
+      }
+      if (c.status === 'negado' || c.status === 'sem_resposta' || c.status === 'cancelado') {
+        const msg = c.status === 'negado' ? 'A loja não permitiu o acesso.'
+          : c.status === 'sem_resposta' ? 'A loja não respondeu em 2 minutos (ou a máquina está sem o app 1.17).' : 'O pedido foi cancelado.';
+        resetConsent();
+        if (me && me.role === 'admin') $('#rsSkip').classList.remove('hidden');
+        showErr($('#reasonError'), new Error(`${msg} Você pode pedir de novo.`));
+        return;
+      }
+      $('#rsWait').textContent = c.deliveredAt
+        ? 'A pergunta já apareceu na tela da loja. Esperando o Permitir (até 2 minutos)...'
+        : 'Esperando a máquina receber o pedido (até 1 minuto)...';
+    } catch (e) {
+      if (await handleAuthError(e)) return;
+    }
+    rdpTimer = setTimeout(waitConsent, 3000);
+  }
+  $('#reasonForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const motivo = motivoNow();
+    if (rdpConsent && rdpConsent.ok) { proceed(rdpKind === 'tela' ? window.open('', '_blank') : null); return; }
+    if (rdpConsent) return;   // esperando a loja
+    if ($('#rsText').required && motivo.length < 3) { showErr($('#reasonError'), new Error('Escreva o motivo do acesso (pelo menos 3 letras).')); return; }
+    showErr($('#reasonError'), null);
+    if (!me || me.role === 'cliente') { proceed(null); return; }
+    const w = rdpKind === 'tela' ? window.open('', '_blank') : null;
+    try {
+      $('#rsGo').disabled = true;
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(rdpNode)}/consent`, { kind: rdpKind, motivo });
+      if (!r.required) { proceed(w); return; }
+      if (w) w.close();
+      rdpConsent = { id: r.id, ok: false };
+      $('#rsText').disabled = true;
+      $('#rsGo').textContent = 'Esperando a loja...';
+      $('#rsWait').textContent = 'Esta loja pede autorização. Esperando a máquina receber o pedido (até 1 minuto)...';
+      $('#rsWait').classList.remove('hidden');
+      if (me.role === 'admin') $('#rsSkip').classList.remove('hidden');
+      rdpTimer = setTimeout(waitConsent, 3000);
+    } catch (e) {
+      if (w) w.close();
+      $('#rsGo').disabled = false;
+      if (!(await handleAuthError(e))) showErr($('#reasonError'), e);
+    }
   });
+  $('#rsSkip').addEventListener('click', async () => {
+    const motivo = motivoNow();
+    if (motivo.length < 3) { showErr($('#reasonError'), new Error('Escreva o motivo do acesso (pelo menos 3 letras).')); return; }
+    const skipReason = prompt('Emergência: por que abrir sem o Permitir da loja?\nVai para o registro de atividades e para o Telegram/WhatsApp.');
+    if (skipReason === null) return;
+    try {
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(rdpNode)}/consent/skip`, { kind: rdpKind, motivo, skipReason });
+      rdpConsent = { id: r.id, ok: false };
+      $('#rsText').disabled = true;
+      $('#rsWait').classList.remove('hidden');
+      showErr($('#reasonError'), null);
+      consentReady(`Autorização pulada (registrada). Clique em "${goText()}" nos próximos 10 minutos.`);
+    } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#reasonError'), e);
+    }
+  });
+  $('#dlgReason').addEventListener('close', () => { clearTimeout(rdpTimer); rdpTimer = null; rdpConsent = null; });
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-rdp]');
     if (!b) return;
@@ -829,7 +929,7 @@
     const rm = ev.target.closest('[data-remote]');
     try {
       if (rm) {
-        await openRemote(rm.dataset.remote);
+        openReason(rm.dataset.remote, rm.dataset.name, 'tela');
       } else if (sh) {
         openShot(sh.dataset.shot, sh.dataset.name);
       } else if (rb) {
@@ -1068,6 +1168,7 @@
     $('#nfApproval').checked = net ? net.requireApproval : false;
     $('#nfNotify').checked = net ? net.notifyOffline : false;
     $('#nfSpeed').checked = net ? !!net.speedTest : false;
+    $('#nfConsent').checked = net ? !!net.requireConsent : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
     $('#nfPorts').value = net ? (net.allowedPorts || []).join(', ') : '';
     // horário de acesso: só ao configurar uma rede que já existe
@@ -1119,6 +1220,7 @@
       requireApproval: $('#nfApproval').checked,
       notifyOffline: $('#nfNotify').checked,
       speedTest: $('#nfSpeed').checked,
+      requireConsent: $('#nfConsent').checked,
       isSupport: $('#nfSupport').checked,
       allowedPorts: $('#nfPorts').value,
     };

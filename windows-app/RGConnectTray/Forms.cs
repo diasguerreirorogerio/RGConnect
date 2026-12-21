@@ -372,6 +372,51 @@ namespace RGConnectTray
         protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
     }
 
+    /// <summary>Pedido de acesso da equipe (redes com a autorização da loja ligada): Permitir ou Negar, com 2 minutos para responder.</summary>
+    public class ConsentForm : Form
+    {
+        public bool? Answer;
+        int left;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 24), Font = UI.Small, ForeColor = SystemColors.GrayText };
+        readonly Timer timer = new Timer { Interval = 1000 };
+
+        public ConsentForm(ConsentOrder o)
+        {
+            UI.Dialog(this, "Pedido de acesso do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            left = o.Seconds;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = Consent.Question(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false });
+            var why = Consent.ReasonLine(o);
+            if (why.Length > 0) flow.Controls.Add(new Label { Text = why, AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Base, UseMnemonic = false, Margin = new Padding(0, 6, 0, 0) });
+            clock.Text = Tick();
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(380, 40), WrapContents = false, Margin = new Padding(0, 12, 0, 0) };
+            var yes = UI.Button("Permitir");
+            var no = UI.Button("Negar");
+            yes.Click += (s, e) => { Answer = true; Close(); };
+            no.Click += (s, e) => { Answer = false; Close(); };
+            buttons.Controls.Add(yes);
+            buttons.Controls.Add(no);
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            AutoSize = false;
+            ClientSize = new Size(420, why.Length > 0 ? 265 : 230);
+            // Enter não permite sem querer: o botão padrão é "Negar"
+            AcceptButton = no;
+            CancelButton = no;
+            timer.Tick += (s, e) => { left--; clock.Text = Tick(); if (left <= 0) { Answer = null; Close(); } };
+            Shown += (s, e) => timer.Start();
+            FormClosed += (s, e) => timer.Stop();
+        }
+
+        string Tick() { return "Sem resposta em " + Reboot.Countdown(left) + ", o acesso não é liberado."; }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
+    }
+
     /// <summary>Escolha das redes locais que esta máquina vai oferecer como sub-rede.</summary>
     public class ShareLanForm : Form
     {
