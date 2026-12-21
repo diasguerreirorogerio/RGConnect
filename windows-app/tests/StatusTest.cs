@@ -630,6 +630,36 @@ static class StatusTest
             Check(pedidoApp.Consent != null && pedidoApp.Consent.Id == 9, "consulta do painel traz o pedido de acesso");
         }
 
+        // ---------- ações rápidas (1.18.0) ----------
+        {
+            var qa = QuickActions.Parse(Json.Parse("{\"action\":{\"id\":3,\"action\":\"servico\",\"service\":\"NCAServicoPDV\",\"by\":\"tec\",\"services\":[\"NCAServicoPDV\",\"MSSQL$NCA\",\"ncaservicopdv\",\"x & calc\",\"-Force\"]}}"));
+            Check(qa != null && qa.Id == 3 && qa.Action == "servico" && qa.Service == "NCAServicoPDV" && qa.By == "tec", "ação rápida lida da consulta");
+            Check(qa.Services.Count == 2 && qa.Services[1] == "MSSQL$NCA", "lista de serviços só com nomes válidos e sem repetir");
+            Check(QuickActions.Parse(Json.Parse("{\"action\":{\"id\":4,\"action\":\"servico\",\"service\":\"a\\\"; Stop-Computer\"}}")) == null, "serviço com nome perigoso: pedido ignorado");
+            Check(QuickActions.Parse(Json.Parse("{\"action\":{\"id\":5,\"action\":\"formatar\"}}")) == null && QuickActions.Parse(Json.Parse("{\"action\":null}")) == null, "ação desconhecida ou sem pedido: nada");
+            var fila = QuickActions.Parse(Json.Parse("{\"action\":{\"id\":6,\"action\":\"fila_impressao\",\"service\":\"ignorado\"}}"));
+            Check(fila != null && fila.Service == "" && QuickActions.RequestText(fila) == "acao=fila\r\n", "pedido da fila de impressão");
+            Check(QuickActions.RequestText(qa) == "acao=servico\r\nservico=NCAServicoPDV\r\n", "pedido do serviço");
+            var lista = QuickActions.ParseAllowed("NCAServicoPDV\r\n\r\nx & y\r\nMSSQL$NCA\r\n");
+            Check(lista.Count == 2, "lista preparada lida");
+            Check(QuickActions.NeedsPrepare(qa, false, lista), "sem a tarefa: precisa preparar");
+            Check(!QuickActions.NeedsPrepare(qa, true, new List<string> { "ncaservicopdv" }), "serviço já preparado (sem diferença de maiúsculas): faz direto");
+            Check(QuickActions.NeedsPrepare(qa, true, new List<string> { "OutroServico" }), "serviço novo na lista: prepara de novo");
+            Check(!QuickActions.NeedsPrepare(fila, true, new List<string>()), "fila de impressão não depende da lista");
+            var resOk = QuickActions.ParseResult("\uFEFFok serviço NCAServicoPDV reiniciado, Running\r\n");
+            Check(resOk.Status == "feito" && resOk.Detail == "serviço NCAServicoPDV reiniciado, Running", "resultado ok");
+            Check(QuickActions.ParseResult("erro Acesso negado").Status == "falhou" && QuickActions.ParseResult("sem_preparo fora da lista").Status == "sem_preparo"
+                && QuickActions.ParseResult("qualquer coisa").Status == "falhou", "resultados de erro");
+            Check(!QuickActions.Script.Contains("Invoke-Expression") && !QuickActions.Script.Contains("iex ") && QuickActions.Script.Contains("ReparsePoint")
+                && QuickActions.Script.Contains("$permitidos") && QuickActions.Script.Contains("'Spooler'"), "script fixo: não executa texto do pedido e ignora atalhos");
+            var xml = QuickActions.TaskXml(new DateTime(2026, 12, 21, 10, 0, 0));
+            Check(xml.Contains("<UserId>S-1-5-18</UserId>") && xml.Contains("<Interval>PT1M</Interval>") && xml.Contains("&quot;") && !xml.Contains("-File \""), "tarefa como SYSTEM a cada minuto, com aspas escapadas");
+            Check(QuickActions.TaskArguments().StartsWith("/c if exist \"") && QuickActions.TaskArguments().Contains("pedido-*.txt"), "PowerShell só abre quando há pedido");
+            Check(QuickActions.Question(qa).Contains("(tec)") && QuickActions.Question(qa).EndsWith("Preparar agora?"), "texto da pergunta do preparo");
+            var pedido = PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"action\":{\"id\":9,\"action\":\"fila_impressao\"}}"));
+            Check(pedido.Action != null && pedido.Action.Id == 9, "consulta do painel traz a ação rápida");
+        }
+
         // ---------- navegar pela internet de uma loja ----------
         {
             var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));

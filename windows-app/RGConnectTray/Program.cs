@@ -30,6 +30,12 @@ namespace RGConnectTray
             {
                 try { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; } catch (Exception) { }
             }
+            // preparo das ações rápidas: o próprio app se chama como administrador (depois do UAC), faz só isso e sai
+            if (args.Length >= 1 && args[0] == "--preparar-acoes")
+            {
+                Environment.ExitCode = QuickActions.PrepareElevated(args.Length >= 2 ? args[1] : "");
+                return;
+            }
             bool minimized = false;
             bool updated = false;
             string invite = null;

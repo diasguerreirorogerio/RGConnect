@@ -302,6 +302,76 @@
   $('#btnShotAgain').addEventListener('click', askShot);
   $('#dlgShot').addEventListener('close', () => clearInterval(shotTimer));
 
+  // ---------- ações rápidas (fila de impressão e serviços cadastrados na rede) ----------
+  let qaNode = null;
+  let qaTimer = null;
+  const QA_STATUS = {
+    pendente: 'Esperando a máquina', feito: 'Feito', falhou: 'Falhou', vencido: 'A máquina não buscou (app antigo ou desligada)',
+    sem_resultado: 'A máquina não contou o resultado', sem_preparo: 'Falta preparar na loja',
+  };
+  const qaLine = (x) => `${QA_STATUS[x.status] || x.status}${x.detail ? `: ${x.detail}` : ''}`;
+  async function loadActions() {
+    try {
+      const r = await api('GET', `/api/admin/members/${encodeURIComponent(qaNode)}/actions`);
+      if (!$('#qaChoices').dataset.ready) {
+        const opts = [{ v: 'fila_impressao|', t: 'Limpar a fila de impressão (para o Spooler, apaga os trabalhos presos e liga de novo)' },
+          ...r.services.map((sv) => ({ v: `servico|${sv}`, t: `Reiniciar o serviço ${sv}` }))];
+        $('#qaChoices').innerHTML = opts.map((o, i) => `<label class="check"><input type="radio" name="qaPick" value="${esc(o.v)}"${i === 0 ? ' checked' : ''}> ${esc(o.t)}</label>`).join('')
+          + (r.services.length ? '' : '<p class="muted small">Nenhum serviço cadastrado nesta rede (o administrador cadastra na configuração da rede).</p>');
+        $('#qaChoices').dataset.ready = '1';
+      }
+      $('#qaRows').innerHTML = r.actions.map((x) => `<tr><td class="small">${esc(fmtDate(x.createdAt))}</td><td>${esc(x.label)}</td><td>${esc(x.by)}</td>
+        <td class="small">${esc(qaLine(x))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nenhuma ação ainda.</td></tr>';
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#actionsError'), e); }
+  }
+  function openActions(nodeId, name) {
+    qaNode = nodeId;
+    clearInterval(qaTimer);
+    $('#qaName').textContent = name;
+    $('#qaChoices').innerHTML = '';
+    delete $('#qaChoices').dataset.ready;
+    $('#qaStatus').textContent = '';
+    $('#qaRows').innerHTML = '';
+    $('#qaGo').disabled = false;
+    showErr($('#actionsError'), null);
+    $('#dlgActions').showModal();
+    loadActions();
+  }
+  $('#actionsForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const pick = document.querySelector('input[name="qaPick"]:checked');
+    if (!pick) return;
+    const [action, service] = pick.value.split('|');
+    const label = pick.parentElement.textContent.trim();
+    if (!confirm(`${label}\nna máquina "${$('#qaName').textContent}"?`)) return;
+    showErr($('#actionsError'), null);
+    let r;
+    try { r = await api('POST', `/api/admin/members/${encodeURIComponent(qaNode)}/action`, { action, ...(service ? { service } : {}) }); } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#actionsError'), e);
+      return;
+    }
+    $('#qaGo').disabled = true;
+    $('#qaStatus').textContent = 'Pedido enviado. A máquina busca na próxima consulta (até 1 minuto)...';
+    loadActions();
+    const fim = Date.now() + 5 * 60e3;
+    clearInterval(qaTimer);
+    qaTimer = setInterval(async () => {
+      if (!$('#dlgActions').open || Date.now() > fim) { clearInterval(qaTimer); $('#qaGo').disabled = false; return; }
+      try {
+        const x = await api('GET', `/api/admin/actions/${r.id}`);
+        if (x.status === 'pendente') {
+          $('#qaStatus').textContent = x.deliveredAt ? 'A máquina recebeu e está fazendo...' : 'Esperando a máquina buscar o pedido (até 1 minuto)...';
+          return;
+        }
+        clearInterval(qaTimer);
+        $('#qaGo').disabled = false;
+        $('#qaStatus').textContent = `${x.label}: ${qaLine(x)}.`;
+        loadActions();
+      } catch { /* tenta de novo */ }
+    }, 3000);
+  });
+  $('#dlgActions').addEventListener('close', () => clearInterval(qaTimer));
+
   // ---------- reiniciar pelo painel ----------
   let rebootNode = null;
   function openReboot(nodeId, name) {
@@ -637,6 +707,7 @@
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
+          ${m.online ? `<button class="small secondary staff-only" data-qa="${esc(m.id)}" data-name="${esc(m.name)}" title="Limpar a fila de impressão ou reiniciar um serviço cadastrado na rede (app 1.18+)">Ações</button>` : ''}
           ${m.online ? `<button class="small secondary staff-only" data-shot="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede uma imagem da tela; a loja precisa aceitar (app 1.16+)">Print</button>` : ''}
           ${m.reboot ? `<button class="small secondary staff-only" data-reboot-cancel="${esc(m.reboot.id)}" data-name="${esc(m.name)}">Cancelar reinício</button>`
             : `<button class="small secondary staff-only" data-reboot="${esc(m.id)}" data-name="${esc(m.name)}" title="Reinicia o Windows desta máquina agora ou num horário marcado, com aviso de 5 minutos na tela (app 1.15+)">Reiniciar</button>`}
@@ -924,12 +995,15 @@
     const nt = ev.target.closest('[data-note]');
     const mg = ev.target.closest('[data-msg]');
     const sh = ev.target.closest('[data-shot]');
+    const qa = ev.target.closest('[data-qa]');
     const rb = ev.target.closest('[data-reboot]');
     const rc = ev.target.closest('[data-reboot-cancel]');
     const rm = ev.target.closest('[data-remote]');
     try {
       if (rm) {
         openReason(rm.dataset.remote, rm.dataset.name, 'tela');
+      } else if (qa) {
+        openActions(qa.dataset.qa, qa.dataset.name);
       } else if (sh) {
         openShot(sh.dataset.shot, sh.dataset.name);
       } else if (rb) {
@@ -1171,6 +1245,7 @@
     $('#nfConsent').checked = net ? !!net.requireConsent : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
     $('#nfPorts').value = net ? (net.allowedPorts || []).join(', ') : '';
+    $('#nfServices').value = net ? net.quickServices || '' : '';
     // horário de acesso: só ao configurar uma rede que já existe
     const sched = net && net.schedule;
     show($('#nfSchedBox'), !!net);
@@ -1223,6 +1298,7 @@
       requireConsent: $('#nfConsent').checked,
       isSupport: $('#nfSupport').checked,
       allowedPorts: $('#nfPorts').value,
+      quickServices: $('#nfServices').value,
     };
     if ($('#nfPass').value) body.password = $('#nfPass').value;
     if (editing) {

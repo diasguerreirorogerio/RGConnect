@@ -483,6 +483,7 @@ namespace RGConnectTray
                 RebootOrder reboot = null;
                 ScreenshotOrder shot = null;
                 ConsentOrder consent = null;
+                QuickOrder action = null;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
@@ -492,6 +493,7 @@ namespace RGConnectTray
                     reboot = poll.Reboot;
                     shot = poll.Screenshot;
                     consent = poll.Consent;
+                    action = poll.Action;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -537,6 +539,44 @@ namespace RGConnectTray
                     if (reboot != null) ShowReboot(reboot, url, ip);
                     if (shot != null) AskScreenshot(shot, url, ip);
                     if (consent != null) AskConsent(consent, url, ip);
+                    if (action != null) RunQuickAction(action, url, ip);
+                }, null);
+            });
+        }
+
+        /// <summary>
+        /// Ação rápida do suporte. Se a tarefa do Windows ainda não foi preparada (ou o serviço é novo na lista), pergunta na tela se pode
+        /// preparar; o Windows pede a permissão de administrador uma vez. Sem preparo, conta ao painel e não faz nada.
+        /// </summary>
+        void RunQuickAction(QuickOrder o, string url, string ip)
+        {
+            Action<QuickResult> report = r => { try { PanelApi.ReportAction(url, ip, o.Id, r); } catch (Exception) { } };
+            Action go = () => Task.Run(() => report(QuickActions.Submit(o)));
+            Task.Run(() =>
+            {
+                bool needs;
+                try { needs = QuickActions.NeedsPrepare(o); } catch (Exception) { needs = true; }
+                ui.Post(_ =>
+                {
+                    if (!needs) { go(); return; }
+                    var f = new QuickPrepareForm(o);
+                    f.FormClosed += (s, e) =>
+                    {
+                        var answer = f.Answer;
+                        f.Dispose();
+                        if (answer != true)
+                        {
+                            Task.Run(() => report(new QuickResult { Status = "sem_preparo", Detail = answer == false ? "a loja escolheu não preparar agora" : "ninguém respondeu na loja para preparar" }));
+                            return;
+                        }
+                        Task.Run(() =>
+                        {
+                            if (QuickActions.Prepare(o.Services)) report(QuickActions.Submit(o));
+                            else report(new QuickResult { Status = "sem_preparo", Detail = "a permissão de administrador do Windows não foi dada" });
+                        });
+                    };
+                    f.Show();
+                    f.Activate();
                 }, null);
             });
         }
