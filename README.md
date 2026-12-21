@@ -418,6 +418,18 @@ e roda `shutdown /r` (reinicia em 15 segundos; não precisa de administrador). P
 - Registro de atividades: `reboot_request` e `reboot_cancel` (quem pediu). Telegram: o pedido, o adiamento, "está reiniciando" e o vencimento.
 - Contas cliente não veem nem pedem reinício. O app se identifica pelo IP da VPN: um app falso poderia gastar o pedido, nunca reiniciar a máquina real.
 
+### Print da tela sob pedido
+
+O botão **Print** (administradores e técnicos, máquina online) pede uma imagem da tela. A máquina mostra a pergunta "O suporte pediu uma
+imagem da tela deste computador... Enviar?" por cima das outras janelas, com **Enviar** e **Não enviar** (o padrão, se alguém apertar
+Enter, é não enviar). **Sem resposta em 1 minuto, nada sai.** Se a loja aceitar, o app tira o print de todas as telas, reduz para no máximo
+1920 pixels de largura (JPEG até 3 MB) e manda. A imagem aparece no próprio diálogo e na lista de prints anteriores da máquina.
+
+- As imagens ficam **7 dias** e só administradores e técnicos veem; contas cliente não pedem nem veem.
+- Registro de atividades: quem pediu (`screenshot_request`), a resposta da loja com o usuário do Windows que estava na máquina
+  (`screenshot_sent` ou `screenshot_declined`, informado pelo app) e cada vez que alguém abre a imagem (`screenshot_view`).
+- Precisa do app 1.16 ou mais novo. Pedido que a máquina não recebe em 10 minutos vence.
+
 ### Ver a tela pelo navegador (opcional)
 
 O botão **Tela** (administradores e técnicos, máquinas online) abre a Área de Trabalho Remota numa aba do navegador, sem baixar `.rdp` e

@@ -158,7 +158,7 @@ test('Wake-on-LAN: só para máquina desligada, com MAC conhecido e outra máqui
     vizinho.node.online = false;
     assert.equal((await ligar()).status, 409, 'o vizinho com o app está desligado');
     vizinho.node.online = true;
-    assert.deepEqual(await app('wake', { ip: vizinho.ip }).then((x) => x.data), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null }, 'nada pedido ainda');
+    assert.deepEqual(await app('wake', { ip: vizinho.ip }).then((x) => x.data), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null, screenshot: null }, 'nada pedido ainda');
     r = await ligar();
     assert.equal(r.status, 200);
     assert.deepEqual(r.data, { relays: ['caixa02'], macs: [MAC], minutes: WAKE_MINUTES });
@@ -186,12 +186,12 @@ test('pedido de ligar: só máquinas online da mesma rede recebem, e ele vence e
     assert.equal((await s.req('POST', `/api/admin/members/${alvo.node.id}/wake`)).status, 200);
     const pede = async (ip) => (await app('wake', { ip })).data;
     assert.equal((await pede(vizinho.ip)).wake.length, 1);
-    assert.deepEqual(await pede(fora.ip), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null }, 'outra rede');
-    assert.deepEqual(await pede('100.64.9.9'), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null }, 'IP desconhecido: mesma resposta');
-    assert.deepEqual(await pede('lixo'), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null });
-    assert.deepEqual(await pede(alvo.ip), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null }, 'a própria máquina (desligada) não recebe');
+    assert.deepEqual(await pede(fora.ip), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null, screenshot: null }, 'outra rede');
+    assert.deepEqual(await pede('100.64.9.9'), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null, screenshot: null }, 'IP desconhecido: mesma resposta');
+    assert.deepEqual(await pede('lixo'), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null, screenshot: null });
+    assert.deepEqual(await pede(alvo.ip), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null, screenshot: null }, 'a própria máquina (desligada) não recebe');
     vizinho.node.online = false;
-    assert.deepEqual(await pede(vizinho.ip), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null }, 'máquina offline não recebe');
+    assert.deepEqual(await pede(vizinho.ip), { ok: true, wake: [], exitUntil: null, messages: [], checks: [], speedTest: false, reboot: null, screenshot: null }, 'máquina offline não recebe');
     vizinho.node.online = true;
     const depois = createInventory({ db: s.parts.db, hs: s.hs, now: () => Date.now() + (WAKE_MINUTES + 1) * 60e3 });
     assert.deepEqual(await depois.ordersFor(vizinho.ip), [], 'venceu');

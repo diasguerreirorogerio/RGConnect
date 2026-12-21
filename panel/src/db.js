@@ -246,6 +246,25 @@ export function openDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS reboot_requests_open ON reboot_requests (status, ip);
 
+    -- Print da tela sob pedido: a loja aceita na tela; a imagem fica 7 dias. status: pendente, enviado, recusado, sem_resposta, vencido.
+    CREATE TABLE IF NOT EXISTS screenshot_requests (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id       TEXT NOT NULL,
+      node_name     TEXT NOT NULL DEFAULT '',
+      network       TEXT NOT NULL DEFAULT '',
+      ip            TEXT NOT NULL,
+      requested_by  TEXT NOT NULL DEFAULT '',
+      created_at    TEXT NOT NULL,
+      delivered_at  TEXT,
+      answered_at   TEXT,
+      status        TEXT NOT NULL DEFAULT 'pendente',
+      win_user      TEXT NOT NULL DEFAULT '',
+      image         BLOB,
+      mime          TEXT NOT NULL DEFAULT '',
+      has_image     INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS screenshot_requests_open ON screenshot_requests (status, ip);
+
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,
       data        TEXT NOT NULL,
