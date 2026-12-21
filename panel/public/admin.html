@@ -503,6 +503,23 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgReboot">
+    <form id="rebootForm" method="dialog">
+      <h2>Reiniciar: <span id="rbName"></span></h2>
+      <label class="check"><input type="radio" name="rbWhen" id="rbNow" value="agora" checked> Agora</label>
+      <label class="check"><input type="radio" name="rbWhen" id="rbLater" value="marcar"> Marcar para</label>
+      <input id="rbAt" type="datetime-local">
+      <p class="muted small">Na hora, a máquina mostra um aviso por cima das outras janelas com uma contagem de 5 minutos; a loja pode adiar
+        uma vez por 15 minutos. Precisa do app RGConnect 1.15 ou mais novo e da máquina ligada: se ela não ligar até 1 hora depois, o pedido
+        vence. Vai para o registro e para o Telegram.</p>
+      <div id="rebootError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok" class="danger">Pedir reinício</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgQuality" style="max-width:860px">
     <form method="dialog">
       <h2>Qualidade da conexão: <span id="qName"></span></h2>

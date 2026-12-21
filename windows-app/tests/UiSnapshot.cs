@@ -36,6 +36,11 @@ static class UiSnapshot
         Application.DoEvents();
         Save(sh, args[0] + "-share.png");
 
+        var rb = new RebootForm(new RebootOrder { Id = 1, By = "tec", Seconds = 300, CanPostpone = true });
+        rb.Show();
+        Application.DoEvents();
+        Save(rb, args[0] + "-reboot.png");
+
         var busy = new BusyForm("Aguardando a aprovação do administrador (2 min)...");
         busy.AllowCancel();
         busy.Show();

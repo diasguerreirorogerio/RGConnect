@@ -269,6 +269,64 @@ namespace RGConnectTray
         }
     }
 
+    /// <summary>
+    /// Aviso de reinício pedido pelo suporte: por cima das outras janelas, com contagem. Não fecha pelo X: só "Reiniciar agora" ou
+    /// "Adiar 15 minutos" (uma vez). Resultado: Postponed = true se adiou; senão reinicia quando a contagem acaba.
+    /// </summary>
+    public class RebootForm : Form
+    {
+        public bool Postponed;
+        int left;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 56), Font = new Font("Segoe UI Semibold", 26f), Margin = new Padding(0, 10, 0, 0) };
+        readonly Timer timer = new Timer { Interval = 1000 };
+        bool done;
+
+        public RebootForm(RebootOrder o)
+        {
+            UI.Dialog(this, "Reinício pedido pelo suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            left = o.Seconds;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = Reboot.Message(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false });
+            clock.Text = Reboot.Countdown(left);
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 380, Margin = new Padding(0, 16, 0, 0) };
+            var now = UI.Button("Reiniciar agora");
+            now.Click += (s, e) => Finish(false);
+            buttons.Controls.Add(now);
+            if (o.CanPostpone)
+            {
+                var later = UI.Button("Adiar 15 minutos");
+                later.Click += (s, e) => Finish(true);
+                buttons.Controls.Add(later);
+            }
+            else flow.Controls.Add(new Label { Text = "O reinício já foi adiado uma vez.", AutoSize = true, Font = UI.Small, ForeColor = SystemColors.GrayText });
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            // tamanho fixo: o AutoSize do FlowLayoutPanel no Mono deixava a linha dos botões de fora
+            buttons.AutoSize = false;
+            buttons.Size = new Size(380, 40);
+            AutoSize = false;
+            ClientSize = new Size(420, 260);
+            timer.Tick += (s, e) => { left--; clock.Text = Reboot.Countdown(left); if (left <= 0) Finish(false); };
+            Shown += (s, e) => timer.Start();
+            FormClosing += (s, e) => { if (!done && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
+        }
+
+        void Finish(bool postpone)
+        {
+            if (done) return;
+            done = true;
+            timer.Stop();
+            Postponed = postpone;
+            Close();
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
+    }
+
     /// <summary>Escolha das redes locais que esta máquina vai oferecer como sub-rede.</summary>
     public class ShareLanForm : Form
     {

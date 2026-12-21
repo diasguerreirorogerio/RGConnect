@@ -25,6 +25,7 @@ import { monthlyReport } from './monthly-report.js';
 import { createMetrics } from './metrics.js';
 import { qualityReport } from './conn-quality.js';
 import { createSpeedTests, SpeedError } from './speed-test.js';
+import { createReboots, RebootError } from './reboots.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
@@ -99,6 +100,8 @@ export function createApp(opts = {}) {
   // teste de velocidade da internet da loja, de madrugada (uma máquina por loja, app 1.14+)
   const speedTests = createSpeedTests({ db, hs, alerts, now: opts.now });
   const reportEmail = createReportEmail({ db, svc, hs, email, publicUrl, now: opts.now || Date.now });
+  // reiniciar uma máquina pelo painel (agora ou marcado), com aviso de 5 minutos na tela da loja (app 1.15+)
+  const reboots = createReboots({ db, hs, alerts, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -378,6 +381,8 @@ export function createApp(opts = {}) {
       checks: await lanDevices.checksFor(ip),
       // speedTest: esta máquina deve medir a velocidade da internet agora (o painel escolhe uma por loja)
       speedTest: await speedTests.dueFor(ip),
+      // reboot: reiniciar esta máquina (o app mostra a contagem de 5 minutos), ou null
+      reboot: await reboots.orderFor(ip),
     });
   }));
 
@@ -387,6 +392,15 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, results } = req.body || {};
     await lanDevices.report(ip, results);
+    res.json({ ok: true });
+  }));
+
+  // O app conta o que aconteceu com o reinício: adiado (uma vez) ou reiniciando. Só vale do IP da máquina do pedido. Responde sempre igual.
+  app.post('/api/app/reboot', wrap(async (req, res) => {
+    const lim = checksLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, id, event } = req.body || {};
+    await reboots.report(ip, { id, event });
     res.json({ ok: true });
   }));
 
@@ -652,8 +666,10 @@ export function createApp(opts = {}) {
     if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
     const all = req.scope ? null : notes.all();
     const exits = req.scope ? new Map() : exitNodes.all();
+    const rebootsOpen = req.scope ? new Map() : reboots.pendingByNode();
     res.json((await svc.members(Number(req.params.id))).map((m) => ({
       ...m, inventory: inventory.summaryForIp(m.ipv4), metrics: metrics.forIp(m.ipv4),
+      ...(req.scope ? {} : { reboot: rebootsOpen.get(String(m.id)) || null }),
       ...(all ? { note: all.get(String(m.id))?.note || '', noteBy: all.get(String(m.id))?.noteBy || '', noteAt: all.get(String(m.id))?.noteAt || null } : {}),
       ...(req.scope ? {} : { exitUntil: exits.get(String(m.id))?.until || null, exitBy: exits.get(String(m.id))?.by || null }),
     })));
@@ -919,6 +935,20 @@ export function createApp(opts = {}) {
       .set('Content-Disposition', `attachment; filename="${f.filename.replace(/[^a-z0-9.-]/gi, '_')}"`)
       .send(f.content);
   }));
+  // Reiniciar pelo painel: administrador e técnico (cliente não). Corpo { at } vazio = agora; ou um horário até 7 dias à frente.
+  const rebootErr = (e) => { if (e instanceof RebootError) throw new UserError(e.message, e.status); throw e; };
+  admin.post('/members/:nodeId/reboot', wrap(async (req, res) => {
+    let r;
+    try { r = await reboots.request(req.params.nodeId, { at: (req.body || {}).at, actor: req.admin.username }); } catch (e) { rebootErr(e); }
+    log(req, 'reboot_request', { node: req.params.nodeId, name: r.name, at: r.at });
+    res.status(201).json(r);
+  }));
+  admin.delete('/reboots/:id', wrap(async (req, res) => {
+    let r;
+    try { r = reboots.cancel(req.params.id, req.admin.username); } catch (e) { rebootErr(e); }
+    log(req, 'reboot_cancel', { id: r.id, name: r.name, delivered: r.wasDelivered });
+    res.json(r);
+  }));
   // Ver a tela pelo navegador: administrador e técnico. Devolve o endereço do Guacamole com um pacote de uso único que vale 1 minuto.
   admin.get('/remote-desktop', (req, res) => res.json({ enabled: guac.enabled && req.admin.role !== 'cliente', problem: guac.problem || null }));
   admin.post('/members/:nodeId/remote', wrap(async (req, res) => {
@@ -1070,12 +1100,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1104,6 +1134,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const sweep = guarded('Varredura', () => {
       sweepTemp().catch((e) => console.error(`Acesso temporário: ${e.message}`));
       sweepPause().catch((e) => console.error(`Pausa de avisos: ${e.message}`));
+      try { reboots.sweep(); } catch (e) { console.error(`Reinícios: ${e.message}`); }
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });

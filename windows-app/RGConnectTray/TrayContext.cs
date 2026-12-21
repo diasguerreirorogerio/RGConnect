@@ -480,12 +480,14 @@ namespace RGConnectTray
                 bool answered = false;
                 DateTime? until = null;
                 var messages = new List<SupportMessage>();
+                RebootOrder reboot = null;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
                     answered = true;
                     until = poll.ExitUntil;
                     messages = poll.Messages;
+                    reboot = poll.Reboot;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -528,8 +530,32 @@ namespace RGConnectTray
                     if (answered) exitUntil = until;
                     ApplyExitStore();
                     foreach (var m in messages) ShowSupportMessage(m);
+                    if (reboot != null) ShowReboot(reboot, url, ip);
                 }, null);
             });
+        }
+
+        RebootForm rebootForm;
+
+        /// <summary>Reinício pedido pelo suporte: mostra a contagem; no fim avisa o painel e manda o Windows reiniciar.</summary>
+        void ShowReboot(RebootOrder o, string url, string ip)
+        {
+            if (rebootForm != null && !rebootForm.IsDisposed) return;
+            var f = new RebootForm(o);
+            rebootForm = f;
+            f.FormClosed += (s, e) =>
+            {
+                var adiou = f.Postponed;
+                f.Dispose();
+                rebootForm = null;
+                Task.Run(() =>
+                {
+                    try { PanelApi.ReportReboot(url, ip, o.Id, adiou ? "adiado" : "reiniciando"); } catch (Exception) { }
+                    if (!adiou) Reboot.Run();
+                });
+            };
+            f.Show();
+            f.Activate();
         }
 
         /// <summary>Mostra uma mensagem do suporte numa janela por cima das outras (uma vez só por mensagem).</summary>

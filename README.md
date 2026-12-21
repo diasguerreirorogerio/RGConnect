@@ -405,6 +405,19 @@ máquina na VPN. Basta abrir o arquivo num computador que esteja na rede de supo
 - Contas cliente acessam as próprias máquinas sem precisar de motivo (se escreverem, fica registrado do mesmo jeito).
 - O motivo vai para o registro de atividades (ação `rdp_download`) e para o **relatório do mês** da loja. Fica guardado por cerca de 13 meses.
 
+### Reiniciar uma máquina pelo painel
+
+O botão **Reiniciar** (administradores e técnicos) reinicia o Windows da máquina **agora** ou num **horário marcado** (até 7 dias à frente).
+Na hora, a máquina mostra um aviso por cima das outras janelas com uma **contagem de 5 minutos** e dois botões: **Reiniciar agora** e
+**Adiar 15 minutos** (uma vez só; depois do adiamento o aviso volta sem esse botão). A janela não fecha pelo X. No fim, o app avisa o painel
+e roda `shutdown /r` (reinicia em 15 segundos; não precisa de administrador). Precisa do app 1.15 ou mais novo.
+
+- A lista de membros mostra o selo **🔄 reinício marcado** (ou "esperando a máquina", "com aviso na tela") e o botão **Cancelar reinício**.
+  Cancelar depois que o aviso apareceu não para uma contagem que já está correndo na loja.
+- Se a máquina não estiver ligada até 1 hora depois do horário, o pedido vence e chega um aviso.
+- Registro de atividades: `reboot_request` e `reboot_cancel` (quem pediu). Telegram: o pedido, o adiamento, "está reiniciando" e o vencimento.
+- Contas cliente não veem nem pedem reinício. O app se identifica pelo IP da VPN: um app falso poderia gastar o pedido, nunca reiniciar a máquina real.
+
 ### Ver a tela pelo navegador (opcional)
 
 O botão **Tela** (administradores e técnicos, máquinas online) abre a Área de Trabalho Remota numa aba do navegador, sem baixar `.rdp` e
