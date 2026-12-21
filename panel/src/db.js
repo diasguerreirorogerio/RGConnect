@@ -114,6 +114,10 @@ export function openDb(dataDir) {
     // avisos da loja pausados até esta hora (UTC, 'YYYY-MM-DD HH:MM:SS'); '' = não pausados (veja alert-pause.js)
     db.exec("ALTER TABLE networks ADD COLUMN alerts_paused_until TEXT NOT NULL DEFAULT ''");
   }
+  if (!cols.includes('speed_test')) {
+    // 1 = testar a velocidade da internet da loja de madrugada (veja speed-test.js)
+    db.exec('ALTER TABLE networks ADD COLUMN speed_test INTEGER NOT NULL DEFAULT 0');
+  }
   if (!cols.includes('report_emails')) {
     // e-mails que recebem o relatório mensal desta rede (separados por vírgula; '' = nenhum). Veja report-email.js
     db.exec("ALTER TABLE networks ADD COLUMN report_emails TEXT NOT NULL DEFAULT ''");
@@ -211,6 +215,19 @@ export function openDb(dataDir) {
       relay_peers   INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS conn_samples_ip ON conn_samples (ip, at);
+
+    -- Testes de velocidade da internet das lojas (app 1.14.0+), um por dia de madrugada. Autodeclarado: só exibição e aviso.
+    CREATE TABLE IF NOT EXISTS speed_tests (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      network    TEXT NOT NULL,
+      ip         TEXT NOT NULL,
+      node_name  TEXT NOT NULL DEFAULT '',
+      day        TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      down_mbps  REAL NOT NULL,
+      up_mbps    REAL
+    );
+    CREATE INDEX IF NOT EXISTS speed_tests_net ON speed_tests (network, at);
 
     CREATE TABLE IF NOT EXISTS app_inventory (
       ip          TEXT PRIMARY KEY,

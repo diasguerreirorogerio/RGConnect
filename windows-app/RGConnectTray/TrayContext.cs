@@ -50,6 +50,7 @@ namespace RGConnectTray
         DateTime nextMetricsUtc = DateTime.MinValue;       // CPU, memória e tempo ligado: a cada 5 minutos
         CpuSample? cpuPrev;
         DateTime nextNetcheckUtc = DateTime.MinValue;      // qualidade da conexão: a cada 15 minutos, junto com as métricas
+        int speedTesting;                                    // 1 = teste de velocidade em andamento
         int metricsReporting;
         FileReceiver receiver;                             // recebe arquivos do suporte (se ligado nas Configurações)
         string receiverIp = "";
@@ -495,6 +496,20 @@ namespace RGConnectTray
                             WakeOnLan.Send(o.Macs, targets);
                             handled.Add(o.Id);
                         }
+                    }
+                    // teste de velocidade da internet: o painel pede a uma máquina por loja, de madrugada (leva até 1 minuto)
+                    if (poll.SpeedTest && Interlocked.Exchange(ref speedTesting, 1) == 0)
+                    {
+                        Task.Run(() =>
+                        {
+                            try
+                            {
+                                var sr = SpeedTest.Run();
+                                if (sr.DownMbps >= 0) PanelApi.ReportSpeed(url, ip, sr);
+                            }
+                            catch (Exception) { }
+                            finally { Interlocked.Exchange(ref speedTesting, 0); }
+                        });
                     }
                     // vigiar aparelhos da rede local: só esta máquina recebe a lista (o painel escolhe uma por loja)
                     if (poll.Checks.Count > 0)

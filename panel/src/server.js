@@ -24,6 +24,7 @@ import { availabilityReport, availabilityCsv, currentMonth, monthOptions } from 
 import { monthlyReport } from './monthly-report.js';
 import { createMetrics } from './metrics.js';
 import { qualityReport } from './conn-quality.js';
+import { createSpeedTests, SpeedError } from './speed-test.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
@@ -90,6 +91,8 @@ export function createApp(opts = {}) {
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
   const alertPause = createAlertPause({ db, hs, alerts, now: opts.now });
+  // teste de velocidade da internet da loja, de madrugada (uma máquina por loja, app 1.14+)
+  const speedTests = createSpeedTests({ db, hs, alerts, now: opts.now });
   const reportEmail = createReportEmail({ db, svc, hs, email, publicUrl, now: opts.now || Date.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
@@ -368,6 +371,8 @@ export function createApp(opts = {}) {
     res.json({
       ok: true, wake: await inventory.ordersFor(ip), exitUntil: await exitNodes.forIp(ip), messages: helpDesk.takeMessages(ip),
       checks: await lanDevices.checksFor(ip),
+      // speedTest: esta máquina deve medir a velocidade da internet agora (o painel escolhe uma por loja)
+      speedTest: await speedTests.dueFor(ip),
     });
   }));
 
@@ -377,6 +382,15 @@ export function createApp(opts = {}) {
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, results } = req.body || {};
     await lanDevices.report(ip, results);
+    res.json({ ok: true });
+  }));
+
+  // Resultado do teste de velocidade. Só vale da máquina a quem o painel pediu. Autodeclarado: só exibe e avisa. Responde sempre igual.
+  app.post('/api/app/speed', wrap(async (req, res) => {
+    const lim = checksLimiter(req.ip);
+    if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, down, up } = req.body || {};
+    await speedTests.report(ip, { down, up });
     res.json({ ok: true });
   }));
 
@@ -830,7 +844,15 @@ export function createApp(opts = {}) {
     if (!inScope(req, req.params.id)) throw new UserError('Rede não encontrada.', 404);
     const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
     if (!net) throw new UserError('Rede não encontrada.', 404);
-    res.json(qualityReport(db, { network: net, nodes: await hs.listNodes(), days: req.query.days, nowMs: opts.now ? opts.now() : Date.now() }));
+    const r = qualityReport(db, { network: net, nodes: await hs.listNodes(), days: req.query.days, nowMs: opts.now ? opts.now() : Date.now() });
+    res.json({ ...r, speedTest: !!net.speedTest, speed: speedTests.history(net.name, r.days) });
+  }));
+  // pede um teste de velocidade agora (a máquina escolhida da loja recebe na próxima consulta, até 1 minuto)
+  admin.post('/networks/:id/speed-test', wrap(async (req, res) => {
+    let r;
+    try { r = speedTests.requestNow(req.params.id); } catch (e) { if (e instanceof SpeedError) throw new UserError(e.message, e.status); throw e; }
+    log(req, 'speed_test_now', { network: r.name });
+    res.json({ ok: true });
   }));
 
   // relatório mensal por e-mail para o cliente: só administradores configuram e mandam na hora

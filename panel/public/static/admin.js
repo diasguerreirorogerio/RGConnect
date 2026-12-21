@@ -261,7 +261,19 @@
       <td>${esc(m.drops)}</td>
       <td class="small">${m.offlineMs === null ? 'sem medição' : esc(fmtOffline(m.offlineMs))}</td></tr>`).join('')
       || '<tr><td colspan="6" class="muted">Nenhuma máquina nesta rede.</td></tr>';
+    const num = (v) => (v === null || v === undefined ? '' : `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} Mbps`);
+    $('#qSpeedInfo').textContent = r.speedTest
+      ? 'Teste diário de madrugada ligado nesta rede (precisa de uma máquina com o app 1.14 ou mais novo ligada).'
+      : 'O teste diário está desligado nesta rede (ligue em Configurar). Dá para testar agora mesmo assim.';
+    $('#qSpeed').innerHTML = [...r.speed].reverse().map((x) => `<tr><td class="small">${esc(fmtDate(x.at))}</td><td>${esc(num(x.down))}</td><td>${esc(num(x.up))}</td><td class="small">${esc(x.name)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">Nenhum teste no período.</td></tr>';
   }
+  $('#btnSpeedNow').addEventListener('click', async () => {
+    try {
+      await api('POST', `/api/admin/networks/${current.id}/speed-test`);
+      $('#qSpeedInfo').textContent = 'Pedido enviado: a máquina escolhida da loja testa em até 1 minuto e o resultado aparece aqui (leva cerca de 1 minuto para medir). Atualize o período para ver.';
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#qError'), e); }
+  });
   const fmtOffline = (msv) => {
     const m = Math.round(msv / 60e3);
     if (m < 60) return `${m} min`;
@@ -942,6 +954,7 @@
     $('#nfJoin').checked = net ? net.joinEnabled : true;
     $('#nfApproval').checked = net ? net.requireApproval : false;
     $('#nfNotify').checked = net ? net.notifyOffline : false;
+    $('#nfSpeed').checked = net ? !!net.speedTest : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
     $('#nfPorts').value = net ? (net.allowedPorts || []).join(', ') : '';
     // horário de acesso: só ao configurar uma rede que já existe
@@ -992,6 +1005,7 @@
       joinEnabled: $('#nfJoin').checked,
       requireApproval: $('#nfApproval').checked,
       notifyOffline: $('#nfNotify').checked,
+      speedTest: $('#nfSpeed').checked,
       isSupport: $('#nfSupport').checked,
       allowedPorts: $('#nfPorts').value,
     };
