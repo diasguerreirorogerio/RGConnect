@@ -208,6 +208,8 @@ export function createApp(opts = {}) {
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
   const app = express();
+  app.locals.db = db;   // para o encerramento limpo (SIGTERM) fechar o banco
+  app.locals.helpDesk = helpDesk;   // limpeza na varredura de cada minuto
   app.disable('x-powered-by');
   if (env.TRUST_PROXY) app.set('trust proxy', Number(env.TRUST_PROXY) || 1);
   else if (secureCookie && !opts.quiet) {
@@ -221,12 +223,27 @@ export function createApp(opts = {}) {
     res.set('Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.set('Cache-Control', 'no-store');
+    // Também no próprio painel, e não só no Caddy: o Caddy do VPS de produção é o do servidor, montado à mão, e pode não ter
+    // estes cabeçalhos. no-referrer importa porque os links de convite levam o código no endereço.
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
+    });
     next();
   });
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-  app.get('/health', (req, res) => res.type('text').send('ok'));
+  // Usado pelo HEALTHCHECK do Docker, pelo heartbeat e pelo atualizar.sh: só diz "ok" se o banco responde.
+  app.get('/health', (req, res) => {
+    try { db.prepare('SELECT 1').get(); } catch (e) {
+      console.error(`Saúde: o banco não respondeu (${e.message})`);
+      return res.status(503).type('text').send('banco indisponível');
+    }
+    res.type('text').send('ok');
+  });
 
   // ---------- páginas ----------
   const page = (file) => (req, res) => res.sendFile(path.join(ROOT, 'public', file));
@@ -245,7 +262,10 @@ export function createApp(opts = {}) {
   app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').sendFile(path.join(ROOT, 'public', 'manifest.webmanifest')));
   app.get('/sw.js', (req, res) => res.set({ 'Service-Worker-Allowed': '/' }).type('text/javascript').sendFile(path.join(ROOT, 'public', 'sw.js')));
   app.get('/offline.html', page('offline.html'));
-  app.use('/static', express.static(path.join(ROOT, 'public', 'static'), { maxAge: '1h' }));
+  // Arquivos da interface: o navegador guarda, mas confere a cada abertura (304 quando não mudou). Assim uma atualização do
+  // painel chega na hora, sem baixar tudo de novo a cada página no celular.
+  app.use('/static', (req, res, next) => { res.set('Cache-Control', 'no-cache'); next(); },
+    express.static(path.join(ROOT, 'public', 'static'), { cacheControl: false }));
 
   // Scripts de entrada (estilo Hamachi) com o endereço do painel já embutido.
   const psTemplate = fs.readFileSync(path.join(ROOT, 'clients', 'windows', 'entrar-rgconnect.ps1'), 'utf8');
@@ -1593,6 +1613,8 @@ export function createApp(opts = {}) {
   app.use('/api/admin', admin);
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
+  // fora da API: página em português, em vez da página em inglês do Express
+  app.use((req, res) => res.status(404).sendFile(path.join(ROOT, 'public', 'nao-encontrada.html')));
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
@@ -1625,7 +1647,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
   };
 
-  app.listen(port, () => {
+  const server = app.listen(port, () => {
     console.log(`RGConnect painel ouvindo na porta ${port}`);
     sync();
     // sempre, com ou sem Telegram: registro de sessões e fim dos acessos temporários
@@ -1645,6 +1667,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       try { quickActions.sweep(); consents.sweep(); } catch (e) { console.error(`Ações rápidas: ${e.message}`); }
       publicIps.sweep().catch((e) => console.error(`Troca de internet: ${e.message}`));
       try { chat.sweep(); } catch (e) { console.error(`Conversas: ${e.message}`); }
+      try { app.locals.helpDesk?.sweep(); } catch (e) { console.error(`Pedidos de ajuda: ${e.message}`); }
       peripherals.sweep().catch((e) => console.error(`Periféricos: ${e.message}`));
       try { scriptsLib.sweep(); } catch (e) { console.error(`Scripts: ${e.message}`); }
       try { installers.sweep(); } catch (e) { console.error(`Instalações: ${e.message}`); }
@@ -1684,4 +1707,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (approver.enabled) { console.log('Aprovação de pedidos e comandos (/offline, /ajuda, /status) pelo Telegram ativados.'); approver.start(); }
     }
   });
+
+  // Encerramento limpo. No contêiner o Node é o processo 1 e, sem isto, ignora o SIGTERM do "docker compose stop/up": o Docker
+  // espera 10 s e mata o painel. Isso alongava cada atualização e cada backup (que para o painel) e cortava o banco no meio.
+  let closing = false;
+  const shutdown = (signal) => {
+    if (closing) return;
+    closing = true;
+    console.log(`Recebido ${signal}: encerrando o painel.`);
+    const force = setTimeout(() => { console.error('Encerramento demorou mais de 5 s: saindo assim mesmo.'); process.exit(0); }, 5000);
+    force.unref();
+    server.close(() => {
+      try { app.locals.db?.close(); } catch (e) { console.error(`Ao fechar o banco: ${e.message}`); }
+      clearTimeout(force);
+      process.exit(0);
+    });
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }

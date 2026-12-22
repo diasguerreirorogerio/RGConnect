@@ -7,6 +7,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Um push novo no mesmo PR cancela a rodada anterior, que já não vale (economiza a fila do CI).
+# Na main nada é cancelado: cada merge tem o seu resultado.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   scripts:
     runs-on: ubuntu-24.04
@@ -15,9 +21,9 @@ jobs:
       - name: Instalar age, rclone e shellcheck
         run: sudo apt-get update && sudo apt-get install -y age rclone shellcheck caddy
       - name: shellcheck (avisos e erros)
-        run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/backup-verificar.sh scripts/restaurar.sh scripts/heartbeat.sh scripts/lib-ping.sh scripts/monitor-configurar.sh scripts/dominio-configurar.sh scripts/backup-ensaio.sh scripts/testes/backup-externo.test.sh scripts/testes/monitoramento.test.sh scripts/testes/dominio.test.sh scripts/testes/ensaio.test.sh scripts/assinar-app.sh scripts/testes/assinar-app.test.sh scripts/diagnostico.sh scripts/testes/diagnostico.test.sh scripts/arquivos-configurar.sh scripts/testes/arquivos.test.sh
+        run: shellcheck -S warning scripts/backup.sh scripts/backup-externo.sh scripts/backup-configurar.sh scripts/backup-verificar.sh scripts/restaurar.sh scripts/heartbeat.sh scripts/lib-ping.sh scripts/monitor-configurar.sh scripts/dominio-configurar.sh scripts/backup-ensaio.sh scripts/testes/backup-externo.test.sh scripts/testes/monitoramento.test.sh scripts/testes/dominio.test.sh scripts/testes/ensaio.test.sh scripts/assinar-app.sh scripts/testes/assinar-app.test.sh scripts/diagnostico.sh scripts/testes/diagnostico.test.sh scripts/arquivos-configurar.sh scripts/testes/arquivos.test.sh scripts/atualizar.sh scripts/testes/atualizar.test.sh
       - name: Sintaxe dos demais scripts
-        run: bash -n scripts/atualizar.sh && bash -n install.sh
+        run: bash -n install.sh
       # Como root, igual ao uso no VPS (sudo): o configurar exige root e o restaurar faz chown para o usuário 1000.
       - name: Testes do backup externo
         run: sudo -E env "PATH=$PATH" ./scripts/testes/backup-externo.test.sh
@@ -27,6 +33,8 @@ jobs:
         run: sudo -E env "PATH=$PATH" ./scripts/testes/dominio.test.sh
       - name: Testes do ensaio de restauração (isolamento da cópia e conferências)
         run: sudo -E env "PATH=$PATH" ./scripts/testes/ensaio.test.sh
+      - name: Testes da atualização (confere a saúde e volta à versão anterior se a nova não subir)
+        run: ./scripts/testes/atualizar.test.sh
       - name: Testes da assinatura das versões do app Windows
         run: ./scripts/testes/assinar-app.test.sh
       - name: Testes do diagnóstico (agendamento do backup, heartbeat e canais de aviso)

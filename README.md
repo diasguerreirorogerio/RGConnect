@@ -937,7 +937,7 @@ sudo docker compose ps                 # status
 sudo docker compose logs -f panel      # logs do painel (também: headscale, caddy)
 sudo ./scripts/backup.sh               # backup em backups/ (guarda 14 dias)
 sudo ./scripts/restaurar.sh backups/rgconnect-AAAAMMDD-HHMMSS.tar.gz
-sudo ./scripts/atualizar.sh            # faz backup, git pull e reinicia
+sudo ./scripts/atualizar.sh            # faz backup, git pull, reinicia e confere; volta sozinho se não subir
 ```
 
 Backup diário automático às 3h:

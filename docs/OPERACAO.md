@@ -224,7 +224,11 @@ O painel registra o celular na rede escolhida. Quem usa convite entra sem aprova
 ```bash
 cd /opt/rgconnect && sudo ./scripts/atualizar.sh
 ```
-O script faz um backup, `git pull`, baixa as imagens e reinicia. Depois rode `sudo ./scripts/diagnostico.sh`.
+O script faz um backup, `git pull`, baixa as imagens e reinicia. Depois **espera até 3 minutos** o painel e o Headscale ficarem
+saudáveis e termina com `OK: painel e Headscale no ar e saudáveis.`. Se a versão nova não subir, ele mostra o estado e o log de
+cada contêiner, **volta sozinho para a versão anterior do código** e sobe de novo (o banco muda só de forma aditiva, então a
+versão anterior abre o banco novo). Nesse caso ele termina com erro: mande a saída para quem cuida do RGConnect.
+Depois rode `sudo ./scripts/diagnostico.sh`.
 
 - **Versão nova do Headscale:** o README exige subir **uma versão menor por vez** (0.29 para 0.30, depois 0.31) e ler as notas de versão.
   **Antes** de trocar `HEADSCALE_VERSION` no `.env`, rode no GitHub *Actions > Integração (Headscale real) > Run workflow* informando a versão nova:

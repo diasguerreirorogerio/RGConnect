@@ -38,3 +38,8 @@ test('todas as tabelas do painel têm cabeçalho (necessário para os títulos n
   assert.ok(tables.length >= 5);
   for (const t of tables) assert.match(t, /<thead>[\s\S]*<th/);
 });
+
+test('barra de botões ao lado de um título (Membros, Convites) quebra de linha em vez de passar da tela', () => {
+  // conferido no Chromium em 360 e 390 px: antes, "Mensagem para a loja · Conexão · Limpar antigas · Atualizar" passava 91 a 121 px
+  assert.match(css, /\.row > \.actions \{ max-width: 100%; \}/);
+});
