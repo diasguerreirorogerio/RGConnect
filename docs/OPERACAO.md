@@ -139,7 +139,7 @@ O **dono** é definido no `.env` (`ADMIN_USER`, `ADMIN_PASSWORD`, `ADMIN_TOTP_SE
 
 ### Códigos de recuperação do 2FA
 
-Cada conta com 2FA pode gerar **10 códigos de uso único** em **Códigos de recuperação** (botão no topo do painel; pede a senha atual). Eles aparecem **uma só vez**:
+Cada conta com 2FA pode gerar **10 códigos de uso único** em **Códigos de recuperação** (no menu com o seu usuário, no topo do painel; pede a senha atual). Eles aparecem **uma só vez**:
 imprima ou guarde num gerenciador de senhas, **fora do computador e do VPS** (quem tem o VPS não precisa de código nenhum, mas quem perde o celular precisa).
 
 - Gerar de novo **invalida os anteriores**. Redefinir ou tirar o 2FA da conta também apaga os códigos.
@@ -192,7 +192,7 @@ só uma das redes ou as duas. A política do Headscale é atualizada na hora.
   sentido liberado, mas a lista de máquinas é vista dos dois lados. Isso é do Tailscale e não dá para esconder.
 - Para desfazer: **Remover** na linha da ligação. A rede volta ao isolamento.
 - Tudo fica no registro de atividades (`link_create`, `link_delete`) e vai para o Telegram.
-- Para ver **tudo de uma vez**, use **Mapa de acesso** (botão no topo): frases e uma tabela com quem inicia conexões para quem, incluindo a rede de suporte e as ligações só de algumas máquinas. Mostra o que está valendo na política do servidor. Vale abrir antes e depois de mexer em ligações, e sempre que alguém perguntar "essa máquina enxerga aquela?".
+- Para ver **tudo de uma vez**, use **Administração > Mapa de acesso** (no topo): frases e uma tabela com quem inicia conexões para quem, incluindo a rede de suporte e as ligações só de algumas máquinas. Mostra o que está valendo na política do servidor. Vale abrir antes e depois de mexer em ligações, e sempre que alguém perguntar "essa máquina enxerga aquela?".
 
 ## Saúde das máquinas (selos na lista de membros)
 

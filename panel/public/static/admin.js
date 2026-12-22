@@ -18,6 +18,37 @@
     return false;
   }
 
+  // ---------- menus do cabeçalho ----------
+  // Cada menu só aparece se tiver ao menos um item liberado (os itens são mostrados e escondidos pelo resto do
+  // código conforme o perfil e a configuração, a qualquer momento: um observador acompanha). Abre um por vez;
+  // fecha ao escolher um item, ao clicar fora ou com Esc.
+  const menus = [...document.querySelectorAll('.toolbar .menu')];
+  const closeMenus = (except) => menus.forEach((m) => {
+    if (m === except) return;
+    m.querySelector('.menu-panel').hidden = true;
+    m.querySelector('.menu-toggle').setAttribute('aria-expanded', 'false');
+  });
+  const refreshMenus = () => menus.forEach((m) => {
+    const any = [...m.querySelectorAll('.menu-panel > button')].some((b) => !b.classList.contains('hidden'));
+    m.classList.toggle('hidden', !any);
+  });
+  menus.forEach((m) => {
+    const tog = m.querySelector('.menu-toggle');
+    const panel = m.querySelector('.menu-panel');
+    tog.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const open = panel.hidden;
+      closeMenus(m);
+      panel.hidden = !open;
+      tog.setAttribute('aria-expanded', String(open));
+    });
+    panel.addEventListener('click', (ev) => { if (ev.target.closest('button')) closeMenus(); });
+    new MutationObserver(refreshMenus).observe(panel, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  });
+  document.addEventListener('click', (ev) => { if (!ev.target.closest('.toolbar .menu')) closeMenus(); });
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeMenus(); });
+  refreshMenus();
+
   // ---------- login ----------
   async function showLogin() {
     clearInterval(refreshTimer);
@@ -41,7 +72,7 @@
     show($('#btnHelp'), false);
     show($('#btnChats'), false);
     show($('#btnScripts'), false);
-    show($('#btnInstall'), false);
+    show($('#btnInstallProg'), false);
     show($('#btnPgBackups'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
@@ -98,7 +129,10 @@
   async function startApp() {
     me = await api('GET', '/api/admin/me');
     document.body.dataset.role = me.role;
-    $('#whoami').textContent = `${me.username} · ${({ admin: 'administrador', tecnico: 'técnico', cliente: 'cliente' })[me.role] || me.role}`;
+    const papel = ({ admin: 'administrador', tecnico: 'técnico', cliente: 'cliente' })[me.role] || me.role;
+    $('#whoami').textContent = me.username;
+    $('#whoamiFull').textContent = `${me.username} · ${papel}`;
+    $('#whoami').closest('.menu-toggle').title = `Sua conta: ${me.username} (${papel})`;
     show($('#whoami'), true);
     show($('#btnMyPass'), !me.owner);
     show($('#btnRecovery'), !!me.twoFactor);
@@ -120,7 +154,7 @@
     loadHelpCount();
     show($('#btnChats'), me.role !== 'cliente');
     show($('#btnScripts'), me.role !== 'cliente');
-    show($('#btnInstall'), me.role !== 'cliente');
+    show($('#btnInstallProg'), me.role !== 'cliente');
     show($('#btnPgBackups'), me.role !== 'cliente');
     loadChatCount();
     show($('#btnUsers'), me.role === 'admin');
@@ -1141,7 +1175,7 @@
     inTimer = setInterval(() => { if (document.visibilityState === 'visible') loadInstallRuns(); }, 10000);
   }
   $('#dlgInstall').addEventListener('close', () => { clearInterval(inTimer); inTimer = null; });
-  $('#btnInstall').addEventListener('click', () => openInstall(null));
+  $('#btnInstallProg').addEventListener('click', () => openInstall(null));
   $('#inRunNet').addEventListener('change', () => {
     // técnico manda para uma loja por vez: trocar de rede desmarca as outras
     if (me.role !== 'admin') inPicked.clear();

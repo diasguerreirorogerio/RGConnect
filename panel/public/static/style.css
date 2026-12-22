@@ -203,7 +203,18 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 
 /* "Mais ▾" das máquinas: abre ali mesmo, numa linha embaixo dos botões principais (sem janela flutuante, que a tabela cortaria) */
 .more-menu { flex-basis: 100%; display: grid; gap: 6px; margin-top: 2px; padding: 8px; text-align: left;
-  border: 1px solid var(--border, #d0d7de); border-radius: 6px; }
+  border: 1px solid var(--line); border-radius: 6px; }
 .more-menu[hidden] { display: none; }
 .more-title { font-size: 12px; opacity: .75; margin-bottom: 3px; }
 .more-items { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* menus do cabeçalho: o painel abre embaixo do cabeçalho, alinhado à direita da tela (e não do botão, que no
+   celular pode estar na esquerda), e nunca passa da largura da tela */
+header.top { position: relative; }
+.menu-panel { position: absolute; right: 12px; top: calc(100% - 4px); z-index: 30; display: flex; flex-direction: column;
+  align-items: stretch; gap: 4px; min-width: 220px; max-width: calc(100vw - 24px); padding: 8px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.menu-panel[hidden] { display: none; }
+.menu-panel > button { text-align: left; }
+.menu-who { padding: 2px 4px 6px; border-bottom: 1px solid var(--line); margin-bottom: 2px; overflow-wrap: anywhere; }
+.menu-panel > button.hidden { display: none; }
