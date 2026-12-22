@@ -122,6 +122,16 @@ describe('Headscale real', { skip }, () => {
     assert.deepEqual(grants.at(-1), { src: ['100.64.0.7', 'fd7a:115c:a1e0::7'], dst: [`${b.name}@`], ip: ['*'] });
   });
 
+  test('política com a regra do backup do banco (IP da loja -> IP do VPS, só tcp:41680) é aceita e devolvida igual', async () => {
+    const a = await hs.createUser(name('it-bkp-a'), 'A');
+    criados.push(a.id);
+    const extra = [{ src: ['100.64.0.7', '100.64.0.9'], dst: ['100.64.0.250'], ip: ['tcp:41680'] }];
+    const policy = policyToString(buildPolicy([{ id: 50, name: a.name, is_support: 0 }], {}, [], [], extra));
+    await hs.setPolicy(policy);
+    const grants = JSON.parse(await hs.getPolicy()).grants;
+    assert.deepEqual(grants.at(-1), extra[0]);
+  });
+
   test('política com regras por porta (números, faixas, tcp:/udp: e ping) é aceita e devolvida igual', async () => {
     const a = await hs.createUser(name('it-prt-a'), 'A'); const b = await hs.createUser(name('it-prt-b'), 'B');
     criados.push(a.id, b.id);

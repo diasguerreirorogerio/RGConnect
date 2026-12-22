@@ -19,6 +19,8 @@ namespace RGConnectTray
         public long Size;
         public string Sha256 = "";
         public string From = "";
+        public string Kind = "";   // "pgbackup" = backup do banco para o serviço de arquivos do VPS (app 1.24)
+        public string Db = "";
     }
 
     public class TransferException : Exception
@@ -108,6 +110,8 @@ namespace RGConnectTray
             d["size"] = h.Size;
             d["sha256"] = h.Sha256;
             d["from"] = h.From;
+            if (!string.IsNullOrEmpty(h.Kind)) d["kind"] = h.Kind;
+            if (!string.IsNullOrEmpty(h.Db)) d["db"] = h.Db;
             return Magic + Json.Serialize(d) + "\n";
         }
 
@@ -193,12 +197,12 @@ namespace RGConnectTray
         /// Manda um arquivo para outra máquina. `progress` recebe (enviados, total). Devolve o nome com que o arquivo foi salvo.
         /// Os erros saem como TransferException com uma mensagem para mostrar à pessoa.
         /// </summary>
-        public static string Send(string host, int port, string path, string fromName, Action<long, long> progress)
+        public static string Send(string host, int port, string path, string fromName, Action<long, long> progress, string kind = null, string db = null)
         {
             var fi = new FileInfo(path);
             if (!fi.Exists) throw new TransferException("O arquivo não foi encontrado.");
             if (fi.Length > MaxBytes) throw new TransferException("O arquivo passa de 4 GB.");
-            var header = new TransferHeader { Name = fi.Name, Size = fi.Length, Sha256 = Sha256File(path), From = fromName ?? "" };
+            var header = new TransferHeader { Name = fi.Name, Size = fi.Length, Sha256 = Sha256File(path), From = fromName ?? "", Kind = kind ?? "", Db = db ?? "" };
 
             using (var client = new TcpClient())
             {

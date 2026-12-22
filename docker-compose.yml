@@ -68,6 +68,7 @@ services:
       GUACAMOLE_URL: ${GUACAMOLE_URL:-}
       GUACAMOLE_GRAVAR: ${GUACAMOLE_GRAVAR:-}
       GUACAMOLE_GRAVACOES_DIAS: ${GUACAMOLE_GRAVACOES_DIAS:-7}
+      BACKUP_SERVIDOR_IP: ${BACKUP_SERVIDOR_IP:-}
       TRUST_PROXY: "1"
     # deixa o painel alcançar um serviço do próprio VPS (ex.: Evolution API) em http://host.docker.internal:PORTA
     extra_hosts:

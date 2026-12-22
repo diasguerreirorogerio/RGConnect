@@ -42,6 +42,7 @@
     show($('#btnChats'), false);
     show($('#btnScripts'), false);
     show($('#btnInstall'), false);
+    show($('#btnPgBackups'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     show($('#btnMsgAll'), false);
@@ -120,6 +121,7 @@
     show($('#btnChats'), me.role !== 'cliente');
     show($('#btnScripts'), me.role !== 'cliente');
     show($('#btnInstall'), me.role !== 'cliente');
+    show($('#btnPgBackups'), me.role !== 'cliente');
     loadChatCount();
     show($('#btnUsers'), me.role === 'admin');
     show($('#btnMsgAll'), me.role === 'admin');
@@ -921,6 +923,7 @@
           ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
           <button class="small secondary staff-only" data-events="${esc(m.id)}" data-name="${esc(m.name)}" title="Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)">Erros</button>
           ${m.online ? `<button class="small secondary staff-only" data-script="${esc(m.id)}" title="Rodar um script aprovado pelo administrador nesta máquina (app 1.22+)">Script</button>` : ''}
+          <button class="small secondary staff-only" data-pgbackup="${esc(m.id)}" data-name="${esc(m.name)}" title="Backup do banco PostgreSQL desta máquina no VPS, pela VPN (app 1.24+)">Backup do banco</button>
           <button class="small secondary staff-only" data-install="${esc(m.id)}" title="Instalar nesta máquina um programa cadastrado pelo administrador (app 1.23+)">Instalar</button>
           <button class="small secondary staff-only" data-periph="${esc(m.id)}" data-name="${esc(m.name)}" title="Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados; marque o que vigiar (app 1.21+)">Periféricos</button>
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
@@ -1182,6 +1185,56 @@
       loadInstallNodes();
       loadInstallRuns();
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#inError'), e); }
+  });
+
+  // ---------- backup do banco da loja ----------
+  let pgNode = null;
+  const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
+  const pgBadge = (r) => (r ? `<span class="badge ${r.status === 'feito' ? '' : 'warn'}">${esc(r.statusText)}</span>` : '<span class="muted">nenhum ainda</span>');
+  async function loadPgBackups() {
+    let r;
+    try { r = await api('GET', '/api/admin/pg-backups'); } catch (e) { if (!(await handleAuthError(e))) showErr($('#pbListError'), e); return; }
+    show($('#pbNotReady'), !r.serverReady);
+    $('#pbList').innerHTML = r.machines.map((x) => `<tr><td><b>${esc(x.name)}</b><br><span class="muted small">${esc(x.network)}</span></td>
+      <td class="small"><code>${esc(x.db)}</code> às ${esc(x.hour)}h${x.enabled ? '' : ' <span class="badge warn">desligado</span>'}</td>
+      <td class="small">${pgBadge(x.last)} ${x.last ? esc(fmtAgo(x.last.at)) : ''}${x.lastOkAt ? `<br>último feito: ${esc(fmtDate(x.lastOkAt))}` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhuma máquina com backup do banco ainda.</td></tr>';
+  }
+  $('#btnPgBackups').addEventListener('click', () => { showErr($('#pbListError'), null); $('#dlgPgBackups').showModal(); loadPgBackups(); });
+  async function loadPgBackup() {
+    let r;
+    try { r = await api('GET', `/api/admin/members/${encodeURIComponent(pgNode)}/pg-backup`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#pgError'), e); return; }
+    show($('#pgNotReady'), !r.serverReady);
+    const c = r.config;
+    $('#pgInfo').textContent = c
+      ? `Banco ${c.db} (usuário ${c.user}, porta ${c.port}), todo dia às ${c.hour}h${c.enabled ? '' : ' (desligado)'}. Ligado por ${c.updatedBy}, ${fmtAgo(c.updatedAt)}.${c.lastOkAt ? ` Último backup feito: ${fmtDate(c.lastOkAt)}.` : ' Nenhum backup feito ainda.'}`
+      : 'Backup do banco desligado nesta máquina.';
+    if (c) { $('#pgDb').value = c.db; $('#pgUser').value = c.user; $('#pgPort').value = c.port; $('#pgHour').value = String(c.hour); $('#pgEnabled').checked = c.enabled; }
+    show($('#pgOff'), !!c);
+    $('#pgRuns').innerHTML = r.runs.map((x) => `<tr><td class="small">${esc(fmtDate(x.at))}</td><td class="small">${pgBadge(x)}${x.detail ? `<br><span class="muted">${esc(x.detail)}</span>` : ''}</td>
+      <td class="small">${x.bytes ? esc(fmtSize(x.bytes)) : ''}${x.durationSec !== null && x.durationSec !== undefined ? ` em ${esc(Math.max(1, Math.round(x.durationSec / 60)))} min` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhum resultado ainda.</td></tr>';
+  }
+  function openPgBackup(nodeId, name) {
+    pgNode = nodeId;
+    $('#pgName').textContent = name;
+    showErr($('#pgError'), null);
+    $('#pgDb').value = ''; $('#pgUser').value = 'postgres'; $('#pgPort').value = '5432'; $('#pgHour').value = '2'; $('#pgEnabled').checked = true;
+    $('#dlgPgBackup').showModal();
+    loadPgBackup();
+  }
+  $('#pgSave').addEventListener('click', async () => {
+    try {
+      await api('PUT', `/api/admin/members/${encodeURIComponent(pgNode)}/pg-backup`, {
+        db: $('#pgDb').value, user: $('#pgUser').value, port: Number($('#pgPort').value), hour: Number($('#pgHour').value), enabled: $('#pgEnabled').checked,
+      });
+      showErr($('#pgError'), null);
+      loadPgBackup();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#pgError'), e); }
+  });
+  $('#pgOff').addEventListener('click', async () => {
+    if (!confirm('Desligar o backup do banco desta máquina? Os backups já guardados no VPS continuam lá.')) return;
+    try { await api('DELETE', `/api/admin/members/${encodeURIComponent(pgNode)}/pg-backup`); loadPgBackup(); } catch (e) { if (!(await handleAuthError(e))) showErr($('#pgError'), e); }
   });
 
   // ---------- periféricos do caixa ----------
@@ -1516,6 +1569,8 @@
     if (pfb) { openPeriph(pfb.dataset.periph, pfb.dataset.name); return; }
     const scb = ev.target.closest('[data-script]');
     if (scb) { openScripts(scb.dataset.script); return; }
+    const pgb = ev.target.closest('[data-pgbackup]');
+    if (pgb) { openPgBackup(pgb.dataset.pgbackup, pgb.dataset.name); return; }
     const inb = ev.target.closest('[data-install]');
     if (inb) { openInstall(inb.dataset.install); return; }
     const sh = ev.target.closest('[data-shot]');

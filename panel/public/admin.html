@@ -25,6 +25,7 @@
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
       <button id="btnRecordings" class="secondary small hidden admin-only" title="Sessões da tela pelo navegador gravadas nos últimos dias">Gravações</button>
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
+      <button id="btnPgBackups" class="secondary small hidden" title="Backup do banco PostgreSQL das lojas no VPS, pela VPN (app 1.24+)">Backups do banco</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
       <button id="btnHours" class="secondary small hidden" title="Horas de suporte por cliente no mês, para cobrança">Horas de suporte</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
@@ -821,6 +822,45 @@
       <tbody id="inRuns"></tbody>
     </table></div>
     <div id="inError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgPgBackups" style="max-width:900px">
+    <h2>Backups do banco das lojas</h2>
+    <p class="muted small">O app 1.24+ roda o <code>pg_dump</code> na máquina da loja no horário marcado e manda o arquivo pela VPN para o VPS, que cifra
+      com a chave age do backup externo assim que chega e guarda os 7 últimos de cada máquina. A senha do banco é digitada uma vez na própria
+      máquina (menu do RGConnect na bandeja) e fica cifrada pelo Windows: o painel nunca vê. Falha ou mais de 26 horas sem backup geram aviso.
+      Para ligar, use o botão <b>Backup do banco</b> da máquina que tem o banco.</p>
+    <p id="pbNotReady" class="error hidden">Falta configurar o VPS: rode <code>sudo ./scripts/arquivos-configurar.sh suporte</code> (com o
+      <code>BACKUP_AGE_RECIPIENT</code> do backup externo no .env), ponha <code>BACKUP_SERVIDOR_IP</code> no .env e rode <code>sudo docker compose up -d</code>.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Máquina</th><th>Banco</th><th>Último backup</th></tr></thead>
+      <tbody id="pbList"></tbody>
+    </table></div>
+    <div id="pbListError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgPgBackup" style="max-width:820px">
+    <h2>Backup do banco: <span id="pgName"></span></h2>
+    <p id="pgNotReady" class="error hidden">Falta configurar o VPS (veja <b>Backups do banco</b> no topo).</p>
+    <p id="pgInfo" class="small"></p>
+    <div class="admin-only">
+      <div class="row" style="align-items:flex-end">
+        <div><label for="pgDb">Banco</label><input id="pgDb" maxlength="63" autocomplete="off" spellcheck="false" placeholder="ex.: nca_adm"></div>
+        <div><label for="pgUser">Usuário</label><input id="pgUser" maxlength="63" autocomplete="off" spellcheck="false" value="postgres"></div>
+        <div><label for="pgPort">Porta</label><input id="pgPort" type="number" min="1" max="65535" value="5432"></div>
+        <div><label for="pgHour">Horário</label><select id="pgHour"><option value="1">1h</option><option value="2" selected>2h</option><option value="3">3h</option><option value="4">4h</option><option value="5">5h</option></select></div>
+      </div>
+      <label class="check"><input id="pgEnabled" type="checkbox" checked> Ligado</label>
+      <div class="actions"><button type="button" id="pgSave" class="small">Salvar</button><button type="button" id="pgOff" class="small danger">Desligar e apagar a configuração</button></div>
+    </div>
+    <h3>Últimos resultados</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Situação</th><th>Tamanho</th></tr></thead>
+      <tbody id="pgRuns"></tbody>
+    </table></div>
+    <div id="pgError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

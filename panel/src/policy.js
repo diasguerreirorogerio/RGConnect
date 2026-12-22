@@ -65,8 +65,9 @@ function ipsFor(n) {
  * @param links ligações entre redes: [{ from, to, srcIps? }] (a rede "from" inicia conexões para "to";
  *   com srcIps, só as máquinas com esses IPs; lista vazia = ninguém)
  * @param closed nomes das redes fora do horário de acesso (Set ou lista); a rede de suporte nunca fica fechada
+ * @param extra regras estreitas prontas, acrescentadas no fim (ex.: backup do banco da loja: um IP alcança só o VPS, só numa porta)
  */
-export function buildPolicy(networks, routesByNetwork = {}, links = [], closed = []) {
+export function buildPolicy(networks, routesByNetwork = {}, links = [], closed = [], extra = []) {
   const shut = new Set([...closed].filter((name) => networks.some((n) => n.name === name && !n.is_support)));
   const grants = [];
   const byName = new Map(networks.map((n) => [n.name, n]));
@@ -97,6 +98,8 @@ export function buildPolicy(networks, routesByNetwork = {}, links = [], closed =
     const src = l.srcIps ? [...new Set(l.srcIps)].sort() : [`${from.name}@`];
     grants.push({ src, dst: [`${to.name}@`, ...routesOf(to)], ip: ipsFor(to) });
   }
+  // sem redes cadastradas, nada se comunica (nem as regras extras)
+  if (networks.length) for (const g of extra) if (g && g.src?.length && g.dst?.length && g.ip?.length) grants.push(g);
   return { grants };
 }
 
