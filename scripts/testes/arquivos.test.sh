@@ -260,6 +260,8 @@ out="$(FAKE_ATIVO=3 "$CFG" outra-rede 2>&1)" && falha "não voltou atrás" || tr
 confere 'grep -q "^RGCONNECT_ARQUIVOS_REDES=suporte$" "$ENVF" && [[ "$(cat "$ENVF" "$UNITF" | sha256sum)" == "$antes" ]]' "serviço não sobe: volta para a configuração anterior"
 confere '[[ "$out" == *"voltando como estava"* && "$out" == *"registro falso"* ]]' "serviço não sobe: avisa e mostra o registro"
 
+# o configurar só confere que o age existe; sem ele instalado (job exe-confere), um falso basta
+command -v age >/dev/null || { printf '#!/usr/bin/env bash\nexit 0\n' > "$W/bin/age"; chmod +x "$W/bin/age"; }
 printf 'OUTRA=1\nBACKUP_AGE_RECIPIENT=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n' > "$W/dotenv"
 out="$("$CFG" suporte 2>&1)" || falha "configurar com a chave age: $out"
 confere 'grep -q "^RGCONNECT_BACKUP_AGE=age1q*$" "$ENVF" && grep -q "^RGCONNECT_BACKUP_PASTA=$W/vps-backups$" "$ENVF"' "com BACKUP_AGE_RECIPIENT no .env: o serviço recebe a chave"
