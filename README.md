@@ -370,6 +370,21 @@ cada grupo dá para mandar a mesma **Mensagem** para a tela de todas as máquina
 **Retomar avisos** de todas as lojas de uma vez (sai um aviso só para o grupo). Técnicos veem os grupos e filtram; criar, mudar, apagar,
 mandar mensagem e pausar o grupo é só do administrador. Contas cliente não veem os grupos.
 
+### Horas de suporte por cliente
+
+O botão **Horas de suporte** (equipe) soma, por mês (horário de Brasília), o tempo de atendimento de cada cliente. Cliente é o grupo de
+lojas (veja **Grupos**); lojas sem grupo aparecem sozinhas. Entram:
+
+- as conexões que partiram de uma máquina da **rede de suporte** para a loja (informadas pelo app do PC de suporte, as mesmas da tela
+  Sessões). Pedaços da mesma conexão a menos de 5 minutos um do outro viram um atendimento só, e o motivo é o do acesso aberto pelo
+  painel para aquela máquina mais perto do início;
+- os lançamentos manuais (telefone, visita, tela pelo navegador, que roda no VPS e não aparece nas conexões): equipe lança; quem lançou
+  ou um administrador apaga.
+
+O administrador dá um **valor por hora** a cada grupo e vê o total em reais; técnicos veem só as horas; contas cliente não veem. **Baixar
+planilha** gera um CSV com uma linha por atendimento e o total de cada cliente. As conexões são informadas pelo app: servem para o
+relatório, nunca decidem acesso.
+
 ### Pausar avisos de uma loja
 
 Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os

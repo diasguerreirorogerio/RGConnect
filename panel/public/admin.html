@@ -25,6 +25,7 @@
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
+      <button id="btnHours" class="secondary small hidden" title="Horas de suporte por cliente no mês, para cobrança">Horas de suporte</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
       <button id="btnGroups" class="secondary small hidden admin-only" title="Grupos de lojas por cliente: filtrar, mandar mensagem e pausar avisos de um grupo">Grupos</button>
       <button id="btnMsgAll" class="secondary small hidden admin-only" title="A mesma mensagem na tela de todas as máquinas de todas as lojas">Mensagem para todas</button>
@@ -747,6 +748,29 @@
     <p id="avNote" class="small muted"></p>
     <div id="avNets"></div>
     <div id="avError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgHours" style="max-width:980px">
+    <h2>Horas de suporte por cliente</h2>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="hrMonth">Mês</label><select id="hrMonth"></select></div>
+      <div><label for="hrGroup">Cliente (grupo)</label><select id="hrGroup"><option value="">Todos</option></select></div>
+      <div style="flex:0 0 auto"><a id="hrExport" href="#" download class="small">Baixar planilha</a></div>
+    </div>
+    <p class="small muted">Conexões que partiram da rede de suporte para a loja (informadas pelo app do PC de suporte; pedaços da mesma conexão
+      a menos de 5 minutos viram um atendimento só), com o motivo do acesso aberto pelo painel, mais os lançamentos manuais. Cliente é o grupo
+      de lojas; lojas sem grupo aparecem sozinhas. A tela pelo navegador não aparece nas conexões: lance à mão.</p>
+    <div id="hrClients"></div>
+    <h3>Lançar atendimento</h3>
+    <form id="hrForm" class="row" style="align-items:flex-end">
+      <div><label for="hrNet">Loja</label><select id="hrNet" required></select></div>
+      <div style="flex:0 1 150px"><label for="hrDay">Dia</label><input id="hrDay" type="date" required></div>
+      <div style="flex:0 1 110px"><label for="hrMin">Minutos</label><input id="hrMin" type="number" min="1" max="1440" required></div>
+      <div style="flex:2 1 220px"><label for="hrDesc">Atendimento</label><input id="hrDesc" maxlength="200" placeholder="ex.: visita para trocar a impressora" required></div>
+      <div style="flex:0 0 auto"><button type="submit" class="small">Lançar</button></div>
+    </form>
+    <div id="hrError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

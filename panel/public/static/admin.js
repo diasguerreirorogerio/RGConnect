@@ -37,6 +37,7 @@
     show($('#need2faBanner'), false); $('#need2faBanner').style.display = 'none';
     show($('#btnSessions'), false);
     show($('#btnAvail'), false);
+    show($('#btnHours'), false);
     show($('#btnHelp'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
@@ -109,6 +110,7 @@
     }
     show($('#btnSessions'), true);
     show($('#btnAvail'), true);
+    show($('#btnHours'), me.role !== 'cliente');
     show($('#btnHelp'), me.role !== 'cliente');
     loadHelpCount();
     show($('#btnUsers'), me.role === 'admin');
@@ -1880,6 +1882,71 @@
       </table></div>`).join('')
       : '<p class="muted small">Nenhuma rede.</p>';
   }
+  // ---------- horas de suporte por cliente ----------
+  const fmtHM = (min) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
+  const fmtBRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  let hrData = null;
+  function hrQuery() {
+    const q = new URLSearchParams();
+    if ($('#hrMonth').value) q.set('month', $('#hrMonth').value);
+    if ($('#hrGroup').value) q.set('group', $('#hrGroup').value);
+    return q.toString();
+  }
+  async function loadHours() {
+    showErr($('#hrError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/support-hours?${hrQuery()}`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); return; }
+    hrData = r;
+    if (!$('#hrMonth').options.length) {
+      $('#hrMonth').innerHTML = r.months.map((m) => `<option value="${esc(m)}">${esc(nomeMes(m))}</option>`).join('');
+      await loadGroups();
+      $('#hrGroup').innerHTML = '<option value="">Todos</option>' + groupList.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
+      $('#hrNet').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<option value="${esc(n.name)}">${esc(n.displayName)}</option>`).join('');
+      $('#hrDay').value = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    }
+    $('#hrMonth').value = r.month;
+    $('#hrExport').href = `/api/admin/support-hours.csv?${hrQuery()}`;
+    $('#hrClients').innerHTML = r.clients.length ? r.clients.map((c, ci) => `
+      <h3>${esc(c.name)} <span class="small">${esc(fmtHM(c.minutes))}</span>
+        ${r.values && c.id ? `<span class="small muted">· ${c.rateCents ? `${esc(fmtBRL(c.rateCents))}/h = <b>${esc(fmtBRL(c.valueCents))}</b>` : 'sem valor por hora'}</span>
+          <input data-hrate="${ci}" class="small" style="width:110px;display:inline-block" placeholder="R$/hora" value="${c.rateCents ? esc((c.rateCents / 100).toFixed(2).replace('.', ',')) : ''}">
+          <button type="button" class="small secondary" data-hrsave="${ci}">Salvar valor</button>` : ''}</h3>
+      ${c.stores.map((st) => `<div class="table-wrap"><table>
+        <thead><tr><th>${esc(st.displayName)} · ${esc(fmtHM(st.minutes))}</th><th>Tempo</th><th>Origem</th><th>Motivo</th><th></th></tr></thead>
+        <tbody>${st.entries.length ? st.entries.map((e) => `<tr><td class="small">${esc(e.kind === 'auto' ? fmtDate(e.at) : fmtDate(e.at).split(',')[0])}</td>
+          <td>${esc(fmtHM(e.minutes))}</td>
+          <td class="small">${e.kind === 'auto' ? `${esc(e.from)} → ${esc(e.machines.join(', '))}` : `lançado por ${esc(e.by)}`}</td>
+          <td class="small">${esc(e.reason)}${e.kind === 'auto' && e.by ? ` <span class="muted">(${esc(e.by)})</span>` : ''}</td>
+          <td>${e.kind === 'manual' && (me.role === 'admin' || e.by === me.username) ? `<button type="button" class="small danger" data-hrdel="${esc(e.id)}">Apagar</button>` : ''}</td></tr>`).join('')
+          : '<tr><td colspan="5" class="muted small">Nenhum atendimento no mês.</td></tr>'}</tbody></table></div>`).join('')}`).join('')
+      : '<p class="muted small">Nenhum atendimento no mês.</p>';
+  }
+  $('#btnHours').addEventListener('click', () => { $('#hrMonth').innerHTML = ''; $('#hrGroup').value = ''; $('#dlgHours').showModal(); loadHours(); });
+  $('#hrMonth').addEventListener('change', loadHours);
+  $('#hrGroup').addEventListener('change', loadHours);
+  $('#hrClients').addEventListener('click', async (ev) => {
+    const save = ev.target.closest('[data-hrsave]');
+    const del = ev.target.closest('[data-hrdel]');
+    try {
+      if (save) {
+        const c = hrData.clients[Number(save.dataset.hrsave)];
+        await api('PUT', `/api/admin/groups/${c.id}/rate`, { rate: $(`[data-hrate="${save.dataset.hrsave}"]`).value });
+        loadHours();
+      } else if (del) {
+        if (!confirm('Apagar este lançamento?')) return;
+        await api('DELETE', `/api/admin/support-hours/entries/${encodeURIComponent(del.dataset.hrdel)}`);
+        loadHours();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); }
+  });
+  $('#hrForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', '/api/admin/support-hours/entries', { network: $('#hrNet').value, day: $('#hrDay').value, minutes: Number($('#hrMin').value), description: $('#hrDesc').value });
+      $('#hrMin').value = ''; $('#hrDesc').value = '';
+      loadHours();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); }
+  });
   $('#btnAvail').addEventListener('click', () => { $('#avMonth').innerHTML = ''; $('#avNet').value = ''; $('#dlgAvail').showModal(); loadAvail(); });
   $('#avMonth').addEventListener('change', loadAvail);
   $('#avNet').addEventListener('change', loadAvail);
