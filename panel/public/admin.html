@@ -20,7 +20,7 @@
       <!-- À vista: o que pede resposta (conversas e pedidos de ajuda). O resto fica em menus por assunto;
            um menu sem nenhum item liberado para o perfil não aparece (admin.js, refreshMenus). -->
       <button id="btnChats" class="secondary small hidden" title="Conversas com as lojas pelo app RGConnect (1.19 ou mais novo)">Conversas <span id="chatCount" class="badge warn hidden"></span></button>
-      <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
+      <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect"><span class="lbl-wide">Pedidos de ajuda</span><span class="lbl-narrow">Ajuda</span> <span id="helpCount" class="badge warn hidden"></span></button>
       <div class="menu" data-menu="lojas">
         <button class="secondary small menu-toggle" aria-haspopup="true" aria-expanded="false">Lojas ▾</button>
         <div class="menu-panel" hidden>
@@ -43,7 +43,7 @@
         </div>
       </div>
       <div class="menu" data-menu="admin">
-        <button class="secondary small menu-toggle" aria-haspopup="true" aria-expanded="false">Administração ▾</button>
+        <button class="secondary small menu-toggle" aria-haspopup="true" aria-expanded="false" title="Administração"><span class="lbl-wide">Administração</span><span class="lbl-narrow">Admin</span> ▾</button>
         <div class="menu-panel" hidden>
           <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
           <button id="btnMap" class="secondary small hidden admin-only" title="Quem alcança quem entre as redes">Mapa de acesso</button>

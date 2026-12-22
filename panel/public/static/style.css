@@ -218,3 +218,7 @@ header.top { position: relative; }
 .menu-panel > button { text-align: left; }
 .menu-who { padding: 2px 4px 6px; border-bottom: 1px solid var(--line); margin-bottom: 2px; overflow-wrap: anywhere; }
 .menu-panel > button.hidden { display: none; }
+
+/* rótulos mais curtos no celular, para o cabeçalho caber em duas linhas */
+.lbl-narrow { display: none; }
+@media (max-width: 420px) { .lbl-wide { display: none; } .lbl-narrow { display: inline; } }
