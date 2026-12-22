@@ -646,6 +646,16 @@ a conversa a cada 5 segundos; fechada, a resposta da equipe abre a janela em at�
 loja depois de 15 minutos sem conversa avisa a equipe (Telegram, WhatsApp e e-mail). O histórico fica 180 dias. Contas cliente não veem.
 A máquina é identificada pelo IP da VPN que o app informa (como o pedido de ajuda): serve para conversar, nunca decide acesso.
 
+### Erros do Windows e do PDV (app 1.20)
+
+A cada 15 minutos o app lê os logs **Aplicativo** e **Sistema** do Windows (sem administrador) e manda ao painel só: programa que travou
+ou parou de responder (com o nome do programa), erro do .NET num programa, desligamento inesperado (queda de energia, travamento),
+tela azul e erro de disco. O botão **Erros** da máquina mostra os últimos 30 dias, e a lista da rede ganha um selo com os erros das
+últimas 24 horas. Em **Programas do PDV desta rede** (dentro de Erros; só o administrador muda) cadastre o nome do arquivo do PDV
+(ex.: `NCAPDV.exe`). Avisos, nas redes com "Avisar" e respeitando a pausa: desligamento inesperado, tela azul e disco sempre; programa
+travando só se for um dos programas do PDV. O mesmo problema na mesma máquina avisa no máximo uma vez por hora. Informado pela própria
+máquina: serve de pista, nunca decide acesso.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais

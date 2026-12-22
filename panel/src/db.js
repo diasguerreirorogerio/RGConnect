@@ -439,7 +439,28 @@ export function openDb(dataDir) {
       read_at       TEXT
     );
     CREATE INDEX IF NOT EXISTS chat_messages_node ON chat_messages (node_id, id);
+
+    -- Erros do Windows lidos do log de eventos pelo app (1.20+), veja windows-events.js. Autodeclarado.
+    CREATE TABLE IF NOT EXISTS windows_events (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id      TEXT NOT NULL,
+      node_name    TEXT NOT NULL DEFAULT '',
+      network      TEXT NOT NULL DEFAULT '',
+      ip           TEXT NOT NULL DEFAULT '',
+      at           TEXT NOT NULL,
+      kind         TEXT NOT NULL,
+      app          TEXT NOT NULL DEFAULT '',
+      detail       TEXT NOT NULL DEFAULT '',
+      reported_at  TEXT NOT NULL,
+      UNIQUE (node_id, at, kind, app)
+    );
+    CREATE INDEX IF NOT EXISTS windows_events_net ON windows_events (network, at);
   `);
+  const pdvCols = db.prepare('PRAGMA table_info(networks)').all().map((c) => c.name);
+  if (!pdvCols.includes('pdv_programs')) {
+    // programas do PDV desta rede ("NCAPDV.exe, ..."): travar um deles avisa (veja windows-events.js)
+    db.exec("ALTER TABLE networks ADD COLUMN pdv_programs TEXT NOT NULL DEFAULT ''");
+  }
   return db;
 }
 

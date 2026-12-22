@@ -52,6 +52,9 @@ namespace RGConnectTray
         DateTime nextNetcheckUtc = DateTime.MinValue;      // qualidade da conexão: a cada 15 minutos, junto com as métricas
         int speedTesting;                                    // 1 = teste de velocidade em andamento
         int metricsReporting;
+        DateTime nextEventsUtc = DateTime.UtcNow.AddMinutes(3);   // erros do Windows: 3 minutos depois de abrir, depois a cada 15
+        DateTime eventsSinceUtc = DateTime.UtcNow - WinEvents.FirstLookBack;
+        int eventsReporting;
         FileReceiver receiver;                             // recebe arquivos do suporte (se ligado nas Configurações)
         string receiverIp = "";
         int sendingFiles;
@@ -223,6 +226,7 @@ namespace RGConnectTray
             MaybeReportSessions(st);
             MaybeReportInventory(st);
             MaybeReportMetrics(st);
+            MaybeReportEvents(st);
             MaybePollWake(st);
             MaybeClearExit(st);
             UpdateReceiver(st);
@@ -395,6 +399,32 @@ namespace RGConnectTray
                 }
                 if (!first) try { PanelApi.ReportMetrics(url, ip, m); } catch (Exception) { }
                 ui.Post(_ => { cpuPrev = prev; Interlocked.Exchange(ref metricsReporting, 0); }, null);
+            });
+        }
+
+        /// <summary>Erros do Windows e do PDV pelo log de eventos: a cada 15 minutos, o que apareceu desde a última leitura.</summary>
+        void MaybeReportEvents(Status st)
+        {
+            if (!st.Connected || string.IsNullOrEmpty(st.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl)) return;
+            if (DateTime.UtcNow < nextEventsUtc) return;
+            if (Interlocked.Exchange(ref eventsReporting, 1) == 1) return;
+            nextEventsUtc = DateTime.UtcNow.AddMinutes(WinEvents.IntervalMinutes);
+            var ip = st.SelfIPv4;
+            var url = cfg.PanelUrl;
+            var since = eventsSinceUtc;
+            Task.Run(() =>
+            {
+                var now = DateTime.UtcNow;
+                bool ok = false;
+                try
+                {
+                    var evs = WinEvents.Read(since);
+                    if (evs.Count > 0) PanelApi.ReportEvents(url, ip, evs);
+                    ok = true;
+                }
+                catch (Exception) { }
+                // painel fora do ar: lê de novo o mesmo período na próxima vez (o painel não grava repetido)
+                ui.Post(_ => { if (ok) eventsSinceUtc = now; Interlocked.Exchange(ref eventsReporting, 0); }, null);
             });
         }
 

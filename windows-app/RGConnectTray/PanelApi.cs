@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 
@@ -173,6 +174,15 @@ namespace RGConnectTray
         /// Pede ajuda ao suporte: o painel avisa no Telegram e no WhatsApp com o nome desta máquina.
         /// Erro do painel (por exemplo, pedido repetido em menos de 5 minutos) vem como PanelException com a explicação.
         /// </summary>
+        /// <summary>Erros do Windows lidos do log de eventos desde a última vez (app 1.20). Quem chama ignora os erros.</summary>
+        public static void ReportEvents(string panelUrl, string ip, IList<WinEvent> events)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["events"] = events.Take(WinEvents.MaxPerReport).Select(e => (object)e.ToPayload()).ToList();
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/events", body);
+        }
+
         /// <summary>Manda uma linha do chat com o suporte (com o usuário do Windows de quem escreveu).</summary>
         public static void ChatSend(string panelUrl, string ip, string text, string user)
         {

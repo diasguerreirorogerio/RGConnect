@@ -18,6 +18,7 @@ import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-node
 import { createHelpDesk, HelpError } from './help-desk.js';
 import { createTelegramCommands } from './telegram-commands.js';
 import { createChat, ChatError } from './chat.js';
+import { createWindowsEvents, EventsError } from './windows-events.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createAlertPause, PauseError } from './alert-pause.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
@@ -99,6 +100,8 @@ export function createApp(opts = {}) {
   const telegramCommands = createTelegramCommands({ db, hs, helpDesk, now: opts.now });
   // chat nos dois sentidos com a pessoa na máquina da loja (app 1.19+)
   const chat = createChat({ db, hs, alerts, now: opts.now });
+  // erros do Windows e do PDV pelo log de eventos (app 1.20+)
+  const winEvents = createWindowsEvents({ db, hs, alerts, now: opts.now });
   // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
@@ -172,6 +175,7 @@ export function createApp(opts = {}) {
   const helpLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 30 });
   const chatLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 300 });   // mensagens da loja no chat, por endereço de origem
   const chatPollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // janela do chat aberta: uma consulta a cada 5 s por máquina
+  const eventsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 240 });  // erros do Windows: cada máquina manda a cada 15 minutos
   const checksLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // resultado dos testes dos aparelhos, por endereço de origem   // pedidos de ajuda, por endereço de origem
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
@@ -479,6 +483,14 @@ export function createApp(opts = {}) {
     if (!chatPollLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const { ip, after } = req.body || {};
     res.json({ ok: true, messages: await chat.forApp(ip, after) });
+  }));
+
+  // Erros do Windows lidos do log de eventos (app 1.20+). Autodeclarado: só exibe e avisa. Responde sempre igual.
+  app.post('/api/app/events', wrap(async (req, res) => {
+    if (!eventsLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
+    const { ip, events } = req.body || {};
+    await winEvents.record(ip, events);
+    res.json({ ok: true });
   }));
 
   app.post('/api/app/help', wrap(async (req, res) => {
@@ -850,6 +862,25 @@ export function createApp(opts = {}) {
     log(req, 'machine_message', { node: String(node.id), name: node.givenName || node.name, network: net.name, chars: [...r.text].length });
     res.json(r);
   }));
+  // erros do Windows: equipe vê; programas do PDV da rede (que avisam quando travam) só o administrador muda
+  const eventsErr = (e) => { if (e instanceof EventsError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/members/:nodeId/events', (req, res) => res.json(winEvents.list(String(req.params.nodeId), { days: req.query.days })));
+  admin.get('/networks/:id/events-summary', wrap(async (req, res) => {
+    const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    res.json(winEvents.summary(net.name));
+  }));
+  admin.get('/networks/:id/pdv-programs', (req, res) => {
+    let v;
+    try { v = winEvents.getPrograms(req.params.id); } catch (e) { eventsErr(e); }
+    res.json({ programs: v });
+  });
+  admin.put('/networks/:id/pdv-programs', adminOnly, (req, res) => {
+    let v;
+    try { v = winEvents.setPrograms(req.params.id, (req.body || {}).programs); } catch (e) { eventsErr(e); }
+    log(req, 'pdv_programs_set', { network: req.params.id, programs: v });
+    res.json({ programs: v });
+  });
   // chat com a loja: equipe vê e responde (contas cliente não)
   const chatAdminErr = (e) => { if (e instanceof ChatError) throw new UserError(e.message, e.status); throw e; };
   admin.get('/chats', (req, res) => res.json({ unread: chat.unreadCount(), conversations: chat.conversations() }));
