@@ -27,6 +27,7 @@
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
       <button id="btnMsgAll" class="secondary small hidden admin-only" title="A mesma mensagem na tela de todas as máquinas de todas as lojas">Mensagem para todas</button>
+      <button id="btnScripts" class="secondary small hidden" title="Scripts PowerShell aprovados pelo administrador, para rodar numa máquina ou em várias (app 1.22+)">Scripts</button>
       <button id="btnChats" class="secondary small hidden" title="Conversas com as lojas pelo app RGConnect (1.19 ou mais novo)">Conversas <span id="chatCount" class="badge warn hidden"></span></button>
       <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
@@ -709,6 +710,40 @@
     <input id="evPdv" placeholder="ex.: NCAPDV.exe, NCAADM.exe" maxlength="900" autocomplete="off" spellcheck="false">
     <div class="actions"><button type="button" id="evPdvSave" class="small secondary admin-only">Salvar programas do PDV</button></div>
     <div id="evError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgScripts" style="max-width:1000px">
+    <h2>Scripts aprovados</h2>
+    <p class="muted small">Só o administrador cadastra e muda; cada versão fica no registro. O app 1.22+ roda o script como está, sem parâmetros: como o
+      usuário da máquina, ou com o aviso de administrador do Windows (UAC) na loja quando marcado. Se a rede pede a autorização da loja, ela aceita
+      antes. Até 5 minutos; a saída fica guardada 90 dias. Técnico roda numa máquina por vez; em várias, só o administrador.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Script</th><th>Versão</th><th></th></tr></thead>
+      <tbody id="scRows"></tbody>
+    </table></div>
+    <details id="scEditBox" class="admin-only">
+      <summary id="scEditTitle">Novo script</summary>
+      <label for="scName">Nome</label><input id="scName" maxlength="60" autocomplete="off">
+      <label for="scDesc">Para que serve</label><input id="scDesc" maxlength="200" autocomplete="off">
+      <label for="scBody">Script PowerShell (até 8.000 caracteres)</label>
+      <textarea id="scBody" rows="10" maxlength="8000" spellcheck="false" style="font-family:monospace"></textarea>
+      <label class="check"><input id="scAdmin" type="checkbox"> Precisa de administrador (o Windows pede a permissão na loja a cada vez)</label>
+      <div class="actions"><button type="button" id="scSave" class="small">Salvar script</button><button type="button" id="scNew" class="small secondary">Limpar</button></div>
+    </details>
+    <h3>Rodar</h3>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="scRunScript">Script</label><select id="scRunScript"></select></div>
+      <div><label for="scRunNet">Rede</label><select id="scRunNet"></select></div>
+    </div>
+    <div id="scRunNodes" class="actions" style="max-height:180px;overflow:auto"></div>
+    <div class="actions"><button type="button" id="scRun" class="small">Rodar nas máquinas marcadas</button></div>
+    <h3>Execuções</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Script</th><th>Máquina</th><th>Quem</th><th>Situação</th></tr></thead>
+      <tbody id="scRuns"></tbody>
+    </table></div>
+    <div id="scError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

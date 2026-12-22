@@ -664,6 +664,15 @@ ficar offline) por mais de 5 minutos, sai um aviso, uma vez, e outro quando volt
 manda a lista a cada 30 minutos, ou a cada 2 minutos quando tem aparelho vigiado; abrir a lista no painel pede uma lista nova na hora.
 Administrador e técnico marcam; contas cliente não veem. Informado pela própria máquina: serve de pista, nunca decide acesso.
 
+### Scripts aprovados (app 1.22)
+
+O botão **Scripts** abre a biblioteca de scripts PowerShell. Só o administrador cadastra, muda e apaga; cada versão fica guardada e no
+registro de atividades. O app roda o script **como foi cadastrado, sem parâmetros**: como o usuário da máquina e sem janela, ou, se o
+script estiver marcado como **Precisa de administrador**, com o aviso do Windows (UAC) que alguém na loja aceita. Se a rede pede a
+autorização da loja, aparece antes na máquina "O suporte quer rodar ... Permitir?" (2 minutos). Cada execução tem até 5 minutos; a
+saída (até 64 KB) e o código de saída ficam guardados 90 dias. Administrador e técnico rodam numa máquina (botão **Script** da máquina);
+em várias de uma vez, só o administrador. Se o script mudar antes de a máquina buscar o pedido, ele não roda. Contas cliente não veem.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais

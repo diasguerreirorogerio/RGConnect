@@ -560,6 +560,31 @@ static class StatusTest
             Check((string)pp["kind"] == "impressora" && (string)pp["key"] == "impressora:Elgin i9" && (bool)pp["ok"], "formato enviado ao painel");
         }
 
+        // ---------- scripts aprovados (app 1.22) ----------
+        {
+            var sc_corpo = "Get-Service Spooler | Select-Object Status\nWrite-Output 'ok'";
+            var scSha = ScriptRunner.Sha256(sc_corpo);
+            Check(ScriptRunner.Sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 em hexadecimal");
+            Func<string, string> sc_pedido = (extra) => "{\"script\":{\"id\":7,\"name\":\"Fila\",\"body\":" + Json.Serialize(sc_corpo) + ",\"sha256\":\"" + scSha + "\",\"admin\":true,\"confirm\":true,\"by\":\"tec\",\"timeoutSec\":300" + extra + "}}";
+            var sc_so = ScriptRunner.Parse(Json.Parse(sc_pedido("")));
+            Check(sc_so != null && sc_so.Id == 7 && sc_so.Admin && sc_so.Confirm && sc_so.Problem == null && sc_so.Body == sc_corpo && sc_so.TimeoutSec == 300, "sc_pedido de script lido e conferido pelo SHA-256");
+            var sc_errado = ScriptRunner.Parse(Json.Parse(sc_pedido("").Replace(scSha, new string('0', 64))));
+            Check(sc_errado != null && sc_errado.Problem != null && ScriptRunner.Run(sc_errado).Status == "falhou", "texto diferente do SHA-256 não roda");
+            Check(ScriptRunner.Parse(Json.Parse("{\"script\":null}")) == null && ScriptRunner.Parse(Json.Parse("{}")) == null && ScriptRunner.Parse(Json.Parse("{\"script\":{\"id\":0}}")) == null, "sem sc_pedido");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true," + sc_pedido("").Substring(1))).Script.Id == 7, "a consulta de cada minuto traz o script");
+            var sc_enc = ScriptRunner.Encode("Write-Output 'á'");
+            Check(System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(sc_enc)) == "Write-Output 'á'", "codificado para o -EncodedCommand (UTF-16)");
+            var sc_el = ScriptRunner.ElevatedScript(sc_corpo, "C:\\Users\\o'brien\\AppData\\Local\\Temp\\RGConnect\\s.txt");
+            Check(sc_el.Contains("-LiteralPath 'C:\\Users\\o''brien") && sc_el.Contains(sc_corpo) && sc_el.Contains("exit $code"), "com administrador: saída num arquivo, caminho com aspas escapado");
+            Check(ScriptRunner.UserScript(sc_corpo).StartsWith("[Console]::OutputEncoding") && ScriptRunner.UserScript(sc_corpo).EndsWith(sc_corpo), "sem administrador: saída em UTF-8");
+            var sc_grande = new string('x', 200000);
+            var sc_cortado = ScriptRunner.Cut(sc_grande);
+            Check(System.Text.Encoding.UTF8.GetByteCount(sc_cortado) <= ScriptRunner.MaxOutput && sc_cortado.EndsWith("[saída cortada em 64 KB]"), "saída cortada em 64 KB");
+            Check(ScriptRunner.Cut("pouco") == "pouco", "saída pequena fica igual");
+            var sc_vazio = ScriptRunner.Parse(Json.Parse("{\"script\":{\"id\":3,\"body\":\"  \",\"sha256\":\"x\"}}"));
+            Check(sc_vazio != null && sc_vazio.Problem != null, "script sc_vazio não roda");
+        }
+
         // ---------- vigiar aparelhos da rede local ----------
         {
             var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"

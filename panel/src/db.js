@@ -475,6 +475,48 @@ export function openDb(dataDir) {
       alerted        INTEGER NOT NULL DEFAULT 0,
       UNIQUE (node_id, dkey)
     );
+
+    -- Scripts aprovados (veja scripts-lib.js): a biblioteca, cada versão guardada e cada execução com a saída.
+    CREATE TABLE IF NOT EXISTS scripts (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      name         TEXT NOT NULL,
+      description  TEXT NOT NULL DEFAULT '',
+      body         TEXT NOT NULL,
+      needs_admin  INTEGER NOT NULL DEFAULT 0,
+      version      INTEGER NOT NULL DEFAULT 1,
+      updated_by   TEXT NOT NULL DEFAULT '',
+      updated_at   TEXT NOT NULL,
+      deleted      INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS script_versions (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      script_id    INTEGER NOT NULL,
+      version      INTEGER NOT NULL,
+      name         TEXT NOT NULL,
+      body         TEXT NOT NULL,
+      needs_admin  INTEGER NOT NULL DEFAULT 0,
+      created_by   TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS script_runs (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      script_id       INTEGER NOT NULL,
+      script_name     TEXT NOT NULL DEFAULT '',
+      script_version  INTEGER NOT NULL,
+      node_id         TEXT NOT NULL,
+      node_name       TEXT NOT NULL DEFAULT '',
+      network         TEXT NOT NULL DEFAULT '',
+      ip              TEXT NOT NULL DEFAULT '',
+      requested_by    TEXT NOT NULL DEFAULT '',
+      created_at      TEXT NOT NULL,
+      delivered_at    TEXT,
+      finished_at     TEXT,
+      status          TEXT NOT NULL,
+      exit_code       INTEGER,
+      output          TEXT NOT NULL DEFAULT '',
+      win_user        TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS script_runs_ip ON script_runs (ip, status);
   `);
   const pdvCols = db.prepare('PRAGMA table_info(networks)').all().map((c) => c.name);
   if (!pdvCols.includes('pdv_programs')) {

@@ -538,6 +538,7 @@ namespace RGConnectTray
                 QuickOrder action = null;
                 int chatPending = 0;
                 int periph = 0;
+                ScriptOrder script = null;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
@@ -550,6 +551,7 @@ namespace RGConnectTray
                     action = poll.Action;
                     chatPending = poll.Chat;
                     periph = poll.Peripherals;
+                    script = poll.Script;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -597,6 +599,7 @@ namespace RGConnectTray
                     if (consent != null) AskConsent(consent, url, ip);
                     if (action != null) RunQuickAction(action, url, ip);
                     if (chatPending > 0) OpenChat(true);
+                    if (script != null) RunScript(script, url, ip);
                     if (answered)
                     {
                         peripheralsWatched = periph == 1;
@@ -643,6 +646,29 @@ namespace RGConnectTray
                     f.Activate();
                 }, null);
             });
+        }
+
+        /// <summary>
+        /// Script aprovado pelo administrador. Se a rede pede a autorização da loja, pergunta antes (2 minutos). Roda fora da tela e manda
+        /// o resultado ao painel; com "precisa de administrador", o Windows mostra o UAC.
+        /// </summary>
+        void RunScript(ScriptOrder o, string url, string ip)
+        {
+            var user = Environment.UserDomainName + "\\" + Environment.UserName;
+            Action<ScriptResult> report = r => { try { PanelApi.ReportScript(url, ip, o.Id, r, user); } catch (Exception) { } };
+            Action go = () => Task.Run(() => report(ScriptRunner.Run(o)));
+            if (!o.Confirm || o.Problem != null) { go(); return; }
+            var detail = "Pedido por " + (o.By.Length > 0 ? o.By : "suporte") + (o.Admin ? ". O Windows vai pedir a permissão de administrador." : ".");
+            var f = new AskForm("Pedido do suporte", "O suporte quer rodar \"" + o.Name + "\" neste computador. Permitir?", detail, 120, "o script não roda.");
+            f.FormClosed += (s, e) =>
+            {
+                var answer = f.Answer;
+                f.Dispose();
+                if (answer == true) go();
+                else Task.Run(() => report(new ScriptResult { Status = answer == false ? "negou" : "sem_resposta", Output = answer == false ? "a loja clicou em Negar" : "ninguém respondeu na loja" }));
+            };
+            f.Show();
+            f.Activate();
         }
 
         /// <summary>Pedido de acesso da equipe: o painel só libera o RDP ou a tela pelo navegador se a pessoa na loja clicar em Permitir.</summary>
