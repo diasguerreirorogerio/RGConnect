@@ -129,7 +129,7 @@ if command -v mcs >/dev/null && command -v mono >/dev/null; then
     -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Web.Extensions.dll \
     "$ROOT/scripts/testes/arquivos-app.cs" "$A/Json.cs" "$A/AppConfig.cs" "$A/TailscaleClient.cs" "$A/Routes.cs" "$A/LocalLan.cs" \
     "$A/Updater.cs" "$A/SelfInstall.cs" "$A/AppInfo.cs" "$A/PanelApi.cs" "$A/Diagnostics.cs" "$A/Migration.cs" "$A/Connectivity.cs" \
-    "$A/UpdateKey.cs" "$A/OsSupport.cs" "$A/Inventory.cs" "$A/WakeOnLan.cs" "$A/FileTransfer.cs" "$A/Metrics.cs" "$A/ExitNode.cs" "$A/HelpDesk.cs" "$A/LanCheck.cs" "$A/SpeedTest.cs" "$A/Reboot.cs" "$A/Screenshot.cs" "$A/Consent.cs" "$A/QuickActions.cs" "$A/Chat.cs" "$A/WinEvents.cs"
+    "$A/UpdateKey.cs" "$A/OsSupport.cs" "$A/Inventory.cs" "$A/WakeOnLan.cs" "$A/FileTransfer.cs" "$A/Metrics.cs" "$A/ExitNode.cs" "$A/HelpDesk.cs" "$A/LanCheck.cs" "$A/SpeedTest.cs" "$A/Reboot.cs" "$A/Screenshot.cs" "$A/Consent.cs" "$A/QuickActions.cs" "$A/Chat.cs" "$A/WinEvents.cs" "$A/Peripherals.cs"
   head -c 3000000 /dev/urandom > "$W/planilha de preços.xlsx"
   out="$(HOME="$W" mono "$W/app.exe" enviar 127.0.0.1 "$P" "$W/planilha de preços.xlsx" 2>&1)" || true
   confere '[[ "$out" == "DONE planilha de preços.xlsx" ]] && cmp -s "$W/planilha de preços.xlsx" "$RCV/planilha de preços.xlsx"' \

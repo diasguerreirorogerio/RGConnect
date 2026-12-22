@@ -154,7 +154,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; public QuickOrder Action; public int Chat; }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; public QuickOrder Action; public int Chat; public int Peripherals; }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -167,13 +167,22 @@ namespace RGConnectTray
         /// <summary>Lê a resposta da consulta de cada minuto (separado para os testes).</summary>
         public static AppOrders ParseOrders(Dictionary<string, object> d)
         {
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d), Action = QuickActions.Parse(d), Chat = RGConnectTray.Chat.Pending(d) };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d), Action = QuickActions.Parse(d), Chat = RGConnectTray.Chat.Pending(d), Peripherals = RGConnectTray.Peripherals.Mode(d) };
         }
 
         /// <summary>
         /// Pede ajuda ao suporte: o painel avisa no Telegram e no WhatsApp com o nome desta máquina.
         /// Erro do painel (por exemplo, pedido repetido em menos de 5 minutos) vem como PanelException com a explicação.
         /// </summary>
+        /// <summary>Periféricos ligados agora (impressoras, portas COM, USB), app 1.21. Quem chama ignora os erros.</summary>
+        public static void ReportPeripherals(string panelUrl, string ip, IList<Peripheral> devices)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["devices"] = devices.Take(Peripherals.MaxDevices).Select(x => (object)x.ToPayload()).ToList();
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/peripherals", body);
+        }
+
         /// <summary>Erros do Windows lidos do log de eventos desde a última vez (app 1.20). Quem chama ignora os erros.</summary>
         public static void ReportEvents(string panelUrl, string ip, IList<WinEvent> events)
         {

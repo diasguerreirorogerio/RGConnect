@@ -538,6 +538,28 @@ static class StatusTest
             Check((string)pay["at"] == "2026-12-24T12:00:00Z" && (string)pay["kind"] == "travou", "formato enviado ao painel");
         }
 
+        // ---------- periféricos do caixa (app 1.21) ----------
+        {
+            var prs = new List<KeyValuePair<string, bool>> { new KeyValuePair<string, bool>("Elgin i9", true), new KeyValuePair<string, bool>("Microsoft Print to PDF", true),
+                new KeyValuePair<string, bool>("Bematech MP-4200 TH", false), new KeyValuePair<string, bool>("elgin I9", true), new KeyValuePair<string, bool>("  ", true) };
+            var coms = new[] { "COM3", "com1", "COM12", "LPT1", "COMX", "COM3" };
+            var usbs = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("USB\\VID_1753&PID_C902\\5&2A", "Gertec PPC930"),
+                new KeyValuePair<string, string>("USB\\ROOT_HUB30\\4&1", "Hub raiz"), new KeyValuePair<string, string>("USB\\VID_05E3&PID_0610\\6&1", "Generic USB Hub"),
+                new KeyValuePair<string, string>("USB\\VID_0B1B&PID_0001\\7&1", "") };
+            var per = Peripherals.Build(prs, coms, usbs);
+            Check(per.Count(x => x.Kind == "impressora") == 3 && !per.First(x => x.Name == "Bematech MP-4200 TH").Ok && per.First(x => x.Name == "Elgin i9").Ok, "impressoras: sem repetir, com a situação offline");
+            Check(string.Join(",", per.Where(x => x.Kind == "porta_com").Select(x => x.Key)) == "com:COM1,com:COM12,com:COM3", "portas COM válidas, em ordem, sem repetir");
+            var u = per.Where(x => x.Kind == "usb").ToList();
+            Check(u.Count == 2 && u[0].Name == "Gertec PPC930" && u[0].Key == "usb:USB\\VID_1753&PID_C902\\5&2A" && u[1].Name == "USB\\VID_0B1B&PID_0001\\7&1", "USB sem hubs; sem nome usa o id");
+            var muitos = Peripherals.Build(null, Enumerable.Range(1, 150).Select(i => "COM" + i), null);
+            Check(muitos.Count == Peripherals.MaxDevices, "no máximo 100");
+            Check(Peripherals.Mode(Json.Parse("{\"peripherals\":1}")) == 1 && Peripherals.Mode(Json.Parse("{\"peripherals\":2}")) == 2 && Peripherals.Mode(Json.Parse("{\"peripherals\":7}")) == 0 && Peripherals.Mode(Json.Parse("{}")) == 0, "modo da consulta de cada minuto");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"peripherals\":2}")).Peripherals == 2, "a consulta de cada minuto traz o pedido de periféricos");
+            Check(Peripherals.Collect() != null, "ler os periféricos fora do Windows não quebra");
+            var pp = per[0].ToPayload();
+            Check((string)pp["kind"] == "impressora" && (string)pp["key"] == "impressora:Elgin i9" && (bool)pp["ok"], "formato enviado ao painel");
+        }
+
         // ---------- vigiar aparelhos da rede local ----------
         {
             var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"

@@ -455,6 +455,26 @@ export function openDb(dataDir) {
       UNIQUE (node_id, at, kind, app)
     );
     CREATE INDEX IF NOT EXISTS windows_events_net ON windows_events (network, at);
+
+    -- Periféricos do caixa (veja peripherals.js): a última lista que o app mandou e os aparelhos que a equipe vigia.
+    CREATE TABLE IF NOT EXISTS peripheral_snapshots (
+      node_id      TEXT PRIMARY KEY,
+      ip           TEXT NOT NULL DEFAULT '',
+      devices      TEXT NOT NULL DEFAULT '[]',
+      reported_at  TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS peripheral_watch (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id        TEXT NOT NULL,
+      dkey           TEXT NOT NULL,
+      kind           TEXT NOT NULL,
+      name           TEXT NOT NULL DEFAULT '',
+      created_by     TEXT NOT NULL DEFAULT '',
+      created_at     TEXT NOT NULL,
+      missing_since  TEXT,
+      alerted        INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (node_id, dkey)
+    );
   `);
   const pdvCols = db.prepare('PRAGMA table_info(networks)').all().map((c) => c.name);
   if (!pdvCols.includes('pdv_programs')) {

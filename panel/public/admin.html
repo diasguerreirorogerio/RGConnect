@@ -712,6 +712,20 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgPeriph" style="max-width:820px">
+    <h2>Periféricos: <span id="pfName"></span></h2>
+    <p class="muted small">Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados na máquina, lidos pelo app 1.21 ou mais novo (informado pela
+      própria máquina). Marque o que vigiar: se sumir (ou a impressora ficar offline) por mais de 5 minutos, sai um aviso, e outro quando voltar
+      (redes com "Avisar"). Máquina com aparelho vigiado manda a lista a cada 2 minutos.</p>
+    <p id="pfInfo" class="small"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Tipo</th><th>Aparelho</th><th>Situação</th><th></th></tr></thead>
+      <tbody id="pfRows"></tbody>
+    </table></div>
+    <div id="pfError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
   <dialog id="dlgChats" style="max-width:760px">
     <h2>Conversas com as lojas</h2>
     <p class="muted small">A pessoa na loja escreve pela bandeja do RGConnect (Conversar com o suporte, app 1.19+). Clique numa conversa para responder;

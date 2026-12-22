@@ -656,6 +656,14 @@ tela azul e erro de disco. O botão **Erros** da máquina mostra os últimos 30 
 travando só se for um dos programas do PDV. O mesmo problema na mesma máquina avisa no máximo uma vez por hora. Informado pela própria
 máquina: serve de pista, nunca decide acesso.
 
+### Periféricos do caixa (app 1.21)
+
+O botão **Periféricos** da máquina mostra as impressoras (com a situação: ligada ou offline), as portas COM (pinpad, balança) e os
+aparelhos USB ligados agora, lidos pelo app sem administrador. Marque **Vigiar** nos que importam: se um deles sumir (ou a impressora
+ficar offline) por mais de 5 minutos, sai um aviso, uma vez, e outro quando voltar (redes com "Avisar", respeitando a pausa). A máquina
+manda a lista a cada 30 minutos, ou a cada 2 minutos quando tem aparelho vigiado; abrir a lista no painel pede uma lista nova na hora.
+Administrador e técnico marcam; contas cliente não veem. Informado pela própria máquina: serve de pista, nunca decide acesso.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais

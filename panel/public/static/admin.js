@@ -779,6 +779,7 @@
           <button class="small secondary staff-only" data-chat="${esc(m.id)}" data-name="${esc(m.name)}" title="Conversa nos dois sentidos com quem está na máquina (app RGConnect 1.19 ou mais novo)">Conversa</button>
           ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
           <button class="small secondary staff-only" data-events="${esc(m.id)}" data-name="${esc(m.name)}" title="Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)">Erros</button>
+          <button class="small secondary staff-only" data-periph="${esc(m.id)}" data-name="${esc(m.name)}" title="Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados; marque o que vigiar (app 1.21+)">Periféricos</button>
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
@@ -823,6 +824,50 @@
       el.innerHTML = x ? `<br><span class="badge ${x.serious || x.pdv ? 'warn' : ''}" title="Do log de eventos do Windows, informado pelo app. Clique em Erros para ver.">🧯 ${x.count} erro${x.count === 1 ? '' : 's'} do Windows em 24 h${x.pdv ? ` (${x.pdv} do PDV)` : ''}</span>` : '';
     });
   }
+  // ---------- periféricos do caixa ----------
+  let periphNode = null;
+  let periphTimer = null;
+  const KIND_PT = { impressora: 'Impressora', porta_com: 'Porta COM', usb: 'USB' };
+  async function loadPeriph() {
+    if (!periphNode) return;
+    let r;
+    try { r = await api('GET', `/api/admin/members/${encodeURIComponent(periphNode)}/peripherals`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#pfError'), e); return; }
+    $('#pfInfo').textContent = r.reportedAt ? `Lista mandada pela máquina ${fmtAgo(r.reportedAt)}. Pedi uma lista nova: ela chega em até 1 minuto.`
+      : 'A máquina ainda não mandou a lista (precisa do app 1.21 ou mais novo e estar ligada). Pedi agora: espere até 1 minuto.';
+    const keys = new Set(r.devices.map((d) => d.key.toLowerCase()));
+    const gone = r.watched.filter((w) => !keys.has(w.key.toLowerCase()));
+    $('#pfRows').innerHTML = [...r.devices.map((d) => {
+      const w = r.watched.find((x) => x.key.toLowerCase() === d.key.toLowerCase());
+      return `<tr><td>${esc(KIND_PT[d.kind] || d.kind)}</td><td><b>${esc(d.name)}</b>${d.kind === 'usb' ? `<br><code class="muted small">${esc(d.key.slice(4))}</code>` : ''}</td>
+        <td>${d.ok ? '<span class="dot on"></span> ligado' : '<span class="badge warn">offline</span>'}</td>
+        <td>${w ? `<button type="button" class="small secondary" data-pfun="${esc(w.id)}">Parar de vigiar</button>` : `<button type="button" class="small" data-pfw="${esc(d.key)}">Vigiar</button>`}</td></tr>`;
+    }), ...gone.map((w) => `<tr><td>${esc(KIND_PT[w.kind] || w.kind)}</td><td><b>${esc(w.name)}</b></td>
+        <td><span class="badge warn">sumiu${w.missingSince ? ` ${esc(fmtAgo(w.missingSince))}` : ''}</span></td>
+        <td><button type="button" class="small secondary" data-pfun="${esc(w.id)}">Parar de vigiar</button></td></tr>`)].join('')
+      || '<tr><td colspan="4" class="muted">Nenhum aparelho na lista.</td></tr>';
+  }
+  function openPeriph(nodeId, name) {
+    periphNode = nodeId;
+    $('#pfName').textContent = name;
+    $('#pfRows').innerHTML = '';
+    showErr($('#pfError'), null);
+    $('#dlgPeriph').showModal();
+    loadPeriph();
+    clearInterval(periphTimer);
+    periphTimer = setInterval(() => { if (document.visibilityState === 'visible') loadPeriph(); }, 20000);
+  }
+  $('#dlgPeriph').addEventListener('close', () => { clearInterval(periphTimer); periphTimer = null; periphNode = null; });
+  $('#pfRows').addEventListener('click', async (ev) => {
+    const w = ev.target.closest('[data-pfw]');
+    const u = ev.target.closest('[data-pfun]');
+    try {
+      if (w) await api('POST', `/api/admin/members/${encodeURIComponent(periphNode)}/peripherals/watch`, { key: w.dataset.pfw });
+      else if (u) await api('DELETE', `/api/admin/members/${encodeURIComponent(periphNode)}/peripherals/watch/${encodeURIComponent(u.dataset.pfun)}`);
+      else return;
+      loadPeriph();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#pfError'), e); }
+  });
+
   // ---------- erros do Windows de uma máquina ----------
   async function openEvents(nodeId, name) {
     $('#evName').textContent = name;
@@ -1107,6 +1152,8 @@
     if (ct) { openChat(ct.dataset.chat, ct.dataset.name); return; }
     const evb = ev.target.closest('[data-events]');
     if (evb) { openEvents(evb.dataset.events, evb.dataset.name); return; }
+    const pfb = ev.target.closest('[data-periph]');
+    if (pfb) { openPeriph(pfb.dataset.periph, pfb.dataset.name); return; }
     const sh = ev.target.closest('[data-shot]');
     const qa = ev.target.closest('[data-qa]');
     const rb = ev.target.closest('[data-reboot]');
