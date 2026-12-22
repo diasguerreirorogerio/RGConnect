@@ -21,6 +21,7 @@ namespace RGConnectTray
         public event EventHandler DiagnosticsRequested;
         public event EventHandler MigrateRequested;
         public event EventHandler UpdateRequested;
+        public event Action<Peer> SendFileRequested;
 
         public bool AllowClose;
 
@@ -164,14 +165,16 @@ namespace RGConnectTray
             var files = new ToolStripMenuItem("Abrir pastas compartilhadas", null, (s, e) => OnPeer(p => Start("explorer.exe", "\\\\" + p.IPv4)));
             var web = new ToolStripMenuItem("Abrir no navegador", null, (s, e) => OnPeer(p => Start("http://" + p.IPv4, null)));
             var ping = new ToolStripMenuItem("Ping", null, (s, e) => OnPeer(p => Start("cmd.exe", "/k ping -t " + p.IPv4)));
+            var send = new ToolStripMenuItem("Enviar arquivo...", null, (s, e) => OnPeer(p => { if (SendFileRequested != null) SendFileRequested(p); }));
             var cip = new ToolStripMenuItem("Copiar IP", null, (s, e) => OnPeer(p => Copy(p.IPv4, null)));
             var cname = new ToolStripMenuItem("Copiar nome", null, (s, e) => OnPeer(p => Copy(p.DnsName.Length > 0 ? p.DnsName : p.Name, null)));
             var subnets = new ToolStripMenuItem("Sub-redes desta máquina");
-            m.Items.AddRange(new ToolStripItem[] { cip, cname, new ToolStripSeparator(), rdp, files, web, ping, new ToolStripSeparator(), subnets });
+            m.Items.AddRange(new ToolStripItem[] { cip, cname, new ToolStripSeparator(), rdp, files, web, ping, send, new ToolStripSeparator(), subnets });
             m.Opening += (s, e) =>
             {
                 var p = Selected();
                 if (p == null) { e.Cancel = true; return; }
+                send.Enabled = p.Online;
                 subnets.DropDownItems.Clear();
                 subnets.Visible = p.Routes.Count > 0;
                 foreach (var r in p.Routes)

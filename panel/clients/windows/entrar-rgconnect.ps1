@@ -1,5 +1,9 @@
 # RGConnect - entrar em uma rede (estilo Hamachi) no Windows.
 # Uso (PowerShell):  irm __PANEL_URL__/entrar.ps1 | iex
+# Sem nenhuma pergunta (varias maquinas, ferramenta de implantacao), num PowerShell de administrador:
+#   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm '__PANEL_URL__/entrar.ps1?convite=CODIGO&silencioso=1' | iex"
+#   (opcional: &nome=caixa-01; sem ele, usa o nome do computador). Registro em %ProgramData%\RGConnect\instalacao.log.
+#   Codigo de saida: 0 entrou, 1 erro, 2 o pedido de entrada nao foi aprovado a tempo.
 # Este arquivo e gerado pelo painel; os enderecos abaixo ja vem preenchidos.
 # (Mensagens sem acento de proposito, para funcionar em qualquer versao do PowerShell.)
 
@@ -7,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 $PanelUrl    = '__PANEL_URL__'
 $LoginServer = '__LOGIN_SERVER__'
 $Invite      = '__INVITE__'
+$Silent      = '__SILENT__' -eq '1'
+$HostArg     = '__HOSTNAME__'
 $ScriptUrl   = "$PanelUrl/entrar.ps1" + $(if ($Invite) { "?convite=$Invite" } else { '' })
 $TsExe       = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
 
@@ -16,6 +22,14 @@ function Write-Title($t) { Write-Host ''; Write-Host "== $t ==" -ForegroundColor
 function Write-Ok($t)    { Write-Host $t -ForegroundColor Green }
 function Write-Warn2($t) { Write-Host $t -ForegroundColor Yellow }
 function Write-Err2($t)  { Write-Host $t -ForegroundColor Red }
+
+# Modo silencioso: sai com o codigo (0 ok, 1 erro, 2 nao aprovado a tempo) para a ferramenta de implantacao saber o resultado.
+function Exit-Silent([int]$code) {
+    if ($Silent) {
+        try { Stop-Transcript | Out-Null } catch { }
+        exit $code
+    }
+}
 
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -80,8 +94,8 @@ function Join-Network {
         $body.network  = (Read-Host 'Nome da rede').Trim().ToLower()
         $body.password = Read-Plain 'Senha da rede'
     }
-    $default = $env:COMPUTERNAME.ToLower()
-    $h = Read-Host "Nome desta maquina na rede [$default]"
+    $default = if ($HostArg) { $HostArg } else { $env:COMPUTERNAME.ToLower() }
+    $h = if ($Silent) { '' } else { Read-Host "Nome desta maquina na rede [$default]" }
     $body.hostname = if ([string]::IsNullOrWhiteSpace($h)) { $default } else { $h.Trim() }
 
     try {
@@ -89,6 +103,7 @@ function Join-Network {
             -Body ([Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json)))
     } catch {
         Write-Err2 ("Nao foi possivel entrar: " + (Get-ErrorMessage $_))
+        Exit-Silent 1
         return
     }
 
@@ -104,10 +119,12 @@ function Join-Network {
                 $s = Invoke-RestMethod -Method Get -Uri $reqUrl -Headers $headers
             } catch {
                 Write-Err2 ("Nao foi possivel entrar: " + (Get-ErrorMessage $_))
+                Exit-Silent 1
                 return
             }
             if (-not $s.pending) { $r = $s; break }
             $min = [int]((Get-Date) - $started).TotalMinutes
+            if ($Silent -and $min -ge 30) { Write-Err2 'O pedido de entrada nao foi aprovado em 30 minutos.'; Exit-Silent 2; return }
             Write-Host -NoNewline "`rAinda aguardando ($min min)...   "
         }
         Write-Host ''
@@ -117,7 +134,7 @@ function Join-Network {
     Write-Host "Conectando a rede '$($r.network)' como '$($r.hostname)'..."
     & $TsExe up "--login-server=$LoginServer" "--authkey=$($r.authKey)" "--hostname=$($r.hostname)" `
         --unattended --accept-dns=true --accept-routes=true --force-reauth --reset
-    if ($LASTEXITCODE -ne 0) { Write-Err2 'O Tailscale retornou erro. Veja a mensagem acima.'; return }
+    if ($LASTEXITCODE -ne 0) { Write-Err2 'O Tailscale retornou erro. Veja a mensagem acima.'; Exit-Silent 1; return }
 
     Start-Sleep -Seconds 2
     $ip = (& $TsExe ip -4 2>$null | Select-Object -First 1)
@@ -127,7 +144,7 @@ function Join-Network {
     Write-Ok "Nome na rede:             $($r.fqdn)"
     Write-Host 'A conexao continua ativa mesmo depois de reiniciar o computador.'
 
-    $ans = Read-Host 'Liberar resposta a ping (ICMP) vinda da rede RGConnect no Firewall do Windows? [S/n]'
+    $ans = if ($Silent) { 'S' } else { Read-Host 'Liberar resposta a ping (ICMP) vinda da rede RGConnect no Firewall do Windows? [S/n]' }
     if ($ans -notmatch '^[nN]') {
         if (-not (Get-NetFirewallRule -DisplayName 'RGConnect - Ping' -ErrorAction SilentlyContinue)) {
             New-NetFirewallRule -DisplayName 'RGConnect - Ping' -Direction Inbound -Protocol ICMPv4 -IcmpType 8 `
@@ -150,6 +167,17 @@ function Leave-Network {
 }
 
 # ---------- inicio ----------
+if ($Silent) {
+    $logDir = Join-Path $env:ProgramData 'RGConnect'
+    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    try { Start-Transcript -Path (Join-Path $logDir 'instalacao.log') -Append | Out-Null } catch { }
+    Write-Host "RGConnect - instalacao silenciosa em $env:COMPUTERNAME ($(Get-Date -Format s))"
+    if (-not $Invite) { Write-Err2 'O modo silencioso precisa de um convite valido (?convite=CODIGO&silencioso=1).'; Exit-Silent 1 }
+    if (-not (Test-Admin)) { Write-Err2 'O modo silencioso precisa rodar como administrador (ou pela ferramenta de implantacao, como SYSTEM).'; Exit-Silent 1 }
+    try { Join-Network } catch { Write-Err2 ("Erro: " + $_.Exception.Message); Exit-Silent 1 }
+    Exit-Silent 0
+}
+
 if (-not (Test-Admin)) {
     Write-Warn2 'Abrindo o PowerShell como administrador (confirme a janela do Windows)...'
     $cmd = "irm '$ScriptUrl' | iex"

@@ -28,6 +28,8 @@ namespace RGConnectTray
         public bool AutoReconnect = true;
         /// <summary>Instalar versões novas sem perguntar (só quando assinadas com a chave embutida no app).</summary>
         public bool AutoUpdate = true;
+        /// <summary>Receber arquivos mandados pela equipe de suporte, direto pela VPN (liga a porta 41680 no firewall).</summary>
+        public bool ReceiveFiles;
         /// <summary>A pessoa desligou pelo app (não religar sozinho até ela ligar de novo).</summary>
         public bool UserOff;
         /// <summary>Convite embutido pelo painel no download (não é salvo).</summary>
@@ -79,6 +81,7 @@ namespace RGConnectTray
                     if (d.TryGetValue("autoReconnect", out v) && v is bool) cfg.AutoReconnect = (bool)v;
                     if (d.TryGetValue("autoUpdate", out v) && v is bool) cfg.AutoUpdate = (bool)v;
                     if (d.TryGetValue("userOff", out v) && v is bool) cfg.UserOff = (bool)v;
+                    if (d.TryGetValue("receiveFiles", out v) && v is bool) cfg.ReceiveFiles = (bool)v;
                 }
             }
             catch { }
@@ -104,6 +107,7 @@ namespace RGConnectTray
                 d["autoReconnect"] = AutoReconnect;
                 d["autoUpdate"] = AutoUpdate;
                 d["userOff"] = UserOff;
+                d["receiveFiles"] = ReceiveFiles;
                 File.WriteAllText(FilePath, js.Serialize(d), Encoding.UTF8);
             }
             catch { }

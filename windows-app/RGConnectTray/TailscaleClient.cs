@@ -27,6 +27,8 @@ namespace RGConnectTray
         public long TxBytes;
         public int LatencyMs = -1; // medida pelo app com "tailscale ping" (-1 = ainda não medida)
         public bool LatencyDirect;
+        public bool ExitNodeOption; // oferece saída para a internet (aprovada no servidor) e este computador pode usar
+        public bool ExitNode;       // este computador está usando esta máquina como saída para a internet
     }
 
     public class Status
@@ -40,10 +42,13 @@ namespace RGConnectTray
         public string SelfIPv4 = "";
         public string NetworkName = "";
         public string NetworkDisplay = "";
+        public string SelfUserId = "";                      // rede (usuário do Headscale) desta máquina
         public string Error = "";
         public string ClientVersion = "";                  // versão do cliente Tailscale
         public List<string> Health = new List<string>();   // avisos do próprio Tailscale
         public List<Peer> Peers = new List<Peer>();
+        public string ExitNodeId = "";                  // saída para a internet em uso (ID da máquina), se houver
+        public string ExitNodeIPv4 = "";
 
         public bool Connected { get { return BackendState == "Running"; } }
         public bool LoggedIn { get { return BackendState == "Running" || BackendState == "Stopped" || BackendState == "Starting"; } }
@@ -136,6 +141,7 @@ namespace RGConnectTray
                 st.SelfName = ShortName(st.SelfDns, st.SelfHost);
                 st.SelfIPv4 = Json.StrList(self, "TailscaleIPs").FirstOrDefault(ip => ip.Contains(".")) ?? "";
                 selfUserId = Json.Str(self, "UserID");
+                st.SelfUserId = selfUserId;
             }
 
             var users = Json.Obj(d, "User");
@@ -148,6 +154,13 @@ namespace RGConnectTray
                     st.NetworkDisplay = Json.Str(u, "DisplayName");
                     if (st.NetworkDisplay.Length == 0) st.NetworkDisplay = st.NetworkName;
                 }
+            }
+
+            var exitSt = Json.Obj(d, "ExitNodeStatus");
+            if (exitSt != null)
+            {
+                st.ExitNodeId = Json.Str(exitSt, "ID");
+                st.ExitNodeIPv4 = Json.StrList(exitSt, "TailscaleIPs").Select(ip => ip.Split('/')[0]).FirstOrDefault(ip => ip.Contains(".")) ?? "";
             }
 
             var peers = Json.Obj(d, "Peer");
@@ -172,6 +185,8 @@ namespace RGConnectTray
                         Active = Json.Bool(p, "Active"),
                         RxBytes = Json.Long(p, "RxBytes"),
                         TxBytes = Json.Long(p, "TxBytes"),
+                        ExitNodeOption = Json.Bool(p, "ExitNodeOption"),
+                        ExitNode = Json.Bool(p, "ExitNode"),
                     };
                     foreach (var r in Json.StrList(p, "PrimaryRoutes"))
                         if (r != "0.0.0.0/0" && r != "::/0") peer.Routes.Add(r);
@@ -334,10 +349,35 @@ namespace RGConnectTray
             return RunElevated(ExePath, "set --advertise-routes=" + string.Join(",", routes), 30000);
         }
 
+        /// <summary>
+        /// Liga ou desliga o anúncio de saída para a internet desta máquina. Tenta sem administrador (o painel liga e desliga sozinho,
+        /// sem ninguém na frente da máquina); `elevated` pede o administrador do Windows (quando a pessoa clica no aviso).
+        /// </summary>
+        public static CommandResult AdvertiseExitNode(bool on, bool elevated)
+        {
+            var args = "set --advertise-exit-node=" + (on ? "true" : "false");
+            return elevated ? RunElevated(ExePath, args, 30000) : Run(ExePath, args, 30000);
+        }
+
+        /// <summary>Faz a internet deste computador sair pela máquina `ip` (a rede local continua direta). Vazio = parar.</summary>
+        public static CommandResult UseExitNode(string ip, bool elevated)
+        {
+            var args = string.IsNullOrEmpty(ip) ? "set --exit-node=" : "set --exit-node=" + Q(ip) + " --exit-node-allow-lan-access=true";
+            return elevated ? RunElevated(ExePath, args, 30000) : Run(ExePath, args, 30000);
+        }
+
         /// <summary>Religa sem pedir administrador (funciona quando o Windows deixa este usuário controlar o Tailscale).</summary>
         public static CommandResult UpQuiet()
         {
             return Run(ExePath, "up", 30000);
+        }
+
+        /// <summary>Testa o caminho até os servidores retransmissores (não precisa de administrador; leva alguns segundos).</summary>
+        public static NetQuality Netcheck()
+        {
+            if (ExePath == null) return null;
+            var r = Run(ExePath, "netcheck --format=json", 20000);
+            return NetQuality.ParseNetcheck(r.Output);
         }
 
         /// <summary>Mede a latência até uma máquina da rede (não precisa de administrador).</summary>

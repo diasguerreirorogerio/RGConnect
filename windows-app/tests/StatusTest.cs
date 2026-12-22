@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Linq;
 using RGConnectTray;
 
@@ -146,6 +148,41 @@ static class StatusTest
         var fora = Diagnostics.Evaluate(new DiagInput { St = new Status { Installed = true, ServiceOk = true, BackendState = "NeedsLogin" }, AppVersion = "1.3.0" });
         Check(acha(fora, "fora de uma rede") != null && Diagnostics.Problems(fora) == 0 && acha(fora, "servidor de controle") == null, "fora de uma rede: só informa, sem checar servidor/DNS/conexões");
 
+
+        // ---------- saúde do Windows (1.11) ----------
+        Check(!Diagnostics.TailscaleTooOld("1.82.0") && !Diagnostics.TailscaleTooOld("1.80.0") && !Diagnostics.TailscaleTooOld("1.90.1-t3a2b"), "Tailscale atual não é antigo");
+        Check(Diagnostics.TailscaleTooOld("1.78.3") && Diagnostics.TailscaleTooOld("1.66.4-tabc") && Diagnostics.TailscaleTooOld("0.99"), "Tailscale antes do 1.80 é antigo");
+        Check(!Diagnostics.TailscaleTooOld("") && !Diagnostics.TailscaleTooOld(null) && !Diagnostics.TailscaleTooOld("lixo") && !Diagnostics.TailscaleTooOld("1") && !Diagnostics.TailscaleTooOld("1.x.3"), "versão ilegível não acusa");
+        var tsVelho = entrada(bem); tsVelho.St = TailscaleClient.ParseStatus("{\"Version\":\"1.70.0\",\"BackendState\":\"Running\",\"Self\":{\"HostName\":\"pc\",\"TailscaleIPs\":[\"100.64.0.3\"]}}");
+        tsVelho.DnsOk = null;
+        var rTs = Diagnostics.Evaluate(tsVelho);
+        Check(Diagnostics.Codes(rTs).Contains("tailscale_antigo") && acha(rTs, "é antigo (versão 1.70.0)").Level == DiagLevel.Warn, "Tailscale antigo: aviso com código");
+
+        int? dias; bool? av;
+        Diagnostics.ParseWindowsProbe("HF=12\r\nAV=397568\r\n", out dias, out av);
+        Check(dias == 12 && av == true, "Defender ligado (0x061100) e 12 dias desde a atualização");
+        Diagnostics.ParseWindowsProbe("HF=80\nAV=393472", out dias, out av);
+        Check(dias == 80 && av == false, "antivírus desligado (0x060100)");
+        Diagnostics.ParseWindowsProbe("HF=3\nAV=393472,266240", out dias, out av);
+        Check(av == true, "um desligado e outro ligado (0x041000): conta como ligado");
+        Diagnostics.ParseWindowsProbe("HF=\nAV=", out dias, out av);
+        Check(dias == null && av == null, "sem leitura (Windows Server, sem permissão): não sabe, não acusa");
+        Diagnostics.ParseWindowsProbe("lixo\nHF=-4\nAV=abc", out dias, out av);
+        Check(dias == null && av == null, "saída estranha: não sabe");
+        Diagnostics.ParseWindowsProbe(null, out dias, out av);
+        Check(dias == null && av == null, "sem saída: não sabe");
+
+        var win = entrada(bem); win.RebootPending = true; win.DaysSinceUpdate = 60; win.AntivirusOn = false;
+        var rWin = Diagnostics.Evaluate(win);
+        var cWin = Diagnostics.Codes(rWin);
+        Check(cWin.Contains("reinicio_pendente") && cWin.Contains("windows_desatualizado") && cWin.Contains("antivirus_desligado") && Diagnostics.Problems(rWin) == 3,
+            "reinício pendente, 60 dias sem atualização e antivírus desligado: três avisos com código");
+        Check(acha(rWin, "sem atualizações há 60 dias") != null, "diz há quantos dias");
+        var winOk = entrada(bem); winOk.RebootPending = false; winOk.DaysSinceUpdate = 45; winOk.AntivirusOn = true;
+        var rWinOk = Diagnostics.Evaluate(winOk);
+        Check(Diagnostics.Problems(rWinOk) == 0 && acha(rWinOk, "Antivírus ligado") != null && acha(rWinOk, "há 45 dias") != null, "45 dias e antivírus ligado: tudo verde");
+        var winNull = entrada(bem);
+        Check(Diagnostics.Problems(Diagnostics.Evaluate(winNull)) == 0 && acha(Diagnostics.Evaluate(winNull), "ntivírus") == null, "sem leitura do Windows: não mostra nem acusa");
 
         // ---------- mover para o servidor novo ----------
         Check(Migration.Origin("https://vpn.exemplo.tech") == "https://vpn.exemplo.tech", "endereço https simples fica como está");
@@ -301,6 +338,661 @@ static class StatusTest
         Check(OsSupport.Name(6, 1) == "Windows 7" && OsSupport.Name(6, 3) == "Windows 8.1", "nomes do Windows 7 e 8.1");
         Check(OsSupport.Message(6, 1).Contains("Windows 7") && OsSupport.Message(6, 1).Contains("Compartilhar a rede local"), "mensagem diz a versão e a alternativa");
         Check(!OsSupport.TryRead(out oma, out omi) || OsSupport.IsSupported(oma), "fora do Windows (ou num Windows novo) não bloqueia");
+
+        // ---------- inventário e Wake-on-LAN (1.6.0) ----------
+        Check(Inventory.NormalizeMac("a4-bb-6d-12-34-56") == "A4:BB:6D:12:34:56" && Inventory.NormalizeMac("A4BB6D123456") == "A4:BB:6D:12:34:56", "MAC normalizado");
+        Check(Inventory.NormalizeMac("000000000000") == "" && Inventory.NormalizeMac("FFFFFFFFFFFF") == "" && Inventory.NormalizeMac("01005E000001") == "" && Inventory.NormalizeMac("A4BB6D") == "", "MAC zerado, todo F, multicast ou curto: recusado");
+        Check(Inventory.OsName("Windows 10 Pro", 22631) == "Windows 11 Pro" && Inventory.OsName("Windows 10 Pro", 19045) == "Windows 10 Pro", "Windows 11 pelo build");
+        var progs = Inventory.CleanPrograms(new[] {
+            new InvProgram { Name = "Sistema PDV", Version = "4.2" }, new InvProgram { Name = "anydesk", Version = "8" },
+            new InvProgram { Name = "AnyDesk", Version = "7" }, new InvProgram { Name = " " }, null,
+            new InvProgram { Name = "Update for Windows (KB123)" }, new InvProgram { Name = "Ábaco" } });
+        Check(string.Join("|", progs.Select(x => x.Name)) == "Ábaco|anydesk|Sistema PDV", "programas: sem vazio, repetido ou atualização, em ordem: " + string.Join("|", progs.Select(x => x.Name)));
+        Check(Inventory.CleanPrograms(Enumerable.Range(0, 900).Select(i => new InvProgram { Name = "P" + i })).Count == Inventory.MaxPrograms, "no máximo 400 programas");
+        var invTeste = new MachineInventory { Os = "Windows 11 Pro", RamMb = 8192 };
+        invTeste.Nics.Add(new InvNic { Mac = "A4:BB:6D:12:34:56", LanIp = "192.168.0.20", Name = "Realtek" });
+        var payload = Json.Parse(Json.Serialize(invTeste.ToPayload()));
+        Check(Json.Str(payload, "os") == "Windows 11 Pro" && Json.Long(payload, "ramMb") == 8192, "inventário vira o JSON que o painel espera");
+        Check(Json.Serialize(invTeste.ToPayload()).Contains("\"mac\":\"A4:BB:6D:12:34:56\""), "MAC no JSON");
+        // ---------- certificados digitais (1.12.0) ----------
+        var venc = new DateTime(2027, 3, 10, 15, 0, 0, DateTimeKind.Utc);
+        var ecnpj = Inventory.ParseIcp("CN=PADARIA BOM PAO LTDA:12345678000199, OU=Certificado PJ A1, O=ICP-Brasil, C=BR", "CN=AC SOLUTI v5, O=ICP-Brasil, C=BR", venc, "ab cd ef 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef 01");
+        Check(ecnpj != null && ecnpj.Name == "PADARIA BOM PAO LTDA" && ecnpj.Doc == "12345678000199" && ecnpj.Thumb == "ABCDEF0123456789ABCDEF0123456789ABCDEF01", "e-CNPJ: nome, CNPJ e impressão digital");
+        var ecpf = Inventory.ParseIcp("CN=\"SILVA, JOAO:12345678901\", OU=RFB e-CPF A1", "CN=AC Certisign RFB G5", venc, new string('1', 40));
+        Check(ecpf != null && ecpf.Name == "SILVA, JOAO" && ecpf.Doc == "12345678901", "e-CPF com vírgula no nome (entre aspas)");
+        Check(Inventory.ParseIcp("CN=localhost", "CN=localhost", venc, new string('2', 40)) == null, "certificado comum (não ICP-Brasil) fica de fora");
+        Check(Inventory.ParseIcp("CN=EMPRESA:12345678000199", "CN=x", venc, "curta") == null, "impressão digital inválida: fora");
+        Check(Inventory.ParseIcp("CN=Loja", "OU=x, O=ICP-Brasil", venc, new string('3', 40)).Doc == "", "ICP-Brasil sem CNPJ no nome: entra sem documento");
+        var invCert = new MachineInventory();
+        invCert.Certs.Add(ecnpj);
+        var jsCert = Json.Serialize(invCert.ToPayload());
+        Check(jsCert.Contains("\"notAfter\":\"2027-03-10T15:00:00Z\"") && jsCert.Contains("\"doc\":\"12345678000199\""), "certificado no JSON do inventário: " + jsCert);
+        Check(Inventory.ReadCerts() != null, "leitura dos certificados não falha fora do Windows");
+
+        var coletado = Inventory.Collect();
+        Check(coletado != null && coletado.Cores > 0 && coletado.Nics.All(n => n.Mac.Length == 17), "coleta não falha fora do Windows");
+
+        var pkt = WakeOnLan.MagicPacket("a4-bb-6d-12-34-56");
+        Check(pkt != null && pkt.Length == 102 && pkt.Take(6).All(b => b == 0xFF), "pacote mágico: 6 bytes FF + 96");
+        Check(pkt[6] == 0xA4 && pkt[11] == 0x56 && pkt[96] == 0xA4 && pkt[101] == 0x56, "MAC repetido 16 vezes");
+        Check(WakeOnLan.MagicPacket("lixo") == null, "MAC inválido: sem pacote");
+        Check(WakeOnLan.DirectedBroadcast("192.168.0.0/24") == "192.168.0.255" && WakeOnLan.DirectedBroadcast("10.1.0.0/16") == "10.1.255.255"
+            && WakeOnLan.DirectedBroadcast("172.16.4.0/22") == "172.16.7.255", "broadcast da faixa");
+        Check(WakeOnLan.DirectedBroadcast("x") == null && WakeOnLan.DirectedBroadcast("192.168.0.0/33") == null && WakeOnLan.DirectedBroadcast("fd7a::/64") == null, "faixa inválida");
+        Check(string.Join(",", WakeOnLan.Targets(new[] { "192.168.0.0/24", "192.168.0.0/24", "lixo" })) == "255.255.255.255,192.168.0.255", "destinos sem repetir");
+        Check(WakeOnLan.Send(new[] { "lixo" }, new[] { "127.0.0.1" }) == 0, "nada a mandar com MAC inválido");
+        // manda de verdade para uma porta local e confere o que chegou
+        using (var rx = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
+        {
+            var port = ((System.Net.IPEndPoint)rx.Client.LocalEndPoint).Port;
+            var tx = new System.Net.Sockets.UdpClient();
+            tx.Send(pkt, pkt.Length, new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port));
+            tx.Close();
+            rx.Client.ReceiveTimeout = 2000;
+            System.Net.IPEndPoint from = null;
+            var got = rx.Receive(ref from);
+            Check(got.SequenceEqual(pkt), "pacote chega inteiro pela rede");
+        }
+        Check(WakeOnLan.Send(new[] { "A4:BB:6D:12:34:56" }, new[] { "127.0.0.1" }) == 3, "três envios por MAC e destino");
+        var ordens = PanelApi.ParseWake(Json.Parse("{\"ok\":true,\"wake\":[{\"id\":7,\"macs\":[\"a4-bb-6d-12-34-56\",\"00:00:00:00:00:00\"]},{\"id\":8,\"macs\":[]},{\"id\":0,\"macs\":[\"A4BB6D123456\"]},\"lixo\"]}"));
+        Check(ordens.Count == 1 && ordens[0].Id == 7 && ordens[0].Macs.Count == 1 && ordens[0].Macs[0] == "A4:BB:6D:12:34:56", "pedidos de ligar lidos: só os válidos");
+        Check(PanelApi.ParseWake(Json.Parse("{\"ok\":true}")).Count == 0 && PanelApi.ParseWake(null).Count == 0, "sem pedidos");
+
+        // ---------- pedir ajuda e mensagens do suporte ----------
+        {
+            Check(HelpDesk.Clean("  oi\t\tsuporte \r\n\r\n\r\n\r\nimpressora\u0007 parou\u202e  ", 300) == "oi suporte\n\nimpressora parou", "texto limpo: espaços, linhas e controles");
+            Check(HelpDesk.Clean(new string('a', 400), 300).Length == 300, "corta em 300");
+            Check(HelpDesk.Clean(string.Concat(Enumerable.Repeat("😀", 301)), 300) == string.Concat(Enumerable.Repeat("😀", 300)), "corta sem quebrar emoji");
+            Check(HelpDesk.Validate("  \n ") != null && HelpDesk.Validate("caixa travou") == null, "pedido vazio não vai");
+            var msgs = HelpDesk.ParseMessages(Json.Parse("{\"ok\":true,\"messages\":[{\"id\":3,\"text\":\"vou acessar agora\",\"by\":\"rogerio\",\"at\":\"2026-12-18T15:30:00Z\"},{\"id\":0,\"text\":\"x\"},{\"id\":4,\"text\":\"   \"},\"lixo\"]}"));
+            Check(msgs.Count == 1 && msgs[0].Id == 3 && msgs[0].Text == "vou acessar agora" && msgs[0].By == "rogerio"
+                && msgs[0].AtUtc == new DateTime(2026, 12, 18, 15, 30, 0, DateTimeKind.Utc), "mensagens lidas: só as válidas");
+            Check(HelpDesk.ParseMessages(Json.Parse("{\"ok\":true}")).Count == 0 && HelpDesk.ParseMessages(null).Count == 0, "painel antigo: sem mensagens");
+            Check(HelpDesk.Header(msgs[0]) == "Enviada por rogerio às " + msgs[0].AtUtc.Value.ToLocalTime().ToString("HH:mm"), "cabeçalho com quem mandou e a hora local");
+            Check(HelpDesk.Header(new SupportMessage { Text = "x" }) == "Enviada por suporte", "sem nome nem hora");
+
+            // conversa de verdade com um painel simulado: o pedido chega limpo e o erro do painel vira a explicação
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            string recebido = null;
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    var c = http.GetContext();
+                    string resp;
+                    if (c.Request.Url.AbsolutePath == "/api/app/wake")
+                    {
+                        resp = "{\"ok\":true,\"wake\":[],\"exitUntil\":null,\"messages\":[{\"id\":9,\"text\":\"vou reiniciar o caixa\",\"by\":\"tec\",\"at\":\"2026-12-18T15:30:00Z\"}]}";
+                        c.Response.StatusCode = 200;
+                    }
+                    else
+                    {
+                        using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) recebido = c.Request.Url.AbsolutePath + " " + sr.ReadToEnd();
+                        resp = k == 1 ? "{\"ok\":true}" : "{\"error\":\"Você já pediu ajuda há pouco. Aguarde 4 minutos para pedir de novo.\"}";
+                        c.Response.StatusCode = k == 1 ? 200 : 429;
+                    }
+                    var b = System.Text.Encoding.UTF8.GetBytes(resp);
+                    c.Response.ContentType = "application/json";
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            var ordensPainel = PanelApi.PollWake("http://127.0.0.1:" + porta, "100.64.0.5");
+            Check(ordensPainel.Messages.Count == 1 && ordensPainel.Messages[0].Text == "vou reiniciar o caixa" && ordensPainel.Wake.Count == 0, "consulta ao painel traz as mensagens do suporte");
+            PanelApi.RequestHelp("http://127.0.0.1:" + porta + "/", "100.64.0.5", "  caixa 2 \u0007travou  ");
+            Check(recebido != null && recebido.StartsWith("/api/app/help ") && recebido.Contains("\"ip\":\"100.64.0.5\"") && recebido.Contains("\"text\":\"caixa 2 travou\""), "pedido chega ao painel limpo: " + recebido);
+            try { PanelApi.RequestHelp("http://127.0.0.1:" + porta, "100.64.0.5", "de novo"); Check(false, "pedido repetido deveria falhar"); }
+            catch (PanelException e) { Check(e.Message.Contains("Aguarde 4 minutos"), "explicação do painel chega ao app: " + e.Message); }
+            t.Join(2000);
+            http.Stop();
+        }
+
+        // ---------- chat com o suporte (app 1.19) ----------
+        {
+            var linhas = Chat.Parse(Json.Parse("{\"ok\":true,\"messages\":[{\"id\":5,\"from\":\"loja\",\"author\":\"\",\"text\":\"impressora parou\",\"at\":\"2026-12-24T12:00:00Z\"},"
+                + "{\"id\":6,\"from\":\"suporte\",\"author\":\"rogerio\",\"text\":\"vou olhar\\u0007 agora\",\"at\":\"2026-12-24T12:01:00Z\"},{\"id\":0,\"text\":\"x\"},{\"id\":7,\"text\":\" \"},\"lixo\"]}"));
+            Check(linhas.Count == 2 && linhas[0].FromStore && !linhas[1].FromStore && linhas[1].Author == "rogerio" && linhas[1].Text == "vou olhar agora", "conversa lida do painel: só linhas válidas, texto limpo");
+            Check(Chat.Parse(Json.Parse("{\"ok\":true}")).Count == 0 && Chat.Parse(null).Count == 0, "painel antigo: conversa vazia");
+            Check(Chat.Pending(Json.Parse("{\"chat\":2}")) == 2 && Chat.Pending(Json.Parse("{\"ok\":true}")) == 0 && Chat.Pending(Json.Parse("{\"chat\":-1}")) == 0, "aviso de resposta na consulta de cada minuto");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"chat\":1}")).Chat == 1, "a consulta de cada minuto traz o chat");
+            var mostradas = new List<ChatLine>();
+            var ultimo = Chat.Merge(mostradas, linhas);
+            ultimo = Chat.Merge(mostradas, new[] { linhas[1], new ChatLine { Id = 9, Text = "ok" } });
+            Check(ultimo == 9 && mostradas.Count == 3 && mostradas[2].Id == 9, "junta sem repetir e guarda o último id");
+            var texto = Chat.Render(linhas);
+            Check(texto.StartsWith("Você ") && texto.Contains("rogerio (suporte)") && texto.Contains("vou olhar agora"), "texto da janela: quem e quando");
+            Check(Chat.Render(new List<ChatLine>()).Contains("Escreva abaixo"), "conversa vazia explica");
+            Check(Chat.Validate("  ") != null && Chat.Validate("oi") == null, "mensagem vazia não vai");
+
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            var chatRecebidos = new List<string>();
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 2; k++)
+                {
+                    var c = http.GetContext();
+                    using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) lock (chatRecebidos) chatRecebidos.Add(c.Request.Url.AbsolutePath + " " + sr.ReadToEnd());
+                    var resp = c.Request.Url.AbsolutePath == "/api/app/chat/poll"
+                        ? "{\"ok\":true,\"messages\":[{\"id\":11,\"from\":\"suporte\",\"author\":\"tec\",\"text\":\"pode reiniciar\",\"at\":\"2026-12-24T12:05:00Z\"}]}"
+                        : "{\"ok\":true}";
+                    var b = System.Text.Encoding.UTF8.GetBytes(resp);
+                    c.Response.ContentType = "application/json";
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            PanelApi.ChatSend("http://127.0.0.1:" + porta, "100.64.0.5", "  caixa\u0007 travou ", "LOJA\\caixa");
+            var novas = PanelApi.ChatPoll("http://127.0.0.1:" + porta + "/", "100.64.0.5", 10);
+            t.Join(2000);
+            http.Stop();
+            Check(chatRecebidos.Count == 2 && chatRecebidos[0].StartsWith("/api/app/chat ") && chatRecebidos[0].Contains("\"text\":\"caixa travou\"") && chatRecebidos[0].Contains("\"user\":\"LOJA\\\\caixa\""), "mensagem chega limpa, com o usuário do Windows: " + (chatRecebidos.Count > 0 ? chatRecebidos[0] : ""));
+            Check(chatRecebidos.Count == 2 && chatRecebidos[1].StartsWith("/api/app/chat/poll ") && chatRecebidos[1].Contains("\"after\":10"), "busca o que veio depois do último id");
+            Check(novas.Count == 1 && novas[0].Text == "pode reiniciar" && novas[0].Author == "tec", "resposta da equipe chega ao app");
+        }
+
+        // ---------- erros do Windows pelo log de eventos (app 1.20) ----------
+        {
+            var evT0 = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+            var crash = WinEvents.Classify("Application", "Application Error", 1000, new[] { "NCAPDV.exe", "1.2.3.4", "5f000000", "C:\\Windows\\System32\\ntdll.dll", "10.0", "0", "c0000005", "0x1234" }, null, evT0);
+            Check(crash != null && crash.Kind == "travou" && crash.App == "NCAPDV.exe" && crash.Detail == "módulo ntdll.dll, código c0000005", "programa que travou: nome e código");
+            var hang = WinEvents.Classify("Application", "Application Hang", 1002, new[] { "C:\\NCA\\NCAADM.exe" }, null, evT0);
+            Check(hang != null && hang.Kind == "nao_responde" && hang.App == "NCAADM.exe", "programa que parou de responder");
+            var net = WinEvents.Classify("Application", ".NET Runtime", 1026, null, "Application: Caixa.exe\r\nFramework Version: v4.0\r\nException Info: System.IO.IOException\r\n   at x", evT0);
+            Check(net != null && net.Kind == "dotnet" && net.App == "Caixa.exe" && net.Detail == "System.IO.IOException", ".NET: programa e exceção");
+            var netPt = WinEvents.Classify("Application", ".NET Runtime", 1026, null, "Aplicativo: Balcao.exe\r\nInformações da Exceção: System.NullReferenceException", evT0);
+            Check(netPt != null && netPt.App == "Balcao.exe" && netPt.Detail == "System.NullReferenceException", ".NET com o Windows em português");
+            Check(WinEvents.Classify("System", "Microsoft-Windows-Kernel-Power", 41, null, null, evT0).Kind == "desligou", "desligamento inesperado (Kernel-Power 41)");
+            Check(WinEvents.Classify("System", "EventLog", 6008, null, null, evT0).Kind == "desligou", "desligamento inesperado (EventLog 6008)");
+            var bsod = WinEvents.Classify("System", "Microsoft-Windows-WER-SystemErrorReporting", 1001, new[] { "0x000000d1 (0x0, 0x2, 0x0, 0x0)" }, null, evT0);
+            Check(bsod.Kind == "tela_azul" && bsod.Detail.StartsWith("código 0x000000d1"), "tela azul com o código");
+            Check(WinEvents.Classify("System", "disk", 7, new[] { "\\Device\\Harddisk0\\DR0" }, null, evT0).Kind == "disco", "disco com setor defeituoso");
+            Check(WinEvents.Classify("System", "Ntfs", 55, null, null, evT0).Kind == "disco", "NTFS corrompido");
+            Check(WinEvents.Classify("Application", "Application Error", 1001, null, null, evT0) == null && WinEvents.Classify("System", "Service Control Manager", 7036, null, null, evT0) == null
+                && WinEvents.Classify("Security", "Application Error", 1000, null, null, evT0) == null, "o resto não interessa");
+            Check(WinEvents.Classify("Application", "Application Error", 1000, new[] { new string('a', 300) + ".exe" }, null, evT0).App.Length == 80, "nome cortado");
+            var evRep = new List<WinEvent>();
+            for (int i = 0; i < 70; i++) evRep.Add(new WinEvent { AtUtc = evT0.AddMinutes(i), Kind = "travou", App = "x.exe" });
+            evRep.Add(new WinEvent { AtUtc = evT0.AddSeconds(30), Kind = "travou", App = "X.EXE" });
+            var dd = WinEvents.Dedupe(evRep);
+            Check(dd.Count == WinEvents.MaxPerReport && dd[dd.Count - 1].AtUtc == evT0.AddMinutes(69) && dd[0].AtUtc < dd[1].AtUtc, "sem repetidos no mesmo minuto, os 50 mais novos, em ordem");
+            Check(WinEvents.Read(DateTime.UtcNow.AddMinutes(-5)).Count >= 0, "ler o log fora do Windows não quebra");
+            var pay = crash.ToPayload();
+            Check((string)pay["at"] == "2026-12-24T12:00:00Z" && (string)pay["kind"] == "travou", "formato enviado ao painel");
+        }
+
+        // ---------- periféricos do caixa (app 1.21) ----------
+        {
+            var prs = new List<KeyValuePair<string, bool>> { new KeyValuePair<string, bool>("Elgin i9", true), new KeyValuePair<string, bool>("Microsoft Print to PDF", true),
+                new KeyValuePair<string, bool>("Bematech MP-4200 TH", false), new KeyValuePair<string, bool>("elgin I9", true), new KeyValuePair<string, bool>("  ", true) };
+            var coms = new[] { "COM3", "com1", "COM12", "LPT1", "COMX", "COM3" };
+            var usbs = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("USB\\VID_1753&PID_C902\\5&2A", "Gertec PPC930"),
+                new KeyValuePair<string, string>("USB\\ROOT_HUB30\\4&1", "Hub raiz"), new KeyValuePair<string, string>("USB\\VID_05E3&PID_0610\\6&1", "Generic USB Hub"),
+                new KeyValuePair<string, string>("USB\\VID_0B1B&PID_0001\\7&1", "") };
+            var per = Peripherals.Build(prs, coms, usbs);
+            Check(per.Count(x => x.Kind == "impressora") == 3 && !per.First(x => x.Name == "Bematech MP-4200 TH").Ok && per.First(x => x.Name == "Elgin i9").Ok, "impressoras: sem repetir, com a situação offline");
+            Check(string.Join(",", per.Where(x => x.Kind == "porta_com").Select(x => x.Key)) == "com:COM1,com:COM12,com:COM3", "portas COM válidas, em ordem, sem repetir");
+            var u = per.Where(x => x.Kind == "usb").ToList();
+            Check(u.Count == 2 && u[0].Name == "Gertec PPC930" && u[0].Key == "usb:USB\\VID_1753&PID_C902\\5&2A" && u[1].Name == "USB\\VID_0B1B&PID_0001\\7&1", "USB sem hubs; sem nome usa o id");
+            var muitos = Peripherals.Build(null, Enumerable.Range(1, 150).Select(i => "COM" + i), null);
+            Check(muitos.Count == Peripherals.MaxDevices, "no máximo 100");
+            Check(Peripherals.Mode(Json.Parse("{\"peripherals\":1}")) == 1 && Peripherals.Mode(Json.Parse("{\"peripherals\":2}")) == 2 && Peripherals.Mode(Json.Parse("{\"peripherals\":7}")) == 0 && Peripherals.Mode(Json.Parse("{}")) == 0, "modo da consulta de cada minuto");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"peripherals\":2}")).Peripherals == 2, "a consulta de cada minuto traz o pedido de periféricos");
+            Check(Peripherals.Collect() != null, "ler os periféricos fora do Windows não quebra");
+            var pp = per[0].ToPayload();
+            Check((string)pp["kind"] == "impressora" && (string)pp["key"] == "impressora:Elgin i9" && (bool)pp["ok"], "formato enviado ao painel");
+        }
+
+        // ---------- scripts aprovados (app 1.22) ----------
+        {
+            var sc_corpo = "Get-Service Spooler | Select-Object Status\nWrite-Output 'ok'";
+            var scSha = ScriptRunner.Sha256(sc_corpo);
+            Check(ScriptRunner.Sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 em hexadecimal");
+            Func<string, string> sc_pedido = (extra) => "{\"script\":{\"id\":7,\"name\":\"Fila\",\"body\":" + Json.Serialize(sc_corpo) + ",\"sha256\":\"" + scSha + "\",\"admin\":true,\"confirm\":true,\"by\":\"tec\",\"timeoutSec\":300" + extra + "}}";
+            var sc_so = ScriptRunner.Parse(Json.Parse(sc_pedido("")));
+            Check(sc_so != null && sc_so.Id == 7 && sc_so.Admin && sc_so.Confirm && sc_so.Problem == null && sc_so.Body == sc_corpo && sc_so.TimeoutSec == 300, "sc_pedido de script lido e conferido pelo SHA-256");
+            var sc_errado = ScriptRunner.Parse(Json.Parse(sc_pedido("").Replace(scSha, new string('0', 64))));
+            Check(sc_errado != null && sc_errado.Problem != null && ScriptRunner.Run(sc_errado).Status == "falhou", "texto diferente do SHA-256 não roda");
+            Check(ScriptRunner.Parse(Json.Parse("{\"script\":null}")) == null && ScriptRunner.Parse(Json.Parse("{}")) == null && ScriptRunner.Parse(Json.Parse("{\"script\":{\"id\":0}}")) == null, "sem sc_pedido");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true," + sc_pedido("").Substring(1))).Script.Id == 7, "a consulta de cada minuto traz o script");
+            var sc_enc = ScriptRunner.Encode("Write-Output 'á'");
+            Check(System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(sc_enc)) == "Write-Output 'á'", "codificado para o -EncodedCommand (UTF-16)");
+            var sc_el = ScriptRunner.ElevatedScript(sc_corpo, "C:\\Users\\o'brien\\AppData\\Local\\Temp\\RGConnect\\s.txt");
+            Check(sc_el.Contains("-LiteralPath 'C:\\Users\\o''brien") && sc_el.Contains(sc_corpo) && sc_el.Contains("exit $code"), "com administrador: saída num arquivo, caminho com aspas escapado");
+            Check(ScriptRunner.UserScript(sc_corpo).StartsWith("[Console]::OutputEncoding") && ScriptRunner.UserScript(sc_corpo).EndsWith(sc_corpo), "sem administrador: saída em UTF-8");
+            var sc_grande = new string('x', 200000);
+            var sc_cortado = ScriptRunner.Cut(sc_grande);
+            Check(System.Text.Encoding.UTF8.GetByteCount(sc_cortado) <= ScriptRunner.MaxOutput && sc_cortado.EndsWith("[saída cortada em 64 KB]"), "saída cortada em 64 KB");
+            Check(ScriptRunner.Cut("pouco") == "pouco", "saída pequena fica igual");
+            var sc_vazio = ScriptRunner.Parse(Json.Parse("{\"script\":{\"id\":3,\"body\":\"  \",\"sha256\":\"x\"}}"));
+            Check(sc_vazio != null && sc_vazio.Problem != null, "script sc_vazio não roda");
+        }
+
+        // ---------- vigiar aparelhos da rede local ----------
+        {
+            var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"
+                + "{\"id\":3,\"ip\":\"10.0.0.5\",\"port\":0},{\"id\":1,\"ip\":\"192.168.0.51\",\"port\":80},{\"id\":4,\"ip\":\"192.168.01.5\",\"port\":80},"
+                + "{\"id\":5,\"ip\":\"172.16.3.4\",\"port\":554},{\"ip\":\"10.0.0.9\",\"port\":80}]}"));
+            Check(itens.Count == 2 && itens[0].Id == 1 && itens[0].Ip == "192.168.0.50" && itens[0].Port == 9100 && itens[1].Id == 5,
+                "lista do painel: só rede local, porta válida, sem repetir id (" + itens.Count + ")");
+            Check(LanCheck.Parse(Json.Parse("{\"ok\":true}")).Count == 0 && LanCheck.Parse(null).Count == 0 && LanCheck.Parse(Json.Parse("{\"checks\":\"x\"}")).Count == 0, "painel antigo ou lixo: nada a testar");
+            var muitos = "{\"checks\":[" + string.Join(",", Enumerable.Range(1, 30).Select(i => "{\"id\":" + i + ",\"ip\":\"10.0.0." + i + "\",\"port\":80}")) + "]}";
+            Check(LanCheck.Parse(Json.Parse(muitos)).Count == 20, "no máximo 20");
+
+            var lans = new[] { "192.168.0.0/24", "10.10.0.0/16" };
+            Check(LanCheck.InLocalLan("192.168.0.50", lans) && LanCheck.InLocalLan("10.10.200.1", lans), "dentro das redes locais");
+            Check(!LanCheck.InLocalLan("192.168.1.50", lans) && !LanCheck.InLocalLan("10.11.0.1", lans) && !LanCheck.InLocalLan("lixo", lans)
+                && !LanCheck.InLocalLan("192.168.0.50", new string[0]) && !LanCheck.InLocalLan("192.168.0.50", new[] { "lixo", "192.168.0.0/40" }), "fora das redes locais");
+
+            var testados = new List<string>();
+            var res = LanCheck.Run(new List<LanCheckItem> {
+                new LanCheckItem { Id = 1, Ip = "192.168.0.50", Port = 9100 },
+                new LanCheckItem { Id = 2, Ip = "192.168.1.50", Port = 9100 },
+                new LanCheckItem { Id = 3, Ip = "10.10.0.7", Port = 5432 } }, lans,
+                (h, p) => { lock (testados) testados.Add(h + ":" + p); if (h == "10.10.0.7") throw new Exception("boom"); return true; });
+            Check(res.Count == 3 && res[0].Ok && !res[0].Outside && res[1].Outside && !res[1].Ok && !res[2].Ok && !res[2].Outside, "resultado: ok, fora da rede e falha");
+            Check(testados.Count == 2 && !testados.Contains("192.168.1.50:9100"), "endereço fora das redes locais não é testado");
+            var corpo = Json.Serialize(LanCheck.ToJson(res));
+            Check(corpo == "[{\"id\":1,\"ok\":true},{\"id\":2,\"outside\":true},{\"id\":3,\"ok\":false}]", "corpo para o painel: " + corpo);
+
+            // teste de verdade: porta aberta responde, porta fechada não, e nenhum dado é enviado
+            var aberto = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            aberto.Start();
+            int portaAberta = ((System.Net.IPEndPoint)aberto.LocalEndpoint).Port;
+            int lidos = -1;
+            var aceita = new Thread(() =>
+            {
+                try
+                {
+                    using (var c = aberto.AcceptTcpClient())
+                    {
+                        c.ReceiveTimeout = 2000;
+                        var buf = new byte[16];
+                        try { lidos = c.GetStream().Read(buf, 0, buf.Length); } catch { lidos = -2; }
+                    }
+                }
+                catch { }
+            });
+            aceita.Start();
+            Check(LanCheck.Probe("127.0.0.1", portaAberta, 2000), "porta aberta responde");
+            aceita.Join(4000);
+            Check(lidos == 0, "nenhum dado enviado ao aparelho (lidos " + lidos + ")");
+            aberto.Stop();
+            var fechado = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            fechado.Start();
+            int portaFechada = ((System.Net.IPEndPoint)fechado.LocalEndpoint).Port;
+            fechado.Stop();
+            Check(!LanCheck.Probe("127.0.0.1", portaFechada, 2000), "porta fechada não responde");
+            Check(!LanCheck.Probe("lixo", 80, 500), "endereço inválido não quebra");
+
+            // conversa com um painel simulado: a lista vem na consulta e o resultado volta em /api/app/checks
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            string recebido = null;
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 2; k++)
+                {
+                    var c = http.GetContext();
+                    string resp = "{\"ok\":true}";
+                    if (c.Request.Url.AbsolutePath == "/api/app/wake")
+                        resp = "{\"ok\":true,\"wake\":[],\"exitUntil\":null,\"messages\":[],\"checks\":[{\"id\":7,\"ip\":\"192.168.0.50\",\"port\":9100}]}";
+                    else using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) recebido = c.Request.Url.AbsolutePath + " " + sr.ReadToEnd();
+                    var b = System.Text.Encoding.UTF8.GetBytes(resp);
+                    c.Response.ContentType = "application/json";
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            var aTestar = PanelApi.PollWake("http://127.0.0.1:" + porta, "100.64.0.5");
+            Check(aTestar.Checks.Count == 1 && aTestar.Checks[0].Id == 7 && aTestar.Checks[0].Port == 9100, "consulta ao painel traz o que testar");
+            PanelApi.ReportChecks("http://127.0.0.1:" + porta + "/", "100.64.0.5", new List<LanCheckResult> { new LanCheckResult { Id = 7, Ok = false } });
+            Check(recebido == "/api/app/checks {\"ip\":\"100.64.0.5\",\"results\":[{\"id\":7,\"ok\":false}]}", "resultado chega ao painel: " + recebido);
+            t.Join(2000);
+            http.Stop();
+        }
+
+        // ---------- teste de velocidade (1.14.0) ----------
+        {
+            Check(SpeedTest.Mbps(25000000, 2.0) == 100.0 && SpeedTest.Mbps(1250000, 1.0) == 10.0, "Mbps: bytes x 8 / segundos");
+            Check(SpeedTest.Mbps(0, 1) == -1 && SpeedTest.Mbps(100, 0) == -1, "sem dados ou sem tempo: sem medida");
+            Check(Json.Bool(Json.Parse("{\"speedTest\":true}"), "speedTest") && !Json.Bool(Json.Parse("{\"ok\":true}"), "speedTest"), "pedido de teste na consulta (painel antigo: sem pedido)");
+            // servidor de teste simulado: download de 2 MB e upload; o resultado vai para /api/app/speed
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            long subiu = 0; string relatado = null;
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    var c = http.GetContext();
+                    byte[] b;
+                    if (c.Request.Url.AbsolutePath == "/down") b = new byte[2000000];
+                    else if (c.Request.Url.AbsolutePath == "/up") { var buf = new byte[65536]; int n; while ((n = c.Request.InputStream.Read(buf, 0, buf.Length)) > 0) subiu += n; b = new byte[0]; }
+                    else { using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) relatado = sr.ReadToEnd(); b = System.Text.Encoding.UTF8.GetBytes("{\"ok\":true}"); }
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            var vel = SpeedTest.Run("http://127.0.0.1:" + porta + "/down", "http://127.0.0.1:" + porta + "/up");
+            Check(vel.DownMbps > 0 && vel.UpMbps > 0, "mediu download e upload: " + vel.DownMbps + " / " + vel.UpMbps);
+            Check(subiu == SpeedTest.UpBytes, "enviou os 10 MB: " + subiu);
+            PanelApi.ReportSpeed("http://127.0.0.1:" + porta, "100.64.0.5", new SpeedResult { DownMbps = 95.4, UpMbps = -1 });
+            Check(relatado == "{\"ip\":\"100.64.0.5\",\"down\":95.4}", "resultado chega ao painel sem o que não mediu: " + relatado);
+            t.Join(3000);
+            http.Stop();
+            Check(SpeedTest.Download("http://127.0.0.1:1/nada", 1000, 2000) == -1, "servidor fora do ar: sem medida, sem erro");
+        }
+
+        // ---------- reiniciar pelo painel (1.15.0) ----------
+        {
+            var ro = Reboot.Parse(Json.Parse("{\"reboot\":{\"id\":12,\"by\":\"tec\",\"seconds\":300,\"canPostpone\":true}}"));
+            Check(ro != null && ro.Id == 12 && ro.By == "tec" && ro.Seconds == 300 && ro.CanPostpone, "pedido de reinício lido da consulta");
+            Check(Reboot.Parse(Json.Parse("{\"reboot\":null}")) == null && Reboot.Parse(Json.Parse("{\"ok\":true}")) == null, "sem pedido (ou painel antigo): nada");
+            Check(Reboot.Parse(Json.Parse("{\"reboot\":{\"id\":1,\"seconds\":5}}")).Seconds == 300, "contagem curta demais vira 5 minutos");
+            Check(Reboot.Countdown(300) == "5:00" && Reboot.Countdown(59) == "0:59" && Reboot.Countdown(-3) == "0:00", "contagem m:ss");
+            Check(Reboot.Message(ro).Contains("(tec)") && Reboot.ShutdownArgs.StartsWith("/r /t 15"), "texto do aviso e reinício em 15 s");
+            Check(PanelApi.ParseWake(Json.Parse("{\"wake\":[]}")).Count == 0, "consulta sem nada continua funcionando");
+        }
+
+        // ---------- print da tela sob pedido (1.16.0) ----------
+        {
+            var so = Screenshot.Parse(Json.Parse("{\"screenshot\":{\"id\":5,\"by\":\"tec\",\"seconds\":60}}"));
+            Check(so != null && so.Id == 5 && so.By == "tec" && so.Seconds == 60, "pedido de print lido da consulta");
+            Check(Screenshot.Parse(Json.Parse("{\"screenshot\":null}")) == null && Screenshot.Parse(Json.Parse("{}")) == null, "sem pedido: nada");
+            Check(Screenshot.Fit(new System.Drawing.Size(3840, 1080), 1920) == new System.Drawing.Size(1920, 540) && Screenshot.Fit(new System.Drawing.Size(1366, 768), 1920) == new System.Drawing.Size(1366, 768), "reduz só o que passa de 1920 de largura, sem distorcer");
+            using (var bmp = new System.Drawing.Bitmap(2560, 1440))
+            {
+                using (var g = System.Drawing.Graphics.FromImage(bmp)) g.Clear(System.Drawing.Color.SteelBlue);
+                var jpg = Screenshot.Encode(bmp);
+                Check(jpg != null && jpg.Length > 100 && jpg.Length <= Screenshot.MaxBytes && jpg[0] == 0xFF && jpg[1] == 0xD8, "vira JPEG de até 3 MB");
+                using (var back = new System.Drawing.Bitmap(new MemoryStream(jpg))) Check(back.Width == 1920 && back.Height == 1080, "JPEG com 1920 x 1080");
+            }
+            Check(Screenshot.Question(so).Contains("(tec)") && Screenshot.Question(so).EndsWith("Enviar?"), "texto da pergunta");
+        }
+
+        // ---------- autorização da loja antes do acesso (1.17.0) ----------
+        {
+            var co = Consent.Parse(Json.Parse("{\"consent\":{\"id\":7,\"by\":\"tec\",\"kind\":\"rdp\",\"what\":\"pela Área de Trabalho Remota\",\"reason\":\"nota\\nfiscal\\u0007 travada\",\"seconds\":120}}"));
+            Check(co != null && co.Id == 7 && co.By == "tec" && co.Seconds == 120, "pedido de acesso lido da consulta");
+            Check(co.Reason == "nota fiscal travada", "motivo sem quebras nem caracteres de controle");
+            Check(Consent.Question(co) == "O suporte (tec) quer acessar este computador pela Área de Trabalho Remota. Permitir?", "texto da pergunta");
+            Check(Consent.ReasonLine(co) == "Motivo informado: nota fiscal travada", "linha do motivo");
+            Check(Consent.Parse(Json.Parse("{\"consent\":null}")) == null && Consent.Parse(Json.Parse("{}")) == null && Consent.Parse(Json.Parse("{\"consent\":{\"id\":0}}")) == null, "sem pedido: nada");
+            var semNada = Consent.Parse(Json.Parse("{\"consent\":{\"id\":8,\"seconds\":99999}}"));
+            Check(semNada.Seconds == 120 && Consent.Question(semNada) == "O suporte quer acessar este computador remotamente. Permitir?" && Consent.ReasonLine(semNada) == "", "painel sem detalhes: texto genérico e 2 minutos");
+            Check(Consent.Clean(new string('x', 500), Consent.MaxText).Length == 200, "texto longo cortado");
+            var pedidoApp = PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"wake\":[],\"consent\":{\"id\":9,\"by\":\"ana\"}}"));
+            Check(pedidoApp.Consent != null && pedidoApp.Consent.Id == 9, "consulta do painel traz o pedido de acesso");
+        }
+
+        // ---------- ações rápidas (1.18.0) ----------
+        {
+            var qa = QuickActions.Parse(Json.Parse("{\"action\":{\"id\":3,\"action\":\"servico\",\"service\":\"NCAServicoPDV\",\"by\":\"tec\",\"services\":[\"NCAServicoPDV\",\"MSSQL$NCA\",\"ncaservicopdv\",\"x & calc\",\"-Force\"]}}"));
+            Check(qa != null && qa.Id == 3 && qa.Action == "servico" && qa.Service == "NCAServicoPDV" && qa.By == "tec", "ação rápida lida da consulta");
+            Check(qa.Services.Count == 2 && qa.Services[1] == "MSSQL$NCA", "lista de serviços só com nomes válidos e sem repetir");
+            Check(QuickActions.Parse(Json.Parse("{\"action\":{\"id\":4,\"action\":\"servico\",\"service\":\"a\\\"; Stop-Computer\"}}")) == null, "serviço com nome perigoso: pedido ignorado");
+            Check(QuickActions.Parse(Json.Parse("{\"action\":{\"id\":5,\"action\":\"formatar\"}}")) == null && QuickActions.Parse(Json.Parse("{\"action\":null}")) == null, "ação desconhecida ou sem pedido: nada");
+            var fila = QuickActions.Parse(Json.Parse("{\"action\":{\"id\":6,\"action\":\"fila_impressao\",\"service\":\"ignorado\"}}"));
+            Check(fila != null && fila.Service == "" && QuickActions.RequestText(fila) == "acao=fila\r\n", "pedido da fila de impressão");
+            Check(QuickActions.RequestText(qa) == "acao=servico\r\nservico=NCAServicoPDV\r\n", "pedido do serviço");
+            var lista = QuickActions.ParseAllowed("NCAServicoPDV\r\n\r\nx & y\r\nMSSQL$NCA\r\n");
+            Check(lista.Count == 2, "lista preparada lida");
+            Check(QuickActions.NeedsPrepare(qa, false, lista), "sem a tarefa: precisa preparar");
+            Check(!QuickActions.NeedsPrepare(qa, true, new List<string> { "ncaservicopdv" }), "serviço já preparado (sem diferença de maiúsculas): faz direto");
+            Check(QuickActions.NeedsPrepare(qa, true, new List<string> { "OutroServico" }), "serviço novo na lista: prepara de novo");
+            Check(!QuickActions.NeedsPrepare(fila, true, new List<string>()), "fila de impressão não depende da lista");
+            var resOk = QuickActions.ParseResult("\uFEFFok serviço NCAServicoPDV reiniciado, Running\r\n");
+            Check(resOk.Status == "feito" && resOk.Detail == "serviço NCAServicoPDV reiniciado, Running", "resultado ok");
+            Check(QuickActions.ParseResult("erro Acesso negado").Status == "falhou" && QuickActions.ParseResult("sem_preparo fora da lista").Status == "sem_preparo"
+                && QuickActions.ParseResult("qualquer coisa").Status == "falhou", "resultados de erro");
+            Check(!QuickActions.Script.Contains("Invoke-Expression") && !QuickActions.Script.Contains("iex ") && QuickActions.Script.Contains("ReparsePoint")
+                && QuickActions.Script.Contains("$permitidos") && QuickActions.Script.Contains("'Spooler'"), "script fixo: não executa texto do pedido e ignora atalhos");
+            var xml = QuickActions.TaskXml(new DateTime(2026, 12, 21, 10, 0, 0));
+            Check(xml.Contains("<UserId>S-1-5-18</UserId>") && xml.Contains("<Interval>PT1M</Interval>") && xml.Contains("&quot;") && !xml.Contains("-File \""), "tarefa como SYSTEM a cada minuto, com aspas escapadas");
+            Check(QuickActions.TaskArguments().StartsWith("/c if exist \"") && QuickActions.TaskArguments().Contains("pedido-*.txt"), "PowerShell só abre quando há pedido");
+            Check(QuickActions.Question(qa).Contains("(tec)") && QuickActions.Question(qa).EndsWith("Preparar agora?"), "texto da pergunta do preparo");
+            var pedido = PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"action\":{\"id\":9,\"action\":\"fila_impressao\"}}"));
+            Check(pedido.Action != null && pedido.Action.Id == 9, "consulta do painel traz a ação rápida");
+        }
+
+        // ---------- navegar pela internet de uma loja ----------
+        {
+            var ate = ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"wake\":[],\"exitUntil\":\"2026-12-18T16:00:00Z\"}"));
+            Check(ate.HasValue && ate.Value == new DateTime(2026, 12, 18, 16, 0, 0, DateTimeKind.Utc) && ate.Value.Kind == DateTimeKind.Utc, "fim da liberação lido em UTC");
+            Check(!ExitNode.ParseUntil(Json.Parse("{\"ok\":true,\"exitUntil\":null}")).HasValue && !ExitNode.ParseUntil(Json.Parse("{\"ok\":true}")).HasValue
+                && !ExitNode.ParseUntil(null).HasValue && !ExitNode.ParseUntil(Json.Parse("{\"exitUntil\":\"lixo\"}")).HasValue, "sem liberação (painel antigo, nulo ou lixo)");
+            var agora = new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+            Check(ExitNode.Decide(ate, agora, false) == ExitNode.StoreAction.Advertise, "liberado e sem anunciar: anuncia");
+            Check(ExitNode.Decide(ate, agora, true) == ExitNode.StoreAction.None, "liberado e anunciando: nada");
+            Check(ExitNode.Decide(ate, ate.Value, true) == ExitNode.StoreAction.Stop, "chegou a hora: para, mesmo sem o painel responder");
+            Check(ExitNode.Decide(null, agora, true) == ExitNode.StoreAction.Stop, "desligado no painel: para");
+            Check(ExitNode.Decide(null, agora, false) == ExitNode.StoreAction.None, "nunca liberado: nada");
+            Check(ExitNode.StoreLabel(ate.Value).StartsWith("O suporte pode usar a internet desta máquina até ") && ExitNode.StoreLabel(ate.Value).EndsWith(ate.Value.ToLocalTime().ToString("HH:mm")), "texto da bandeja com a hora local");
+
+            Func<string, Status> stDe = (peers) => TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"Self\":{\"HostName\":\"tec\",\"DNSName\":\"tec.rgc.\",\"TailscaleIPs\":[\"100.64.0.9\"],\"UserID\":1},\"Peer\":{" + peers + "}}");
+            const string caixa = "\"k1\":{\"ID\":\"n1\",\"HostName\":\"caixa\",\"DNSName\":\"caixa.rgc.\",\"TailscaleIPs\":[\"100.64.0.2\"],\"Online\":true,\"ExitNodeOption\":true,\"PrimaryRoutes\":[\"0.0.0.0/0\",\"::/0\"]}";
+            const string pdv = "\"k2\":{\"ID\":\"n2\",\"HostName\":\"pdv\",\"DNSName\":\"pdv.rgc.\",\"TailscaleIPs\":[\"100.64.0.3\"],\"Online\":false,\"ExitNodeOption\":true}";
+            const string serv = "\"k3\":{\"ID\":\"n3\",\"HostName\":\"serv\",\"DNSName\":\"serv.rgc.\",\"TailscaleIPs\":[\"100.64.0.4\"],\"Online\":true}";
+            var s1 = stDe(caixa + "," + pdv + "," + serv);
+            var op = ExitNode.Options(s1);
+            Check(op.Count == 1 && op[0].Name == "caixa", "menu do suporte: só quem oferece saída e está ligado");
+            Check(s1.Peers.First(p => p.Name == "caixa").Routes.Count == 0, "a saída não aparece como sub-rede");
+            Check(ExitNode.Current(s1) == null && ExitNode.StaleSelection(s1) == null, "sem saída em uso: nada a limpar");
+            Check(ExitNode.Options(stDe("")).Count == 0, "loja: ninguém oferece saída, o menu some");
+
+            var usando = TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"ExitNodeStatus\":{\"ID\":\"n1\",\"Online\":true,\"TailscaleIPs\":[\"100.64.0.2/32\"]},\"Peer\":{" + caixa.Replace("\"ExitNodeOption\":true", "\"ExitNodeOption\":true,\"ExitNode\":true") + "}}");
+            Check(usando.ExitNodeId == "n1" && usando.ExitNodeIPv4 == "100.64.0.2", "saída em uso lida do status");
+            Check(ExitNode.Current(usando) != null && ExitNode.Current(usando).Name == "caixa" && ExitNode.StaleSelection(usando) == null, "usando e ainda liberada: continua");
+            var acabou = TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"ExitNodeStatus\":{\"ID\":\"n1\",\"Online\":true,\"TailscaleIPs\":[\"100.64.0.2/32\"]},\"Peer\":{" + caixa.Replace("\"ExitNodeOption\":true", "\"ExitNodeOption\":false,\"ExitNode\":true") + "}}");
+            Check(ExitNode.StaleSelection(acabou) == "caixa", "liberação acabou durante o uso: volta à própria internet");
+            var sumiu = TailscaleClient.ParseStatus("{\"BackendState\":\"Running\",\"ExitNodeStatus\":{\"ID\":\"n9\",\"TailscaleIPs\":[\"100.64.0.7/32\"]},\"Peer\":{}}");
+            Check(ExitNode.StaleSelection(sumiu) == "100.64.0.7", "a máquina de saída nem aparece mais: volta à própria internet");
+            var desligado = TailscaleClient.ParseStatus("{\"BackendState\":\"Stopped\",\"ExitNodeStatus\":{\"ID\":\"n9\"},\"Peer\":{}}");
+            Check(ExitNode.StaleSelection(desligado) == null, "VPN desligada: não mexe");
+        }
+
+        // ---------- CPU, memória e tempo ligado ----------
+        Check(Metrics.CpuPercent(new CpuSample(100, 1000, 500), new CpuSample(500, 1800, 700)) == 60, "CPU: 600 de 1000 ocupados = 60% (o kernel inclui o ocioso)");
+        Check(Metrics.CpuPercent(new CpuSample(0, 0, 0), new CpuSample(1000, 1000, 0)) == 0, "CPU parada = 0%");
+        Check(Metrics.CpuPercent(new CpuSample(5, 5, 5), new CpuSample(5, 5, 5)) == -1, "sem intervalo: sem medida");
+
+        // ---------- qualidade da conexão (1.13.0) ----------
+        var nc = NetQuality.ParseNetcheck("{\"UDP\":true,\"IPv4\":true,\"MappingVariesByDestIP\":false,\"PreferredDERP\":999,\"RegionLatency\":{\"999\":23456789,\"1\":150000000}}");
+        Check(nc != null && nc.Udp && !nc.HardNat && nc.DerpMs == 23, "netcheck: UDP, NAT e latência da região preferida em ms");
+        var ncRuim = NetQuality.ParseNetcheck("{\"UDP\":false,\"MappingVariesByDestIP\":true,\"PreferredDERP\":0}");
+        Check(ncRuim != null && !ncRuim.Udp && ncRuim.HardNat && ncRuim.DerpMs == -1, "netcheck sem região preferida: sem latência");
+        Check(NetQuality.ParseNetcheck("isto não é json") == null && NetQuality.ParseNetcheck("{}") == null, "saída estranha do netcheck: nada");
+        var stq = new Status();
+        stq.Peers.Add(new Peer { Online = true, Active = true, Direct = true });
+        stq.Peers.Add(new Peer { Online = true, Active = true, Direct = false, Relay = "sao" });
+        stq.Peers.Add(new Peer { Online = true, Active = false, Direct = false });
+        stq.Peers.Add(new Peer { Online = false, Active = true, Direct = true });
+        nc.CountPeers(stq);
+        Check(nc.DirectPeers == 1 && nc.RelayPeers == 1, "conta só as máquinas com tráfego agora");
+        var mq = new MachineMetrics { Cpu = 10, Net = nc };
+        var jq = Json.Serialize(mq.ToPayload());
+        Check(jq.Contains("\"net\":{") && jq.Contains("\"derpMs\":23") && jq.Contains("\"relay\":1"), "métricas levam a qualidade da conexão: " + jq);
+        Check(!Json.Serialize(new MachineMetrics { Cpu = 10 }.ToPayload()).Contains("net"), "sem netcheck nesta volta: sem o campo");
+        Check(Metrics.CpuPercent(new CpuSample(900, 900, 900), new CpuSample(100, 100, 100)) == -1, "contador voltou: sem medida");
+        var mt = new MachineMetrics { Cpu = 12, Mem = -1, UptimeS = 3600 }.ToPayload();
+        Check(mt.Count == 2 && (int)mt["cpu"] == 12 && (long)mt["uptime"] == 3600 && !mt.ContainsKey("mem"), "métricas: só o que foi medido vai ao painel");
+        CpuSample? prevCpu = null;
+        var lida = Metrics.Collect(ref prevCpu);
+        Check(lida.Cpu == -1, "primeira leitura não tem % (só o ponto de partida)");
+
+        // ---------- envio de arquivos pela VPN ----------
+        Check(FileTransfer.SafeName("..\\..\\Windows\\system32\\evil.dll") == "evil.dll", "nome: sem pastas (barra invertida)");
+        Check(FileTransfer.SafeName("../../etc/passwd") == "passwd", "nome: sem pastas (barra)");
+        Check(FileTransfer.SafeName("rel:at\"ó<rio>?.pdf") == "rel_at_ó_rio__.pdf", "nome: caracteres proibidos viram _");
+        Check(FileTransfer.SafeName("CON.txt") == "_CON.txt" && FileTransfer.SafeName("nul") == "_nul", "nome reservado do Windows");
+        Check(FileTransfer.SafeName("...") == "arquivo" && FileTransfer.SafeName("") == "arquivo" && FileTransfer.SafeName(null) == "arquivo", "nome vazio");
+        Check(FileTransfer.SafeName("nota. ") == "nota", "sem ponto ou espaço no fim");
+        var longo = FileTransfer.SafeName(new string('a', 300) + ".xlsx");
+        Check(longo.Length == 120 && longo.EndsWith(".xlsx"), "nome longo cortado, extensão mantida");
+        Check(FileTransfer.SafeName("a\u0001b.txt") == "a_b.txt", "caractere de controle");
+
+        var pasta = Path.Combine(Path.GetTempPath(), "rgc-arq-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(pasta);
+        Check(FileTransfer.UniquePath(pasta, "x.txt") == Path.Combine(pasta, "x.txt"), "caminho livre");
+        File.WriteAllText(Path.Combine(pasta, "x.txt"), "1");
+        File.WriteAllText(Path.Combine(pasta, "x (2).txt"), "2");
+        Check(FileTransfer.UniquePath(pasta, "x.txt") == Path.Combine(pasta, "x (3).txt"), "não substitui: x (3).txt");
+
+        var hdr = new TransferHeader { Name = "nota.pdf", Size = 5000000000L, Sha256 = new string('a', 64), From = "SUPORTE-01" };
+        var linha = FileTransfer.BuildHeader(hdr);
+        var lido = FileTransfer.ParseHeader(linha.TrimEnd('\n'));
+        Check(linha.StartsWith("RGCF1 {") && linha.EndsWith("\n") && lido != null && lido.Name == "nota.pdf" && lido.Size == 5000000000L
+            && lido.From == "SUPORTE-01", "cabeçalho: ida e volta (tamanho acima de 2 GB)");
+        Check(FileTransfer.ParseHeader("GET / HTTP/1.1") == null && FileTransfer.ParseHeader(null) == null, "cabeçalho de outra coisa: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 {\"name\":\"a\",\"size\":1,\"sha256\":\"xyz\"}") == null, "SHA-256 inválido: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 {\"name\":\"\",\"size\":1,\"sha256\":\"" + new string('b', 64) + "\"}") == null, "sem nome: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 {\"name\":\"a\",\"size\":-1,\"sha256\":\"" + new string('b', 64) + "\"}") == null, "tamanho negativo: recusado");
+        Check(FileTransfer.ParseHeader("RGCF1 lixo") == null, "JSON quebrado: recusado");
+
+        // quem pode mandar: só máquina conhecida da VPN e de outra rede (suporte)
+        var stLoja = new Status { BackendState = "Running", SelfUserId = "5", SelfIPv4 = "100.64.0.3" };
+        stLoja.Peers.Add(new Peer { IPv4 = "100.64.0.9", UserId = "1", Name = "suporte01" });
+        stLoja.Peers.Add(new Peer { IPv4 = "100.64.0.4", UserId = "5", Name = "caixa02" });
+        Check(FileTransfer.CheckSender("100.64.0.9", stLoja) == null, "suporte (outra rede) pode mandar");
+        Check(FileTransfer.CheckSender("100.64.0.4", stLoja) != null, "máquina da mesma loja não pode");
+        Check(FileTransfer.CheckSender("192.168.0.50", stLoja) != null, "IP fora da VPN não pode");
+        Check(FileTransfer.CheckSender("100.64.0.77", stLoja) != null, "IP da VPN que não é uma máquina conhecida não pode");
+        Check(FileTransfer.CheckSender("100.64.0.9", new Status { BackendState = "Stopped", SelfUserId = "5" }) != null, "VPN desligada: ninguém");
+        var semMinhaRede = new Status { BackendState = "Running" };
+        semMinhaRede.Peers.Add(new Peer { IPv4 = "100.64.0.9", UserId = "1" });
+        Check(FileTransfer.CheckSender("100.64.0.9", semMinhaRede) != null, "sem saber a própria rede: ninguém");
+        var stReal = TailscaleClient.ParseStatus(json);
+        Check(stReal.SelfUserId == "5", "a rede desta máquina vem do status do Tailscale");
+        var fw = FileTransfer.FirewallScript("C:\\Users\\Ana\\AppData\\Local\\Programs\\RGConnect\\RGConnect.exe");
+        Check(fw.Contains("localport=41680") && fw.Contains("remoteip=100.64.0.0/10") && fw.Contains("dir=in") && fw.Contains("protocol=TCP")
+            && fw.Contains("program=\"C:\\Users\\Ana\\AppData\\Local\\Programs\\RGConnect\\RGConnect.exe\"") && fw.Contains("delete rule"),
+            "firewall: só a porta, só a faixa da VPN, só este programa, sem repetir a regra");
+
+        // envio de verdade, pela rede local da máquina de teste
+        var recebidos = Path.Combine(pasta, "recebidos");
+        var chegou = new List<string>();
+        var recusas = new List<string>();
+        Func<string, string> soLocal = ip => ip == "127.0.0.1" ? null : "não é uma máquina da VPN";
+        using (var rx = new FileReceiver(System.Net.IPAddress.Loopback, 0, recebidos, soLocal,
+            (h, caminho) => { lock (chegou) chegou.Add(h.From + "|" + caminho); }, (ip, why) => { lock (recusas) recusas.Add(why); }))
+        {
+            rx.Start();
+            var origem = Path.Combine(pasta, "relatório de vendas.xlsx");
+            var conteudo = new byte[300000];
+            new Random(7).NextBytes(conteudo);
+            File.WriteAllBytes(origem, conteudo);
+            long ultimo = 0;
+            var salvo = FileTransfer.Send("127.0.0.1", rx.Port, origem, "SUPORTE-01", (n, t) => ultimo = n);
+            var destino = Path.Combine(recebidos, salvo);
+            Check(salvo == "relatório de vendas.xlsx" && File.Exists(destino) && File.ReadAllBytes(destino).SequenceEqual(conteudo), "arquivo chega inteiro, com o nome");
+            Check(ultimo == conteudo.Length, "progresso chega ao total");
+            Thread.Sleep(200);
+            lock (chegou) Check(chegou.Count == 1 && chegou[0] == "SUPORTE-01|" + destino, "aviso de recebido com quem mandou");
+            var salvo2 = FileTransfer.Send("127.0.0.1", rx.Port, origem, "SUPORTE-01", null);
+            Check(salvo2 == "relatório de vendas (2).xlsx", "segundo envio não substitui o primeiro");
+            var vazio = Path.Combine(pasta, "vazio.txt");
+            File.WriteAllText(vazio, "");
+            Check(FileTransfer.Send("127.0.0.1", rx.Port, vazio, "x", null) == "vazio.txt", "arquivo vazio também vai");
+
+            // alguém que manda um conteúdo diferente do SHA-256 anunciado: nada fica gravado
+            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+            using (var ns = c.GetStream())
+            {
+                var h = FileTransfer.BuildHeader(new TransferHeader { Name = "falso.exe", Size = 4, Sha256 = new string('0', 64), From = "x" });
+                var hb = System.Text.Encoding.UTF8.GetBytes(h);
+                ns.Write(hb, 0, hb.Length);
+                Check(FileTransfer.ReadLine(ns) == "OK", "aceita o cabeçalho");
+                ns.Write(new byte[] { 1, 2, 3, 4 }, 0, 4);
+                var resp = FileTransfer.ReadLine(ns);
+                Check(resp != null && resp.StartsWith("NO ") && resp.Contains("diferente"), "conteúdo diferente: recusado");
+            }
+            // conexão que cai no meio: nada fica gravado
+            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+            using (var ns = c.GetStream())
+            {
+                var hb = System.Text.Encoding.UTF8.GetBytes(FileTransfer.BuildHeader(new TransferHeader { Name = "pela-metade.bin", Size = 1000, Sha256 = new string('0', 64) }));
+                ns.Write(hb, 0, hb.Length);
+                FileTransfer.ReadLine(ns);
+                ns.Write(new byte[10], 0, 10);
+            }
+            // pedido que não é do RGConnect e arquivo grande demais
+            using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+            using (var ns = c.GetStream())
+            {
+                var hb = System.Text.Encoding.UTF8.GetBytes("GET / HTTP/1.1\r\n");
+                ns.Write(hb, 0, hb.Length);
+                var resp = FileTransfer.ReadLine(ns);
+                Check(resp != null && resp.StartsWith("NO "), "pedido de outra coisa: recusado");
+            }
+            // o recebedor responde antes de liberar a vaga da conexão anterior; se as duas vagas ainda estão ocupadas
+            // pelas conexões acima, espera um pouco e tenta de novo (senão o teste falha de vez em quando no CI)
+            string respGrande = null;
+            for (int tentativa = 0; tentativa < 20; tentativa++)
+            {
+                using (var c = new System.Net.Sockets.TcpClient("127.0.0.1", rx.Port))
+                using (var ns = c.GetStream())
+                {
+                    var hb = System.Text.Encoding.UTF8.GetBytes(FileTransfer.BuildHeader(new TransferHeader { Name = "g.iso", Size = FileTransfer.MaxBytes + 1, Sha256 = new string('0', 64) }));
+                    ns.Write(hb, 0, hb.Length);
+                    respGrande = FileTransfer.ReadLine(ns);
+                }
+                if (respGrande == null || !respGrande.Contains("já está recebendo")) break;
+                Thread.Sleep(100);
+            }
+            Check(respGrande != null && respGrande.Contains("4 GB"), "acima de 4 GB: recusado antes de receber");
+            Thread.Sleep(300);
+            var sobras = Directory.GetFiles(recebidos).Select(Path.GetFileName).OrderBy(x => x).ToList();
+            Check(string.Join(",", sobras) == "relatório de vendas (2).xlsx,relatório de vendas.xlsx,vazio.txt", "só os arquivos certos ficam na pasta (sem parciais): " + string.Join(",", sobras));
+        }
+        // quem não pode mandar é recusado antes de qualquer leitura
+        using (var rx = new FileReceiver(System.Net.IPAddress.Loopback, 0, Path.Combine(pasta, "r2"), ip => "só a equipe de suporte pode mandar arquivos para esta máquina", null, null))
+        {
+            rx.Start();
+            try { FileTransfer.Send("127.0.0.1", rx.Port, Path.Combine(pasta, "x.txt"), "caixa02", null); Check(false, "recusado deveria falhar"); }
+            catch (TransferException e) { Check(e.Message.Contains("só a equipe de suporte"), "quem não pode mandar recebe o motivo: " + e.Message); }
+            Check(!Directory.Exists(Path.Combine(pasta, "r2")) || Directory.GetFiles(Path.Combine(pasta, "r2")).Length == 0, "nada gravado para quem não pode");
+        }
+        // máquina que não escuta (app antigo ou recebimento desligado)
+        var livre = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        livre.Start();
+        var portaLivre = ((System.Net.IPEndPoint)livre.LocalEndpoint).Port;
+        livre.Stop();
+        try { FileTransfer.Send("127.0.0.1", portaLivre, Path.Combine(pasta, "x.txt"), "s", null); Check(false, "sem ninguém escutando deveria falhar"); }
+        catch (TransferException e) { Check(e.Message.Contains("1.7.0") && e.Message.Contains("Receber arquivos"), "sem ninguém escutando: diz o que conferir"); }
 
         Console.WriteLine(fails == 0 ? "TODOS OS TESTES PASSARAM" : fails + " FALHA(S)");
         return fails == 0 ? 0 : 1;

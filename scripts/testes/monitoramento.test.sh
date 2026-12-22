@@ -106,6 +106,9 @@ setenv BACKUP_HEARTBEAT_URL "$PING"
 reset_log
 ./scripts/backup.sh >/dev/null 2>&1; rc=$?
 check "$([[ $rc -eq 0 && "$(pings "$PING")" == "1" ]] && echo 0 || echo 1)" "backup local bem-sucedido avisa o monitoramento"
+estado="$(cat data/panel/backup-status.json 2>/dev/null)"
+check "$(python3 -c 'import json,sys,time; j=json.loads(sys.argv[1]); assert abs(j["local"]-time.time())<120 and j["externo"]=="desligado" and j["externoEm"]==0' "$estado" 2>/dev/null && echo 0 || echo 1)" "backup conta ao painel quando foi (sem cópia externa)"
+check "$([[ "$(stat -c %a data/panel/backup-status.json)" == "644" ]] && ! ls data/panel/.backup-status.* >/dev/null 2>&1 && echo 0 || echo 1)" "estado do backup legível pelo painel e sem arquivo temporário sobrando"
 
 # envio externo configurado mas inacessível: o backup local existe (exit 0), mas NÃO avisa 'tudo bem'; avisa a falha
 age-keygen -o "$W/chave.txt" 2>/dev/null; RECIP="$(age-keygen -y "$W/chave.txt")"
@@ -116,6 +119,8 @@ reset_log
 ./scripts/backup.sh >/dev/null 2>&1; rc=$?
 check "$([[ $rc -eq 0 ]] && echo 0 || echo 1)" "envio externo falhou: o backup local não derruba quem chamou (atualizar.sh)"
 check "$([[ "$(pings "$PING")" == "0" && "$(pings "$FAILPING")" == "1" ]] && echo 0 || echo 1)" "envio externo falhou: não avisa 'tudo bem' e avisa a falha"
+check "$(grep -q '"externo":"falhou"' data/panel/backup-status.json && echo 0 || echo 1)" "envio externo falhou: o painel fica sabendo"
+check "$(grep -q "$SEGREDO" data/panel/backup-status.json && echo 1 || echo 0)" "estado do backup não leva segredo"
 
 # ======================================= monitor-configurar.sh ======================================================
 echo "-- monitor-configurar"

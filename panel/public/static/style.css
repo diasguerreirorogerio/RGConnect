@@ -9,6 +9,7 @@
   --ok: #1a7f37;
   --off: #8c959f;
   --danger: #cf222e;
+  --warn: #9a6700;
   --warn-bg: #fff8c5;
   --radius: 10px;
   --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
@@ -16,7 +17,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f141b; --card: #171d26; --text: #e6edf3; --muted: #9aa6b2; --line: #2a3340;
-    --brand: #4c8dff; --brand-dark: #3a78e8; --ok: #3fb950; --off: #6e7681; --danger: #f85149; --warn-bg: #3b3000;
+    --brand: #4c8dff; --brand-dark: #3a78e8; --ok: #3fb950; --off: #6e7681; --danger: #f85149; --warn-bg: #3b3000; --warn: #d29922;
   }
 }
 * { box-sizing: border-box; }
@@ -89,6 +90,8 @@ pre {
 .badge { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); white-space: nowrap; }
 .badge.support { border-color: var(--brand); color: var(--brand); }
 .badge.warn { background: var(--warn-bg); border-color: #bf8700; }
+.badge.ok { border-color: var(--ok); color: var(--ok); }
+.badge.bad { border-color: var(--danger); color: var(--danger); font-weight: 600; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -155,3 +158,43 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
   dialog[open] button, dialog[open] form, dialog[open] .actions, dialog[open] .notice { display: none !important; }
   dialog[open]::backdrop { display: none; }
 }
+
+/* navegar pela internet de uma loja */
+.warn-text { background: var(--warn-bg); border-left: 3px solid #bf8700; padding: 6px 10px; border-radius: 6px; }
+/* disponibilidade por loja */
+.av-ok { color: var(--ok); font-weight: 600; }
+.av-warn { color: var(--warn); font-weight: 600; }
+.av-bad { color: var(--danger); font-weight: 600; }
+/* prévia do resumo semanal */
+.weekly-text { white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: inherit; font-size: 13px; }
+/* anotação da equipe na lista de máquinas */
+.machine-note { white-space: pre-wrap; word-break: break-word; margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--brand);
+  background: rgba(127, 127, 127, 0.08); border-radius: 4px; max-width: 420px; }
+/* pedido de ajuda da loja */
+.help-text { white-space: pre-wrap; word-break: break-word; margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--warn);
+  background: rgba(127, 127, 127, 0.08); border-radius: 4px; }
+
+/* relatório mensal por loja (/relatorio): na impressão, só o conteúdo */
+.report { max-width: 960px; margin: 0 auto; padding: 16px; }
+.report h1 { margin-bottom: 4px; }
+.report h2 { margin-top: 24px; }
+@media print {
+  body.report-page .no-print { display: none !important; }
+  body.report-page .report { max-width: none; padding: 0; }
+  body.report-page .table-wrap { overflow: visible; }
+  body.report-page tr { break-inside: avoid; }
+}
+
+/* qualidade da conexão: mini gráfico de latência (verde = direto, laranja = pelo relé) */
+.q-spark { width: 220px; height: 36px; display: block; }
+.q-spark .line { fill: none; stroke: var(--muted, #6b7280); stroke-width: 1; }
+.q-spark .pt { fill: #16a34a; }
+.q-spark .pt.relay { fill: #ea580c; }
+.q-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #16a34a; vertical-align: middle; }
+.q-dot.relay { background: #ea580c; }
+.gv-screen { margin-top: 12px; overflow: hidden; background: #000; border-radius: 6px; min-height: 120px; }
+.chat-hist { max-height: 340px; overflow-y: auto; border: 1px solid var(--border, #d0d7de); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+.chat-msg { margin: 6px 0; padding: 6px 8px; border-radius: 6px; max-width: 85%; }
+.chat-msg.loja { background: rgba(127, 127, 127, 0.12); }
+.chat-msg.suporte { background: rgba(31, 111, 235, 0.12); margin-left: auto; }

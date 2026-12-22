@@ -14,7 +14,7 @@ import path from 'node:path';
 import { createHeadscale } from '../../src/headscale.js';
 import { createService } from '../../src/service.js';
 import { openDb } from '../../src/db.js';
-import { buildPolicy, policyToString } from '../../src/policy.js';
+import { buildPolicy, policyToString, normalizePorts } from '../../src/policy.js';
 import { toVia } from '../../src/routes.js';
 
 const URL_ = process.env.HEADSCALE_URL;
@@ -120,6 +120,37 @@ describe('Headscale real', { skip }, () => {
     await hs.setPolicy(policy);
     const grants = JSON.parse(await hs.getPolicy()).grants;
     assert.deepEqual(grants.at(-1), { src: ['100.64.0.7', 'fd7a:115c:a1e0::7'], dst: [`${b.name}@`], ip: ['*'] });
+  });
+
+  test('política com regras por porta (números, faixas, tcp:/udp: e ping) é aceita e devolvida igual', async () => {
+    const a = await hs.createUser(name('it-prt-a'), 'A'); const b = await hs.createUser(name('it-prt-b'), 'B');
+    criados.push(a.id, b.id);
+    const policy = policyToString(buildPolicy(
+      [{ id: 40, name: a.name, is_support: 0, allowed_ports: normalizePorts('3389, 5432, tcp:8000-8010, udp:53') }, { id: 41, name: b.name, is_support: 0 }],
+      { [a.name]: ['192.168.40.0/24'] },
+      [{ from: b.name, to: a.name }],
+    ));
+    await hs.setPolicy(policy);
+    const grants = JSON.parse(await hs.getPolicy()).grants;
+    const ip = ['udp:53', '3389', '5432', 'tcp:8000-8010', 'icmp:*'];
+    assert.deepEqual(grants[0], { src: [`${a.name}@`], dst: [`${a.name}@`, '192.168.40.0/24'], ip });
+    assert.deepEqual(grants.at(-1), { src: [`${b.name}@`], dst: [`${a.name}@`, '192.168.40.0/24'], ip });
+  });
+
+  test('política com loja fora do horário (suporte sem "*", com autogroup:internet) é aceita e devolvida igual', async () => {
+    const a = await hs.createUser(name('it-hor-a'), 'A'); const b = await hs.createUser(name('it-hor-b'), 'B'); const sup = await hs.createUser(name('it-hor-s'), 'S');
+    criados.push(a.id, b.id, sup.id);
+    const policy = policyToString(buildPolicy(
+      [{ id: 50, name: a.name, is_support: 0 }, { id: 51, name: b.name, is_support: 0 }, { id: 52, name: sup.name, is_support: 1 }],
+      { [a.name]: ['192.168.50.0/24'], [b.name]: ['10.50.0.0/24'] },
+      [{ from: b.name, to: a.name }],
+      [a.name],
+    ));
+    await hs.setPolicy(policy);
+    const grants = JSON.parse(await hs.getPolicy()).grants;
+    const doSuporte = grants.filter((g) => g.src[0] === `${sup.name}@`)[1];
+    assert.deepEqual(doSuporte, { src: [`${sup.name}@`], dst: [`${b.name}@`, '10.50.0.0/24', `${sup.name}@`, 'autogroup:internet'], ip: ['*'] });
+    assert.ok(!grants.some((g) => g.src[0] === `${b.name}@` && g.dst.includes(`${a.name}@`)));
   });
 
   test('registro pelo celular (auth/register): corpo e erros reais do Headscale 0.29', async () => {

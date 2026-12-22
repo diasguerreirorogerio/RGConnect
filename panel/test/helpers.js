@@ -13,7 +13,7 @@ export async function startServer(envExtra = {}, extraOpts = {}) {
       HEADSCALE_URL: 'http://mock', HEADSCALE_API_KEY: 'x', LOGIN_SERVER: 'https://hs.x', PUBLIC_URL: 'http://vpn.x',
       ADMIN_USER: 'admin', ADMIN_PASSWORD: 'senha-muito-forte', SESSION_SECRET: 's', ...envExtra,
     },
-    db: openDb(dir), hs, ...extraOpts,
+    db: openDb(dir), hs, dataDir: dir, ...extraOpts,
   });
   const { app, svc } = parts;
   await svc.startupSync();
@@ -37,5 +37,5 @@ export async function startServer(envExtra = {}, extraOpts = {}) {
     return { status: res.status, data };
   };
   const login = () => req('POST', '/api/auth/login', { username: 'admin', password: 'senha-muito-forte' });
-  return { hs, req, base, login, dir, parts, close: () => server.close() };
+  return { hs, req, base, login, dir, parts, cookie: () => cookie, close: () => server.close() };
 }

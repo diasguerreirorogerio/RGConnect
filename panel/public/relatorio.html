@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Relatório mensal · RGConnect</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+</head>
+<body class="report-page">
+  <header class="top no-print">
+    <div class="logo">RG<span>Connect</span> <span class="muted small">relatório mensal</span></div>
+    <div class="toolbar">
+      <label for="rpMonth" class="small">Mês</label>
+      <select id="rpMonth"></select>
+      <button id="btnPrint" class="small">Imprimir ou salvar em PDF</button>
+      <a class="small" href="/admin">Voltar ao painel</a>
+    </div>
+  </header>
+  <div class="report">
+    <div id="rpError" class="error hidden"></div>
+    <div id="rpBody"></div>
+    <section id="rpEmail" class="card no-print hidden">
+      <h2>Enviar por e-mail ao cliente</h2>
+      <label for="reEmails">E-mails que recebem o relatório desta loja (separe por vírgula)</label>
+      <input id="reEmails" type="text" autocomplete="off" placeholder="gerente@loja.com.br, dono@loja.com.br">
+      <p class="muted small">Todo dia 1º, a partir das 8h (Brasília), o relatório do mês anterior vai sozinho para estes e-mails, na versão do
+        cliente (números, sem o texto dos pedidos de ajuda nem os nomes de quem acessou). Só administradores veem esta parte.</p>
+      <p id="reSmtp" class="muted small"></p>
+      <div id="reError" class="error hidden"></div>
+      <div id="reOk" class="small hidden"></div>
+      <div class="actions">
+        <button id="btnReSave" class="small secondary">Salvar e-mails</button>
+        <button id="btnReSend" class="small">Enviar este mês agora</button>
+      </div>
+    </section>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/relatorio.js"></script>
+</body>
+</html>

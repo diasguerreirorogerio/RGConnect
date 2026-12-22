@@ -36,8 +36,16 @@
     show($('#recoveryBanner'), false);
     show($('#need2faBanner'), false); $('#need2faBanner').style.display = 'none';
     show($('#btnSessions'), false);
+    show($('#btnAvail'), false);
+    show($('#btnHours'), false);
+    show($('#btnHelp'), false);
+    show($('#btnChats'), false);
+    show($('#btnScripts'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
+    show($('#btnMsgAll'), false);
+    show($('#btnGroups'), false);
+    show($('#btnRecordings'), false);
     $('#lUser').focus();
   }
 
@@ -104,28 +112,42 @@
       return;
     }
     show($('#btnSessions'), true);
+    show($('#btnAvail'), true);
+    show($('#btnHours'), me.role !== 'cliente');
+    show($('#btnHelp'), me.role !== 'cliente');
+    loadHelpCount();
+    show($('#btnChats'), me.role !== 'cliente');
+    show($('#btnScripts'), me.role !== 'cliente');
+    loadChatCount();
     show($('#btnUsers'), me.role === 'admin');
+    show($('#btnMsgAll'), me.role === 'admin');
+    show($('#btnGroups'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
     show($('#btnLogout'), true);
     show($('#btnAudit'), me.role === 'admin');
     show($('#btnMap'), me.role === 'admin');
+    await loadRemoteStatus();
+    await loadGroups();
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
-      show($('#btnTestNotify'), n.telegram && me.role === 'admin');
-      show($('#btnNotices'), n.telegram && me.role === 'admin');
+      const canais = [n.telegram && 'Telegram', n.whatsapp && 'WhatsApp', n.emailAlerts && 'e-mail'].filter(Boolean);
+      show($('#btnTestNotify'), canais.length > 0 && me.role === 'admin');
+      show($('#btnNotices'), canais.length > 0 && me.role === 'admin');
       markNoticeHealth(n.telegramHealth);
-      $('#nfNotify').disabled = !n.telegram;
-      $('#nfNotify').parentElement.title = n.telegram
-        ? `Avisa depois de ${n.offlineMinutes} minutos offline`
-        : 'Configure TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env para ativar';
+      $('#nfNotify').disabled = !canais.length;
+      $('#nfNotify').parentElement.title = canais.length
+        ? `Avisa pelo ${canais.join(' e ')} depois de ${n.offlineMinutes} minutos offline. Se todas as máquinas da rede caírem, chega um aviso só.`
+        : 'Configure o Telegram (TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID), o WhatsApp (WHATSAPP_PROVIDER etc.) ou o e-mail (SMTP_HOST e EMAIL_TO) no .env para ativar';
     } catch { /* ignora */ }
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadNetworks(true);
-        if (searching()) runSearch(); else if (current) loadMembers();
+        loadHelpCount();
+        loadChatCount();
+        if (searching()) runSearch(); else if (current) { loadMembers(); loadDevices(); }
       }
     }, 15000);
   }
@@ -139,10 +161,13 @@
       return;
     }
     const ul = $('#netList');
-    ul.innerHTML = networks.map((n) => `
+    renderGroupFilter();
+    const gf = $('#groupFilter').value;
+    const visible = gf ? networks.filter((n) => (n.groups || []).includes(gf)) : networks;
+    ul.innerHTML = visible.map((n) => `
       <li data-id="${n.id}" class="${current && current.id === n.id ? 'active' : ''}">
-        <span><b>${esc(n.displayName)}</b>${n.isSupport ? ' <span class="badge support">suporte</span>' : ''}<br>
-          <span class="muted small">${esc(n.name)}</span></span>
+        <span><b>${esc(n.displayName)}</b>${n.isSupport ? ' <span class="badge support">suporte</span>' : ''}${n.accessOpen === false ? ' <span class="badge warn" title="fora do horário de acesso">fechada</span>' : ''}<br>
+          <span class="muted small">${esc(n.name)}</span>${(n.groups || []).map((g) => ` <span class="badge" title="grupo">${esc(g)}</span>`).join('')}</span>
         <span>${n.pendingCount ? `<span class="badge support" title="pedidos de entrada">${n.pendingCount} pedido(s)</span> ` : ''}<span class="badge" title="online / total">${n.onlineCount}/${n.memberCount}</span></span>
       </li>`).join('');
     show($('#noNets'), networks.length === 0);
@@ -175,7 +200,7 @@
     $$('#netList li').forEach((li) => li.classList.toggle('active', current && Number(li.dataset.id) === current.id));
     if (searching()) { $('#search').value = ''; }
     updateDetailVisibility();
-    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); loadLinks(); }
+    if (current) { renderDetailHeader(); loadMembers(); loadInvites(); loadRequests(); loadLinks(); loadDevices(); }
   }
 
   function renderDetailHeader() {
@@ -186,12 +211,678 @@
     $('#dFlags').innerHTML = [
       current.joinEnabled ? '<span class="badge">aceitando novos membros</span>' : '<span class="badge">entrada fechada</span>',
       current.requireApproval ? '<span class="badge">entrada com aprovação</span>' : '',
-      current.notifyOffline ? '<span class="badge">avisa quando fica offline</span>' : '',
+      current.notifyOffline && !current.alertsPausedUntil ? `<span class="badge">avisa quando fica offline</span>
+        <button class="small secondary staff-only" data-pause title="Silencia os avisos desta loja por algumas horas (feriado, manutenção)">Pausar avisos</button>` : '',
+      current.alertsPausedUntil ? `<span class="badge warn" title="pedidos de ajuda e de entrada continuam avisando">avisos pausados até ${esc(fmtDate(current.alertsPausedUntil))}</span>
+        <button class="small secondary staff-only" data-resume>Retomar avisos</button>` : '',
+      (current.allowedPorts || []).length ? `<span class="badge" title="só estas portas chegam às máquinas da rede (o suporte alcança todas)">portas: ${esc(current.allowedPorts.join(', '))}</span>` : '',
       current.isSupport ? '<span class="badge support">rede de suporte: acessa todas as redes</span>' : '',
+      current.schedule ? `<span class="badge" title="fora deste horário (Brasília), ninguém de fora alcança esta loja">horário: ${esc(current.scheduleText)}</span>` : '',
+      current.schedule && current.openUntil ? `<span class="badge warn">aberta fora do horário até ${esc(fmtDate(current.openUntil))}</span>
+        <button class="small secondary admin-only" data-sched-close>Encerrar exceção</button>` : '',
+      current.schedule && !current.accessOpen ? `<span class="badge warn">fora do horário: ninguém de fora alcança</span>
+        <button class="small secondary admin-only" data-sched-open>Abrir fora do horário</button>` : '',
       `<span class="badge" title="usado no modo sem conflito (4via6)">site ID ${current.siteId}</span>`,
       current.subnetCount ? `<span class="badge">${current.subnetCount} sub-rede(s)</span>` : '',
     ].join(' ');
   }
+
+  // ---------- ver a tela pelo navegador (Guacamole no VPS) ----------
+  let remoteOn = false;
+  async function loadRemoteStatus() {
+    if (!me || me.role === 'cliente') { remoteOn = false; return; }
+    try {
+      const st = await api('GET', '/api/admin/remote-desktop');
+      remoteOn = !!st.enabled;
+      show($('#btnRecordings'), !!st.recording && me.role === 'admin');
+    } catch { remoteOn = false; }
+  }
+  // gravações da tela pelo navegador (só administrador)
+  const fmtBytes = (b) => (b >= 1048576 ? `${(b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  async function loadRecordings() {
+    showErr($('#recError'), null);
+    let r;
+    try { r = await api('GET', '/api/admin/recordings'); } catch (e) { if (!(await handleAuthError(e))) showErr($('#recError'), e); return; }
+    $('#recInfo').textContent = `As sessões abertas pelo botão Tela são gravadas (tela e mouse, sem as teclas) e guardadas por ${r.days} dia${r.days === 1 ? '' : 's'}. Assistir vai para o registro de atividades.`;
+    $('#recRows').innerHTML = r.rows.map((x) => {
+      const dur = x.available && x.endedAt ? Math.max(0, Date.parse(x.endedAt) - Date.parse(x.startedAt)) : null;
+      return `<tr><td class="small">${esc(fmtDate(x.startedAt))}</td><td><b>${esc(x.name)}</b><br><span class="muted small">${esc(x.network)}</span></td>
+        <td>${esc(x.actor)}</td><td class="small">${esc(x.reason)}</td>
+        <td class="small">${dur !== null ? `${esc(fmtOffline(dur))} · ${esc(fmtBytes(x.bytes))}` : x.deletedAt ? 'apagada (prazo)' : '<span class="muted">sem arquivo</span>'}</td>
+        <td>${x.available ? `<a class="small" href="/gravacao?id=${encodeURIComponent(x.id)}" target="_blank" rel="noopener">Assistir</a>` : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="6" class="muted">Nenhuma gravação ainda.</td></tr>';
+  }
+  $('#btnRecordings').addEventListener('click', () => { $('#dlgRecordings').showModal(); loadRecordings(); });
+  // w: aba aberta já no clique (o navegador bloqueia abas abertas depois de esperar a resposta)
+  async function openRemote(nodeId, body, w) {
+    try {
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(nodeId)}/remote`, body);
+      const abs = new URL(r.url, location.href).href;
+      if (w) { w.opener = null; w.location.href = abs; } else location.href = abs;
+    } catch (e) {
+      if (w) w.close();
+      if (!(await handleAuthError(e))) alert(e.message);
+    }
+  }
+
+  // ---------- anotações da equipe ----------
+  let lastMembers = [];
+  let noteNode = null;
+  function openNote(nodeId, name, member) {
+    noteNode = nodeId;
+    $('#ntName').textContent = name;
+    $('#ntText').value = (member && member.note) || '';
+    $('#ntInfo').textContent = member && member.note ? `Última alteração: ${member.noteBy || 'alguém da equipe'}, ${fmtAgo(member.noteAt)}.` : '';
+    showErr($('#noteError'), null);
+    $('#dlgNote').showModal();
+    $('#ntText').focus();
+  }
+  $('#noteForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('PUT', `/api/admin/members/${encodeURIComponent(noteNode)}/note`, { note: $('#ntText').value });
+      $('#dlgNote').close();
+      loadMembers();
+      if (searching()) runSearch();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#noteError'), e); }
+  });
+
+  // ---------- print da tela sob pedido ----------
+  let shotNode = null; let shotTimer = null;
+  const SHOT_STATUS = { pendente: 'esperando a loja', enviado: 'enviado', recusado: 'a loja recusou', sem_resposta: 'sem resposta da loja', vencido: 'a máquina não recebeu (app antigo ou desligada)' };
+  function showShot(r) {
+    const quem = r.windowsUser ? ` (usuário do Windows: ${r.windowsUser})` : '';
+    $('#shStatus').textContent = r.status === 'pendente'
+      ? (r.deliveredAt ? 'O pedido apareceu na tela da loja: esperando ela clicar em Enviar (até 1 minuto).' : 'Pedido feito: a máquina recebe em até 1 minuto.')
+      : `${SHOT_STATUS[r.status] || r.status}${quem}.`;
+    const ok = r.status === 'enviado' && r.hasImage;
+    show($('#shImgWrap'), ok);
+    if (ok) { $('#shImg').src = `/api/admin/screenshots/${r.id}/image`; $('#shImgLink').href = `/api/admin/screenshots/${r.id}/image`; }
+    return r.status !== 'pendente';
+  }
+  async function loadShots() {
+    try {
+      const list = await api('GET', `/api/admin/members/${encodeURIComponent(shotNode)}/screenshots`);
+      $('#shRows').innerHTML = list.map((x) => `<tr><td class="small">${esc(fmtDate(x.createdAt))}</td><td>${esc(x.by)}</td>
+        <td class="small">${esc(SHOT_STATUS[x.status] || x.status)}${x.windowsUser ? ` (${esc(x.windowsUser)})` : ''}</td>
+        <td>${x.hasImage ? `<a href="/api/admin/screenshots/${x.id}/image" target="_blank" rel="noopener">abrir</a>` : ''}</td></tr>`).join('')
+        || '<tr><td colspan="4" class="muted">Nenhum print ainda.</td></tr>';
+    } catch (e) { await handleAuthError(e); }
+  }
+  async function askShot() {
+    clearInterval(shotTimer);
+    showErr($('#shotError'), null);
+    show($('#shImgWrap'), false);
+    let r;
+    try { r = await api('POST', `/api/admin/members/${encodeURIComponent(shotNode)}/screenshot`); } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#shotError'), e);
+      loadShots();
+      return;
+    }
+    showShot(r);
+    const fim = Date.now() + 4 * 60e3;
+    shotTimer = setInterval(async () => {
+      if (!$('#dlgShot').open || Date.now() > fim) { clearInterval(shotTimer); return; }
+      try { if (showShot(await api('GET', `/api/admin/screenshots/${r.id}`))) { clearInterval(shotTimer); loadShots(); } } catch { /* tenta de novo */ }
+    }, 3000);
+    loadShots();
+  }
+  function openShot(nodeId, name) {
+    shotNode = nodeId;
+    $('#shName').textContent = name;
+    $('#shRows').innerHTML = '';
+    $('#dlgShot').showModal();
+    askShot();
+  }
+  $('#btnShotAgain').addEventListener('click', askShot);
+  $('#dlgShot').addEventListener('close', () => clearInterval(shotTimer));
+
+  // ---------- ações rápidas (fila de impressão e serviços cadastrados na rede) ----------
+  let qaNode = null;
+  let qaTimer = null;
+  const QA_STATUS = {
+    pendente: 'Esperando a máquina', feito: 'Feito', falhou: 'Falhou', vencido: 'A máquina não buscou (app antigo ou desligada)',
+    sem_resultado: 'A máquina não contou o resultado', sem_preparo: 'Falta preparar na loja',
+  };
+  const qaLine = (x) => `${QA_STATUS[x.status] || x.status}${x.detail ? `: ${x.detail}` : ''}`;
+  async function loadActions() {
+    try {
+      const r = await api('GET', `/api/admin/members/${encodeURIComponent(qaNode)}/actions`);
+      if (!$('#qaChoices').dataset.ready) {
+        const opts = [{ v: 'fila_impressao|', t: 'Limpar a fila de impressão (para o Spooler, apaga os trabalhos presos e liga de novo)' },
+          ...r.services.map((sv) => ({ v: `servico|${sv}`, t: `Reiniciar o serviço ${sv}` }))];
+        $('#qaChoices').innerHTML = opts.map((o, i) => `<label class="check"><input type="radio" name="qaPick" value="${esc(o.v)}"${i === 0 ? ' checked' : ''}> ${esc(o.t)}</label>`).join('')
+          + (r.services.length ? '' : '<p class="muted small">Nenhum serviço cadastrado nesta rede (o administrador cadastra na configuração da rede).</p>');
+        $('#qaChoices').dataset.ready = '1';
+      }
+      $('#qaRows').innerHTML = r.actions.map((x) => `<tr><td class="small">${esc(fmtDate(x.createdAt))}</td><td>${esc(x.label)}</td><td>${esc(x.by)}</td>
+        <td class="small">${esc(qaLine(x))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nenhuma ação ainda.</td></tr>';
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#actionsError'), e); }
+  }
+  function openActions(nodeId, name) {
+    qaNode = nodeId;
+    clearInterval(qaTimer);
+    $('#qaName').textContent = name;
+    $('#qaChoices').innerHTML = '';
+    delete $('#qaChoices').dataset.ready;
+    $('#qaStatus').textContent = '';
+    $('#qaRows').innerHTML = '';
+    $('#qaGo').disabled = false;
+    showErr($('#actionsError'), null);
+    $('#dlgActions').showModal();
+    loadActions();
+  }
+  $('#actionsForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const pick = document.querySelector('input[name="qaPick"]:checked');
+    if (!pick) return;
+    const [action, service] = pick.value.split('|');
+    const label = pick.parentElement.textContent.trim();
+    if (!confirm(`${label}\nna máquina "${$('#qaName').textContent}"?`)) return;
+    showErr($('#actionsError'), null);
+    let r;
+    try { r = await api('POST', `/api/admin/members/${encodeURIComponent(qaNode)}/action`, { action, ...(service ? { service } : {}) }); } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#actionsError'), e);
+      return;
+    }
+    $('#qaGo').disabled = true;
+    $('#qaStatus').textContent = 'Pedido enviado. A máquina busca na próxima consulta (até 1 minuto)...';
+    loadActions();
+    const fim = Date.now() + 5 * 60e3;
+    clearInterval(qaTimer);
+    qaTimer = setInterval(async () => {
+      if (!$('#dlgActions').open || Date.now() > fim) { clearInterval(qaTimer); $('#qaGo').disabled = false; return; }
+      try {
+        const x = await api('GET', `/api/admin/actions/${r.id}`);
+        if (x.status === 'pendente') {
+          $('#qaStatus').textContent = x.deliveredAt ? 'A máquina recebeu e está fazendo...' : 'Esperando a máquina buscar o pedido (até 1 minuto)...';
+          return;
+        }
+        clearInterval(qaTimer);
+        $('#qaGo').disabled = false;
+        $('#qaStatus').textContent = `${x.label}: ${qaLine(x)}.`;
+        loadActions();
+      } catch { /* tenta de novo */ }
+    }, 3000);
+  });
+  $('#dlgActions').addEventListener('close', () => clearInterval(qaTimer));
+
+  // ---------- reiniciar pelo painel ----------
+  let rebootNode = null;
+  function openReboot(nodeId, name) {
+    rebootNode = nodeId;
+    $('#rbName').textContent = name;
+    $('#rbNow').checked = true;
+    const d = new Date(Date.now() + 3600e3);
+    d.setMinutes(0, 0, 0);
+    const pad = (n) => String(n).padStart(2, '0');
+    $('#rbAt').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    showErr($('#rebootError'), null);
+    $('#dlgReboot').showModal();
+  }
+  $('#rbAt').addEventListener('focus', () => { $('#rbLater').checked = true; });
+  $('#rebootForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const body = $('#rbLater').checked ? { at: new Date($('#rbAt').value).toISOString() } : {};
+    try {
+      await api('POST', `/api/admin/members/${encodeURIComponent(rebootNode)}/reboot`, body);
+      $('#dlgReboot').close();
+      loadMembers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#rebootError'), e); }
+  });
+
+  // ---------- qualidade da conexão da loja ----------
+  function spark(samples, maxMs) {
+    const pts = samples.filter((p) => p.ms !== null);
+    if (pts.length < 2) return pts.length ? `<span class="small">${esc(pts[0].ms)} ms</span>` : '';
+    const t0 = Date.parse(samples[0].at); const t1 = Date.parse(samples[samples.length - 1].at) || t0 + 1;
+    const W = 220; const H = 36; const top = Math.max(maxMs, 1);
+    const xy = (p) => [((Date.parse(p.at) - t0) / Math.max(t1 - t0, 1)) * (W - 4) + 2, H - 2 - (Math.min(p.ms, top) / top) * (H - 4)];
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${xy(p).map((n) => n.toFixed(1)).join(' ')}`).join(' ');
+    const dots = pts.map((p) => { const [x, y] = xy(p); return `<circle class="pt${p.relay ? ' relay' : ''}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.6"></circle>`; }).join('');
+    return `<svg class="q-spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="latência no período"><path class="line" d="${path}"></path>${dots}</svg>`;
+  }
+  async function loadQuality() {
+    showErr($('#qError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/networks/${current.id}/quality?days=${encodeURIComponent($('#qDays').value)}`); } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#qError'), e);
+      return;
+    }
+    const maxMs = Math.max(50, ...r.machines.flatMap((m) => m.samples.map((p) => p.ms || 0)));
+    const ms = (v) => (v === null || v === undefined ? '' : `${v} ms`);
+    $('#qRows').innerHTML = r.machines.map((m) => `<tr>
+      <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>${m.udp === false ? '<br><span class="badge warn" title="A internet desta loja bloqueia UDP: tudo passa pelo relé da VPS">sem UDP</span>' : ''}${m.hardNat ? '<br><span class="badge" title="O roteador muda a porta a cada destino: conexão direta fica difícil">NAT difícil</span>' : ''}</td>
+      <td>${m.count ? spark(m.samples, maxMs) : '<span class="muted small">sem medição</span>'}</td>
+      <td class="small">${m.count ? `${esc(ms(m.medianMs))} / ${esc(ms(m.p95Ms))}` : ''}</td>
+      <td class="small">${m.relayPct === null ? '' : `${m.relayPct >= 50 ? '<span class="badge warn">' : ''}${esc(m.relayPct)}%${m.relayPct >= 50 ? '</span>' : ''}`}</td>
+      <td>${esc(m.drops)}</td>
+      <td class="small">${m.offlineMs === null ? 'sem medição' : esc(fmtOffline(m.offlineMs))}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="muted">Nenhuma máquina nesta rede.</td></tr>';
+    const num = (v) => (v === null || v === undefined ? '' : `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} Mbps`);
+    $('#qSpeedInfo').textContent = r.speedTest
+      ? 'Teste diário de madrugada ligado nesta rede (precisa de uma máquina com o app 1.14 ou mais novo ligada).'
+      : 'O teste diário está desligado nesta rede (ligue em Configurar). Dá para testar agora mesmo assim.';
+    $('#qSpeed').innerHTML = [...r.speed].reverse().map((x) => `<tr><td class="small">${esc(fmtDate(x.at))}</td><td>${esc(num(x.down))}</td><td>${esc(num(x.up))}</td><td class="small">${esc(x.name)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">Nenhum teste no período.</td></tr>';
+    renderInternet(r.internet || { machines: [], changes: [], internets: [] });
+  }
+  // internet da loja: endereço público atual de cada máquina, trocas do período e o nome de cada internet
+  const netName = (key, label) => (label ? `<b>${esc(label)}</b> <span class="muted small">${esc(key)}</span>` : `<code>${esc(key)}</code>`);
+  function renderInternet(it) {
+    $('#qNet').innerHTML = it.machines.map((m) => `<tr><td>${esc(m.name)}</td><td>${netName(m.key, m.label)}</td><td class="small">${esc(fmtDate(m.since))}</td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhuma máquina consultou o painel ainda (precisa de TRUST_PROXY no painel, atrás do Caddy).</td></tr>';
+    $('#qNetChanges').innerHTML = it.changes.map((c) => `<tr><td class="small">${esc(fmtDate(c.at))}</td><td>${esc(c.name)}</td><td>${netName(c.from, c.fromLabel)}</td><td>${netName(c.to, c.toLabel)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">Nenhuma troca de internet no período.</td></tr>';
+    $('#qLabels').innerHTML = it.internets.length ? `<p class="small" style="margin-bottom:4px"><b>Nomes das internets</b></p>${it.internets.map((x, i) => `<div class="row" style="align-items:center;margin-bottom:4px">
+      <code style="flex:1 1 220px">${esc(x.key)}</code>
+      <input data-ilabel="${i}" value="${esc(x.label)}" maxlength="30" placeholder="ex.: Fibra, 4G" style="flex:1 1 140px">
+      <button type="button" class="small secondary" data-isave="${i}" style="flex:0 0 auto">Salvar</button></div>`).join('')}` : '';
+    $('#qLabels').querySelectorAll('[data-isave]').forEach((b) => b.addEventListener('click', async () => {
+      const i = Number(b.dataset.isave);
+      try {
+        await api('PUT', `/api/admin/networks/${current.id}/internet-label`, { key: it.internets[i].key, label: $(`[data-ilabel="${i}"]`).value });
+        loadQuality();
+      } catch (e) { if (!(await handleAuthError(e))) showErr($('#qError'), e); }
+    }));
+  }
+  $('#btnSpeedNow').addEventListener('click', async () => {
+    try {
+      await api('POST', `/api/admin/networks/${current.id}/speed-test`);
+      $('#qSpeedInfo').textContent = 'Pedido enviado: a máquina escolhida da loja testa em até 1 minuto e o resultado aparece aqui (leva cerca de 1 minuto para medir). Atualize o período para ver.';
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#qError'), e); }
+  });
+  const fmtOffline = (msv) => {
+    const m = Math.round(msv / 60e3);
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} dias e ${h % 24} h`;
+  };
+  $('#btnQuality').addEventListener('click', () => {
+    if (!current) return;
+    $('#qName').textContent = current.displayName;
+    $('#qRows').innerHTML = '';
+    $('#dlgQuality').showModal();
+    loadQuality();
+  });
+  $('#qDays').addEventListener('change', loadQuality);
+
+  // ---------- Área de Trabalho Remota e tela pelo navegador: motivo do acesso e, se a loja exigir, o Permitir dela ----------
+  let rdpNode = null;
+  let rdpKind = 'rdp';
+  let rdpConsent = null;   // { id, ok } do pedido de autorização desta abertura
+  let rdpTimer = null;
+  const goText = () => (rdpKind === 'rdp' ? 'Baixar o arquivo .rdp' : 'Abrir a tela');
+  function resetConsent() {
+    clearTimeout(rdpTimer);
+    rdpTimer = null;
+    rdpConsent = null;
+    $('#rsText').disabled = false;
+    $('#rsWait').classList.add('hidden');
+    $('#rsSkip').classList.add('hidden');
+    $('#rsGo').textContent = goText();
+    $('#rsGo').disabled = false;
+  }
+  async function openReason(nodeId, name, kind = 'rdp') {
+    rdpNode = nodeId;
+    rdpKind = kind;
+    $('#rsWhat').textContent = kind === 'rdp' ? 'Área de Trabalho Remota' : 'Tela pelo navegador';
+    $('#rsName').textContent = name;
+    $('#rsText').value = '';
+    resetConsent();
+    showErr($('#reasonError'), null);
+    $('#dlgReason').showModal();
+    $('#rsText').focus();
+    try {
+      const r = await api('GET', '/api/admin/access-reasons');
+      $('#rsList').innerHTML = r.suggestions.map((x) => `<option value="${esc(x)}"></option>`).join('');
+      $('#rsText').required = !!r.required;
+      $('#rsText').placeholder = r.required ? 'Ex.: erro na emissão de nota no caixa 2' : 'Opcional';
+    } catch (e) { await handleAuthError(e); }
+  }
+  const motivoNow = () => $('#rsText').value.replace(/\s+/g, ' ').trim();
+  function proceed(w) {
+    const motivo = motivoNow();
+    const consent = rdpConsent && rdpConsent.ok ? rdpConsent.id : null;
+    if (rdpKind === 'tela') {
+      openRemote(rdpNode, { motivo, ...(consent ? { consent } : {}) }, w);
+    } else {
+      const q = new URLSearchParams();
+      if (motivo) q.set('motivo', motivo);
+      if (consent) q.set('consent', consent);
+      const a = document.createElement('a');
+      a.href = `/api/admin/members/${encodeURIComponent(rdpNode)}/rdp${q.toString() ? `?${q}` : ''}`;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    $('#dlgReason').close();
+  }
+  function consentReady(text) {
+    clearTimeout(rdpTimer);
+    rdpConsent.ok = true;
+    $('#rsWait').textContent = text;
+    $('#rsSkip').classList.add('hidden');
+    $('#rsGo').textContent = goText();
+    $('#rsGo').disabled = false;
+  }
+  async function waitConsent() {
+    if (!rdpConsent || !$('#dlgReason').open) return;
+    try {
+      const c = await api('GET', `/api/admin/consents/${rdpConsent.id}`);
+      if (c.status === 'permitido') {
+        consentReady(`A loja permitiu${c.windowsUser ? ` (usuário ${c.windowsUser})` : ''}. Clique em "${goText()}" nos próximos 10 minutos.`);
+        return;
+      }
+      if (c.status === 'negado' || c.status === 'sem_resposta' || c.status === 'cancelado') {
+        const msg = c.status === 'negado' ? 'A loja não permitiu o acesso.'
+          : c.status === 'sem_resposta' ? 'A loja não respondeu em 2 minutos (ou a máquina está sem o app 1.17).' : 'O pedido foi cancelado.';
+        resetConsent();
+        if (me && me.role === 'admin') $('#rsSkip').classList.remove('hidden');
+        showErr($('#reasonError'), new Error(`${msg} Você pode pedir de novo.`));
+        return;
+      }
+      $('#rsWait').textContent = c.deliveredAt
+        ? 'A pergunta já apareceu na tela da loja. Esperando o Permitir (até 2 minutos)...'
+        : 'Esperando a máquina receber o pedido (até 1 minuto)...';
+    } catch (e) {
+      if (await handleAuthError(e)) return;
+    }
+    rdpTimer = setTimeout(waitConsent, 3000);
+  }
+  $('#reasonForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const motivo = motivoNow();
+    if (rdpConsent && rdpConsent.ok) { proceed(rdpKind === 'tela' ? window.open('', '_blank') : null); return; }
+    if (rdpConsent) return;   // esperando a loja
+    if ($('#rsText').required && motivo.length < 3) { showErr($('#reasonError'), new Error('Escreva o motivo do acesso (pelo menos 3 letras).')); return; }
+    showErr($('#reasonError'), null);
+    if (!me || me.role === 'cliente') { proceed(null); return; }
+    const w = rdpKind === 'tela' ? window.open('', '_blank') : null;
+    try {
+      $('#rsGo').disabled = true;
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(rdpNode)}/consent`, { kind: rdpKind, motivo });
+      if (!r.required) { proceed(w); return; }
+      if (w) w.close();
+      rdpConsent = { id: r.id, ok: false };
+      $('#rsText').disabled = true;
+      $('#rsGo').textContent = 'Esperando a loja...';
+      $('#rsWait').textContent = 'Esta loja pede autorização. Esperando a máquina receber o pedido (até 1 minuto)...';
+      $('#rsWait').classList.remove('hidden');
+      if (me.role === 'admin') $('#rsSkip').classList.remove('hidden');
+      rdpTimer = setTimeout(waitConsent, 3000);
+    } catch (e) {
+      if (w) w.close();
+      $('#rsGo').disabled = false;
+      if (!(await handleAuthError(e))) showErr($('#reasonError'), e);
+    }
+  });
+  $('#rsSkip').addEventListener('click', async () => {
+    const motivo = motivoNow();
+    if (motivo.length < 3) { showErr($('#reasonError'), new Error('Escreva o motivo do acesso (pelo menos 3 letras).')); return; }
+    const skipReason = prompt('Emergência: por que abrir sem o Permitir da loja?\nVai para o registro de atividades e para o Telegram/WhatsApp.');
+    if (skipReason === null) return;
+    try {
+      const r = await api('POST', `/api/admin/members/${encodeURIComponent(rdpNode)}/consent/skip`, { kind: rdpKind, motivo, skipReason });
+      rdpConsent = { id: r.id, ok: false };
+      $('#rsText').disabled = true;
+      $('#rsWait').classList.remove('hidden');
+      showErr($('#reasonError'), null);
+      consentReady(`Autorização pulada (registrada). Clique em "${goText()}" nos próximos 10 minutos.`);
+    } catch (e) {
+      if (!(await handleAuthError(e))) showErr($('#reasonError'), e);
+    }
+  });
+  $('#dlgReason').addEventListener('close', () => { clearTimeout(rdpTimer); rdpTimer = null; rdpConsent = null; });
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-rdp]');
+    if (!b) return;
+    ev.preventDefault();
+    openReason(b.dataset.rdp, b.dataset.name);
+  });
+
+  // ---------- mensagem para a tela da máquina ----------
+  let msgNode = null;
+  // para quem vai: 'node' (uma máquina), 'net' (todas as máquinas da rede aberta) ou 'all' (todas as lojas, só administrador)
+  let msgScope = 'node';
+  async function openMsg(nodeId, name) {
+    msgNode = nodeId;
+    msgScope = 'node';
+    $('#msgName').textContent = name;
+    $('#msgText').value = '';
+    $('#msgHist').innerHTML = '';
+    showErr($('#msgError'), null);
+    $('#dlgMsg').showModal();
+    $('#msgText').focus();
+    loadMsgHist();
+  }
+  let msgGroup = null;
+  function openBulkMsg(scope, group) {
+    if (scope === 'net' && !current) return;
+    msgScope = scope;
+    msgNode = null;
+    msgGroup = group || null;
+    $('#msgName').textContent = scope === 'net' ? `todas as máquinas de ${current.displayName}`
+      : scope === 'group' ? `todas as máquinas do grupo ${group.name}` : 'todas as máquinas de todas as lojas';
+    $('#msgText').value = '';
+    $('#msgHist').innerHTML = `<p class="muted">${scope === 'net' ? 'Cada máquina desta rede recebe a mesma mensagem.'
+      : scope === 'group' ? `Cada máquina das ${group.networks.length} lojas do grupo recebe a mesma mensagem.`
+        : 'Cada máquina de todas as lojas recebe a mesma mensagem (a rede de suporte fica de fora).'} As que estão desligadas recebem ao ligar, em até 24 horas.</p>`;
+    showErr($('#msgError'), null);
+    $('#dlgMsg').showModal();
+    $('#msgText').focus();
+  }
+  $('#btnMsgNet').addEventListener('click', () => openBulkMsg('net'));
+  $('#btnMsgAll').addEventListener('click', () => openBulkMsg('all'));
+
+  // ---------- grupos de lojas ----------
+  let groupList = [];
+  let grpEditing = null;   // id do grupo em edição (null = novo)
+  async function loadGroups() {
+    if (!me || me.role === 'cliente') { groupList = []; return; }
+    try { groupList = await api('GET', '/api/admin/groups'); } catch { groupList = []; }
+  }
+  function renderGroupFilter() {
+    const sel = $('#groupFilter');
+    const was = sel.value;
+    const names = groupList.map((g) => g.name);
+    sel.innerHTML = '<option value="">Todos os grupos</option>' + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    sel.value = names.includes(was) ? was : '';
+    show(sel, names.length > 0);
+  }
+  $('#groupFilter').addEventListener('change', () => loadNetworks(true));
+  function grpForm(g) {
+    grpEditing = g ? g.id : null;
+    $('#grpFormTitle').textContent = g ? `Editar ${g.name}` : 'Novo grupo';
+    $('#grpName').value = g ? g.name : '';
+    $('#grpNets').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<label class="check"><input type="checkbox" value="${n.id}"
+      ${g && g.networks.includes(n.id) ? 'checked' : ''}> ${esc(n.displayName)}</label>`).join('') || '<span class="muted small">Nenhuma loja ainda.</span>';
+    show($('#grpNew'), !!g);
+    showErr($('#grpError'), null);
+  }
+  function renderGroups() {
+    $('#grpRows').innerHTML = groupList.map((g) => `<tr><td><b>${esc(g.name)}</b></td>
+      <td class="small">${esc(g.networkNames.map((nm) => (networks.find((n) => n.name === nm) || {}).displayName || nm).join(', ')) || '<span class="muted">nenhuma</span>'}</td>
+      <td><div class="actions" style="margin:0">
+        <button type="button" class="small secondary" data-gedit="${g.id}">Editar</button>
+        <button type="button" class="small secondary" data-gmsg="${g.id}">Mensagem</button>
+        <button type="button" class="small secondary" data-gpause="${g.id}">Pausar avisos</button>
+        <button type="button" class="small secondary" data-gresume="${g.id}">Retomar avisos</button>
+        <button type="button" class="small danger" data-gdel="${g.id}">Excluir</button></div></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhum grupo ainda. Crie o primeiro abaixo.</td></tr>';
+  }
+  $('#btnGroups').addEventListener('click', async () => {
+    await loadGroups();
+    renderGroups();
+    grpForm(null);
+    $('#dlgGroups').showModal();
+  });
+  $('#grpNew').addEventListener('click', () => grpForm(null));
+  $('#grpSave').addEventListener('click', async () => {
+    const body = { name: $('#grpName').value, networks: $$('#grpNets input:checked').map((i) => Number(i.value)) };
+    try {
+      if (grpEditing) await api('PUT', `/api/admin/groups/${grpEditing}`, body);
+      else await api('POST', '/api/admin/groups', body);
+      await loadGroups();
+      renderGroups();
+      grpForm(null);
+      loadNetworks(true);
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#grpError'), e); }
+  });
+  $('#grpRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const g = groupList.find((x) => String(x.id) === (b.dataset.gedit || b.dataset.gmsg || b.dataset.gpause || b.dataset.gresume || b.dataset.gdel));
+    if (!g) return;
+    try {
+      if (b.dataset.gedit) grpForm(g);
+      else if (b.dataset.gmsg) { $('#dlgGroups').close(); openBulkMsg('group', g); }
+      else if (b.dataset.gpause) {
+        const h = prompt(`Pausar os avisos das ${g.networks.length} lojas do grupo "${g.name}" por quantas horas? (1 a 168)\nPedidos de ajuda e de entrada continuam avisando.`, '24');
+        if (h === null) return;
+        await api('POST', `/api/admin/groups/${g.id}/pause`, { hours: Number(h) });
+        loadNetworks(true);
+      } else if (b.dataset.gresume) {
+        await api('DELETE', `/api/admin/groups/${g.id}/pause`);
+        loadNetworks(true);
+      } else if (b.dataset.gdel) {
+        if (!confirm(`Excluir o grupo "${g.name}"? As lojas continuam como estão.`)) return;
+        await api('DELETE', `/api/admin/groups/${g.id}`);
+        await loadGroups();
+        renderGroups();
+        grpForm(null);
+        loadNetworks(true);
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#grpError'), e); }
+  });
+  async function loadMsgHist() {
+    try {
+      const list = await api('GET', `/api/admin/members/${encodeURIComponent(msgNode)}/messages`);
+      $('#msgHist').innerHTML = list.length ? `<p class="muted">Últimas mensagens:</p><ul>${list.map((m) => `<li>${esc(m.text)}
+        <span class="muted">(${esc(m.by)}, ${esc(fmtAgo(m.at))}, ${m.deliveredAt ? 'entregue' : 'esperando a máquina'})</span></li>`).join('')}</ul>` : '';
+    } catch { /* ignora */ }
+  }
+  $('#msgForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      if (msgScope === 'node') {
+        await api('POST', `/api/admin/members/${encodeURIComponent(msgNode)}/message`, { text: $('#msgText').value });
+        $('#msgText').value = '';
+        showErr($('#msgError'), null);
+        loadMsgHist();
+        return;
+      }
+      if (msgScope === 'all' && !confirm('Mandar esta mensagem para a tela de todas as máquinas de todas as lojas?')) return;
+      if (msgScope === 'group' && !confirm(`Mandar esta mensagem para a tela de todas as máquinas do grupo ${msgGroup.name}?`)) return;
+      const r = msgScope === 'net'
+        ? await api('POST', `/api/admin/networks/${current.id}/message`, { text: $('#msgText').value })
+        : msgScope === 'group'
+          ? await api('POST', `/api/admin/groups/${msgGroup.id}/message`, { text: $('#msgText').value })
+          : await api('POST', '/api/admin/messages/all', { text: $('#msgText').value });
+      $('#msgText').value = '';
+      showErr($('#msgError'), null);
+      $('#msgHist').innerHTML = `<p>Enviada para ${Number(r.count)} máquina(s), ${Number(r.online)} ligada(s) agora. As outras recebem ao ligar, em até 24 horas.</p>`;
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#msgError'), e); }
+  });
+
+  // ---------- pedidos de ajuda ----------
+  // ---------- conversas com as lojas ----------
+  let chatNode = null;
+  let chatTimer = null;
+  async function loadChatCount() {
+    if (!me || me.role === 'cliente') return null;
+    try {
+      const r = await api('GET', '/api/admin/chats');
+      $('#chatCount').textContent = r.unread ? String(r.unread) : '';
+      show($('#chatCount'), r.unread > 0);
+      return r;
+    } catch { return null; }
+  }
+  async function loadChats() {
+    const r = await loadChatCount();
+    if (!r) return;
+    $('#chatList').innerHTML = r.conversations.length ? r.conversations.map((c) => `
+      <div class="card" style="margin-bottom:8px;cursor:pointer" data-chat="${esc(c.nodeId)}" data-name="${esc(c.name)}">
+        <b>${esc(c.name)}</b> <span class="small muted">(${esc(c.network)}, ${esc(fmtAgo(c.last.at))})</span>
+        ${c.unread ? `<span class="badge warn">${esc(c.unread)} nova${c.unread === 1 ? '' : 's'}</span>` : ''}
+        <div class="small">${c.last.from === 'loja' ? 'Loja' : esc(c.last.author)}: ${esc(c.last.text)}</div>
+      </div>`).join('') : '<p class="muted">Nenhuma conversa nos últimos 30 dias.</p>';
+  }
+  $('#btnChats').addEventListener('click', () => { $('#dlgChats').showModal(); loadChats(); });
+  $('#chatList').addEventListener('click', (ev) => {
+    const c = ev.target.closest('[data-chat]');
+    if (!c) return;
+    $('#dlgChats').close();
+    openChat(c.dataset.chat, c.dataset.name);
+  });
+  async function loadChat() {
+    if (!chatNode) return;
+    let list;
+    try { list = await api('GET', `/api/admin/members/${encodeURIComponent(chatNode)}/chat?read=1`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#chatError'), e); return; }
+    const box = $('#chatHist');
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = list.length ? list.map((m) => `<div class="chat-msg ${m.from === 'loja' ? 'loja' : 'suporte'}">
+      <div class="small muted">${m.from === 'loja' ? `Loja${m.author ? ` (${esc(m.author)})` : ''}` : esc(m.author)} · ${esc(fmtDate(m.at))}${m.from === 'suporte' ? (m.deliveredAt ? ' · entregue' : ' · esperando a máquina') : ''}</div>
+      <div class="help-text">${esc(m.text)}</div></div>`).join('') : '<p class="muted small">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>';
+    if (atBottom || box.dataset.first !== '0') { box.scrollTop = box.scrollHeight; box.dataset.first = '0'; }
+    loadChatCount();
+  }
+  function openChat(nodeId, name) {
+    chatNode = nodeId;
+    $('#chatName').textContent = name;
+    $('#chatText').value = '';
+    $('#chatHist').innerHTML = '';
+    $('#chatHist').dataset.first = '1';
+    showErr($('#chatError'), null);
+    $('#dlgChat').showModal();
+    $('#chatText').focus();
+    loadChat();
+    clearInterval(chatTimer);
+    chatTimer = setInterval(() => { if (document.visibilityState === 'visible') loadChat(); }, 5000);
+  }
+  $('#dlgChat').addEventListener('close', () => { clearInterval(chatTimer); chatTimer = null; chatNode = null; });
+  $('#chatForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', `/api/admin/members/${encodeURIComponent(chatNode)}/chat`, { text: $('#chatText').value });
+      $('#chatText').value = '';
+      showErr($('#chatError'), null);
+      loadChat();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#chatError'), e); }
+  });
+  $('#chatText').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('#chatForm').requestSubmit(); }
+  });
+
+  async function loadHelpCount() {
+    if (!me || me.role === 'cliente') return;
+    try {
+      const r = await api('GET', '/api/admin/help');
+      $('#helpCount').textContent = r.open ? String(r.open) : '';
+      show($('#helpCount'), r.open > 0);
+      return r;
+    } catch { return null; }
+  }
+  async function loadHelp() {
+    const r = await loadHelpCount();
+    if (!r) { showErr($('#helpError'), new Error('Não foi possível carregar os pedidos.')); return; }
+    showErr($('#helpError'), null);
+    $('#helpRows').innerHTML = r.requests.length ? r.requests.map((h) => `
+      <div class="card ${h.handledAt ? 'muted' : ''}" style="margin-bottom:8px">
+        <div><b>${esc(h.name)}</b> <span class="small muted">(${esc(h.network)}, <code>${esc(h.ip)}</code>, ${esc(fmtAgo(h.at))})</span></div>
+        <div class="help-text">${esc(h.text)}</div>
+        <div class="small">${h.handledAt ? `Resolvido por ${esc(h.handledBy || '')}, ${esc(fmtAgo(h.handledAt))}`
+          : `<button class="small" data-help-done="${esc(h.id)}">Marcar como resolvido</button>`}</div>
+      </div>`).join('') : '<p class="muted">Nenhum pedido de ajuda ainda.</p>';
+  }
+  $('#btnHelp').addEventListener('click', () => { $('#dlgHelp').showModal(); loadHelp(); });
+  $('#helpRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-help-done]');
+    if (!b) return;
+    try { await api('POST', `/api/admin/help/${encodeURIComponent(b.dataset.helpDone)}/done`); loadHelp(); }
+    catch (e) { if (!(await handleAuthError(e))) showErr($('#helpError'), e); }
+  });
 
   async function loadMembers() {
     if (!current) return;
@@ -203,6 +894,7 @@
       return;
     }
     if (!current || current.id !== id) return;
+    lastMembers = list;
     $('#memberRows').innerHTML = list.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
@@ -211,17 +903,39 @@
           ${m.routes.some((r) => r.advertised && !r.approved) ? '<br><span class="badge support">sub-rede aguardando aprovação</span>' : ''}
           ${m.appVersion ? `<br><span class="badge ${m.appOutdated ? 'warn' : ''}" title="Versão do app RGConnect que a máquina informou ${esc(fmtAgo(m.appReportedAt))}">app ${esc(m.appVersion)}${m.appOutdated ? ' · desatualizado' : ''}</span>` : ''}
           ${(m.health || []).map((h) => `<br><span class="badge ${h.level === 'info' ? '' : 'warn'}" title="${esc(h.hint)} (informado pelo app ${esc(fmtAgo(m.appReportedAt))})">${h.level === 'info' ? '' : '⚠ '}${esc(h.label)}</span>`).join('')}
+          ${m.inventory && m.inventory.lowDisks.length ? `<br><span class="badge warn" title="Menos de 10% de espaço livre (informado pelo app ${esc(fmtAgo(m.inventory.reportedAt))})">⚠ disco quase cheio: ${esc(m.inventory.lowDisks.join(', '))}</span>` : ''}
+          ${m.inventory && m.inventory.certsExpiring && m.inventory.certsExpiring.length ? m.inventory.certsExpiring.map((c) => `<br><span class="badge warn" title="Certificado digital instalado nesta máquina (informado pelo app). Renove antes de vencer para não parar a emissão de notas.">🔐 ${esc(c.name)}: ${c.days < 0 ? 'certificado vencido' : c.days === 0 ? 'vence hoje' : `vence em ${c.days} dia${c.days === 1 ? '' : 's'}`}</span>`).join('') : ''}
+          ${m.reboot ? `<br><span class="badge warn" title="Pedido por ${esc(m.reboot.by)}${m.reboot.postponed ? '; a loja adiou uma vez' : ''}">🔄 reinício ${Date.parse(m.reboot.at) <= Date.now() ? (m.reboot.deliveredAt ? 'com aviso na tela' : 'esperando a máquina') : `marcado para ${esc(fmtDate(m.reboot.at))}`}</span>` : ''}
+          ${m.online && m.metrics ? `<br>${metricsBadge(m.metrics)}` : ''}
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
-          ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}</td>
+          ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
+          ${m.note ? `<div class="machine-note small" title="Anotação de ${esc(m.noteBy || 'alguém da equipe')}, ${esc(fmtAgo(m.noteAt))}">${esc(m.note)}</div>` : ''}
+          ${m.exitUntil ? `<br><span class="badge warn" title="Liberado por ${esc(m.exitBy || '')}. Desliga sozinho no fim.">🌐 suporte navega pela internet desta máquina até ${esc(fmtDate(m.exitUntil))}</span>` : ''}
+          <span data-evbadge="${esc(m.id)}"></span></td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
+          <button class="small secondary staff-only" data-chat="${esc(m.id)}" data-name="${esc(m.name)}" title="Conversa nos dois sentidos com quem está na máquina (app RGConnect 1.19 ou mais novo)">Conversa</button>
+          ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
+          <button class="small secondary staff-only" data-events="${esc(m.id)}" data-name="${esc(m.name)}" title="Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)">Erros</button>
+          ${m.online ? `<button class="small secondary staff-only" data-script="${esc(m.id)}" title="Rodar um script aprovado pelo administrador nesta máquina (app 1.22+)">Script</button>` : ''}
+          <button class="small secondary staff-only" data-periph="${esc(m.id)}" data-name="${esc(m.name)}" title="Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados; marque o que vigiar (app 1.21+)">Periféricos</button>
+          <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
+          ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
+          ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
+          ${m.online ? `<button class="small secondary staff-only" data-qa="${esc(m.id)}" data-name="${esc(m.name)}" title="Limpar a fila de impressão ou reiniciar um serviço cadastrado na rede (app 1.18+)">Ações</button>` : ''}
+          ${m.online ? `<button class="small secondary staff-only" data-shot="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede uma imagem da tela; a loja precisa aceitar (app 1.16+)">Print</button>` : ''}
+          ${m.reboot ? `<button class="small secondary staff-only" data-reboot-cancel="${esc(m.reboot.id)}" data-name="${esc(m.name)}">Cancelar reinício</button>`
+            : `<button class="small secondary staff-only" data-reboot="${esc(m.id)}" data-name="${esc(m.name)}" title="Reinicia o Windows desta máquina agora ou num horário marcado, com aviso de 5 minutos na tela (app 1.15+)">Reiniciar</button>`}
+          ${m.online && remoteOn ? `<button class="small secondary staff-only" data-remote="${esc(m.id)}" data-name="${esc(m.name)}" title="Abre a Área de Trabalho Remota numa aba do navegador, pelo VPS, sem baixar arquivo (pede o usuário e a senha do Windows)">Tela</button>` : ''}
           <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
           ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
           <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
           ${m.expired ? '' : `<button class="small secondary admin-only" data-revoke="${esc(m.id)}" data-name="${esc(m.name)}" title="Computador perdido ou roubado: só esta máquina para de conectar">Revogar chave</button>`}
-          <a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp"
-             download title="Baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</a>
+          <button class="small secondary" data-rdp="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede o motivo do acesso e baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</button>
+          ${current.isSupport ? '' : m.exitUntil
+            ? `<button class="small secondary admin-only" data-exit-off="${esc(m.id)}" data-name="${esc(m.name)}">Desligar internet</button>`
+            : `<button class="small secondary admin-only" data-exit="${esc(m.id)}" data-name="${esc(m.name)}" title="Deixa a rede de suporte acessar sites pela internet desta máquina, por algumas horas">Navegar pela internet</button>`}
           <button class="small secondary admin-only" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
           <button class="small secondary admin-only" data-rename="${esc(m.id)}" data-name="${esc(m.name)}">Renomear</button>
           <button class="small danger admin-only" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remover</button>
@@ -238,9 +952,179 @@
       ? `${sick.length} máquina(s) com problema informado pelo app: ${sick.map((m) => m.name).join(', ')}. Passe o mouse sobre o selo para ver o que fazer. Quem informa é a própria máquina: serve de pista, não de prova.`
       : '';
     show($('#healthNotice'), sick.length > 0);
+    if (me && me.role !== 'cliente') loadEventBadges(id);
   }
+  // selo de erros do Windows nas últimas 24 horas (app 1.20+)
+  async function loadEventBadges(id) {
+    let sum;
+    try { sum = await api('GET', `/api/admin/networks/${id}/events-summary`); } catch { return; }
+    if (!current || current.id !== id) return;
+    $$('[data-evbadge]').forEach((el) => {
+      const x = sum[el.dataset.evbadge];
+      el.innerHTML = x ? `<br><span class="badge ${x.serious || x.pdv ? 'warn' : ''}" title="Do log de eventos do Windows, informado pelo app. Clique em Erros para ver.">🧯 ${x.count} erro${x.count === 1 ? '' : 's'} do Windows em 24 h${x.pdv ? ` (${x.pdv} do PDV)` : ''}</span>` : '';
+    });
+  }
+  // ---------- scripts aprovados ----------
+  let scList = [];
+  let scEditing = null;
+  let scTimer = null;
+  async function loadScripts() {
+    try { scList = await api('GET', '/api/admin/scripts'); } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); return; }
+    $('#scRows').innerHTML = scList.map((x) => `<tr><td><b>${esc(x.name)}</b>${x.admin ? ' <span class="badge warn">administrador</span>' : ''}<br><span class="small muted">${esc(x.description)}</span></td>
+      <td class="small">v${esc(x.version)} · ${esc(x.updatedBy)}, ${esc(fmtAgo(x.updatedAt))}</td>
+      <td><div class="actions" style="margin:0"><button type="button" class="small secondary admin-only" data-scedit="${x.id}">Editar</button>
+        <button type="button" class="small danger admin-only" data-scdel="${x.id}">Apagar</button></div></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhum script ainda. O administrador cadastra abaixo.</td></tr>';
+    const was = $('#scRunScript').value;
+    $('#scRunScript').innerHTML = scList.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    if (scList.some((x) => String(x.id) === was)) $('#scRunScript').value = was;
+  }
+  async function loadScriptNodes(checkId) {
+    const nid = Number($('#scRunNet').value);
+    if (!nid) { $('#scRunNodes').innerHTML = ''; return; }
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${nid}/members`); } catch { list = []; }
+    const multi = me.role === 'admin';
+    $('#scRunNodes').innerHTML = list.filter((m) => m.online).map((m) => `<label class="check"><input type="${multi ? 'checkbox' : 'radio'}" name="scnode" value="${esc(m.id)}"
+      ${String(m.id) === String(checkId) ? 'checked' : ''}> ${esc(m.name)}</label>`).join('') || '<span class="muted small">Nenhuma máquina online nesta rede.</span>';
+  }
+  async function loadRuns() {
+    let r;
+    try { r = await api('GET', '/api/admin/script-runs?limit=50'); } catch { return; }
+    $('#scRuns').innerHTML = r.map((x) => `<tr><td class="small">${esc(fmtDate(x.createdAt))}</td><td>${esc(x.script)} <span class="muted small">v${esc(x.version)}</span></td>
+      <td>${esc(x.name)}<br><span class="muted small">${esc(x.network)}</span></td><td class="small">${esc(x.by)}</td>
+      <td class="small"><span class="badge ${['feito', 'pendente', 'entregue'].includes(x.status) ? '' : 'warn'}">${esc(x.statusText)}</span>${x.exitCode !== null && x.exitCode !== undefined ? ` código ${esc(x.exitCode)}` : ''}
+        ${x.output ? `<details><summary>saída</summary><pre class="small" style="white-space:pre-wrap;max-height:240px;overflow:auto">${esc(x.output)}</pre></details>` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="muted">Nenhuma execução ainda.</td></tr>';
+  }
+  function scForm(x) {
+    scEditing = x ? x.id : null;
+    $('#scEditTitle').textContent = x ? `Editar ${x.name}` : 'Novo script';
+    $('#scName').value = x ? x.name : '';
+    $('#scDesc').value = x ? x.description : '';
+    $('#scBody').value = x ? x.body : '';
+    $('#scAdmin').checked = x ? x.admin : false;
+  }
+  async function openScripts(nodeId) {
+    showErr($('#scError'), null);
+    scForm(null);
+    $('#dlgScripts').showModal();
+    $('#scRunNet').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<option value="${n.id}">${esc(n.displayName)}</option>`).join('');
+    if (nodeId && current) $('#scRunNet').value = String(current.id);
+    await loadScripts();
+    await loadScriptNodes(nodeId);
+    loadRuns();
+    clearInterval(scTimer);
+    scTimer = setInterval(() => { if (document.visibilityState === 'visible') loadRuns(); }, 10000);
+  }
+  $('#dlgScripts').addEventListener('close', () => { clearInterval(scTimer); scTimer = null; });
+  $('#btnScripts').addEventListener('click', () => openScripts(null));
+  $('#scRunNet').addEventListener('change', () => loadScriptNodes(null));
+  $('#scNew').addEventListener('click', () => scForm(null));
+  $('#scSave').addEventListener('click', async () => {
+    const body = { name: $('#scName').value, description: $('#scDesc').value, body: $('#scBody').value, admin: $('#scAdmin').checked };
+    try {
+      if (scEditing) await api('PUT', `/api/admin/scripts/${scEditing}`, body);
+      else await api('POST', '/api/admin/scripts', body);
+      scForm(null);
+      showErr($('#scError'), null);
+      loadScripts();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); }
+  });
+  $('#scRows').addEventListener('click', async (ev) => {
+    const ed = ev.target.closest('[data-scedit]');
+    const dl = ev.target.closest('[data-scdel]');
+    try {
+      if (ed) { scForm(scList.find((x) => String(x.id) === ed.dataset.scedit)); $('#scEditBox').open = true; }
+      else if (dl) {
+        const x = scList.find((y) => String(y.id) === dl.dataset.scdel);
+        if (!confirm(`Apagar o script "${x.name}"? Pedidos que ainda não saíram não rodam mais.`)) return;
+        await api('DELETE', `/api/admin/scripts/${x.id}`);
+        loadScripts();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); }
+  });
+  $('#scRun').addEventListener('click', async () => {
+    const nodes = $$('#scRunNodes input:checked').map((i) => i.value);
+    const sc = scList.find((x) => String(x.id) === $('#scRunScript').value);
+    if (!sc || !nodes.length) { showErr($('#scError'), new Error('Escolha o script e pelo menos uma máquina.')); return; }
+    if (!confirm(`Rodar "${sc.name}" em ${nodes.length} máquina${nodes.length === 1 ? '' : 's'}?${sc.admin ? ' Precisa de administrador: alguém na loja aceita o aviso do Windows.' : ''}`)) return;
+    try {
+      const r = await api('POST', `/api/admin/scripts/${sc.id}/run`, { nodes });
+      showErr($('#scError'), r.skipped.length ? new Error(`Ficaram de fora: ${r.skipped.map((x) => `${x.name || x.nodeId} (${x.reason})`).join(', ')}`) : null);
+      loadRuns();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); }
+  });
 
-  $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); });
+  // ---------- periféricos do caixa ----------
+  let periphNode = null;
+  let periphTimer = null;
+  const KIND_PT = { impressora: 'Impressora', porta_com: 'Porta COM', usb: 'USB' };
+  async function loadPeriph() {
+    if (!periphNode) return;
+    let r;
+    try { r = await api('GET', `/api/admin/members/${encodeURIComponent(periphNode)}/peripherals`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#pfError'), e); return; }
+    $('#pfInfo').textContent = r.reportedAt ? `Lista mandada pela máquina ${fmtAgo(r.reportedAt)}. Pedi uma lista nova: ela chega em até 1 minuto.`
+      : 'A máquina ainda não mandou a lista (precisa do app 1.21 ou mais novo e estar ligada). Pedi agora: espere até 1 minuto.';
+    const keys = new Set(r.devices.map((d) => d.key.toLowerCase()));
+    const gone = r.watched.filter((w) => !keys.has(w.key.toLowerCase()));
+    $('#pfRows').innerHTML = [...r.devices.map((d) => {
+      const w = r.watched.find((x) => x.key.toLowerCase() === d.key.toLowerCase());
+      return `<tr><td>${esc(KIND_PT[d.kind] || d.kind)}</td><td><b>${esc(d.name)}</b>${d.kind === 'usb' ? `<br><code class="muted small">${esc(d.key.slice(4))}</code>` : ''}</td>
+        <td>${d.ok ? '<span class="dot on"></span> ligado' : '<span class="badge warn">offline</span>'}</td>
+        <td>${w ? `<button type="button" class="small secondary" data-pfun="${esc(w.id)}">Parar de vigiar</button>` : `<button type="button" class="small" data-pfw="${esc(d.key)}">Vigiar</button>`}</td></tr>`;
+    }), ...gone.map((w) => `<tr><td>${esc(KIND_PT[w.kind] || w.kind)}</td><td><b>${esc(w.name)}</b></td>
+        <td><span class="badge warn">sumiu${w.missingSince ? ` ${esc(fmtAgo(w.missingSince))}` : ''}</span></td>
+        <td><button type="button" class="small secondary" data-pfun="${esc(w.id)}">Parar de vigiar</button></td></tr>`)].join('')
+      || '<tr><td colspan="4" class="muted">Nenhum aparelho na lista.</td></tr>';
+  }
+  function openPeriph(nodeId, name) {
+    periphNode = nodeId;
+    $('#pfName').textContent = name;
+    $('#pfRows').innerHTML = '';
+    showErr($('#pfError'), null);
+    $('#dlgPeriph').showModal();
+    loadPeriph();
+    clearInterval(periphTimer);
+    periphTimer = setInterval(() => { if (document.visibilityState === 'visible') loadPeriph(); }, 20000);
+  }
+  $('#dlgPeriph').addEventListener('close', () => { clearInterval(periphTimer); periphTimer = null; periphNode = null; });
+  $('#pfRows').addEventListener('click', async (ev) => {
+    const w = ev.target.closest('[data-pfw]');
+    const u = ev.target.closest('[data-pfun]');
+    try {
+      if (w) await api('POST', `/api/admin/members/${encodeURIComponent(periphNode)}/peripherals/watch`, { key: w.dataset.pfw });
+      else if (u) await api('DELETE', `/api/admin/members/${encodeURIComponent(periphNode)}/peripherals/watch/${encodeURIComponent(u.dataset.pfun)}`);
+      else return;
+      loadPeriph();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#pfError'), e); }
+  });
+
+  // ---------- erros do Windows de uma máquina ----------
+  async function openEvents(nodeId, name) {
+    $('#evName').textContent = name;
+    $('#evRows').innerHTML = '';
+    showErr($('#evError'), null);
+    $('#dlgEvents').showModal();
+    try {
+      const [list, pdv] = await Promise.all([
+        api('GET', `/api/admin/members/${encodeURIComponent(nodeId)}/events?days=30`),
+        api('GET', `/api/admin/networks/${current.id}/pdv-programs`),
+      ]);
+      $('#evPdv').value = pdv.programs || '';
+      $('#evRows').innerHTML = list.map((e) => `<tr><td class="small">${esc(fmtDate(e.at))}</td><td>${esc(e.label)}</td><td><b>${esc(e.app)}</b></td><td class="small">${esc(e.detail)}</td></tr>`).join('')
+        || '<tr><td colspan="4" class="muted">Nenhum erro nos últimos 30 dias (ou a máquina ainda não tem o app 1.20).</td></tr>';
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#evError'), e); }
+  }
+  $('#evPdvSave').addEventListener('click', async () => {
+    try {
+      const r = await api('PUT', `/api/admin/networks/${current.id}/pdv-programs`, { programs: $('#evPdv').value });
+      $('#evPdv').value = r.programs;
+      showErr($('#evError'), null);
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#evError'), e); }
+  });
+
+  $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); loadDevices(); });
 
   // ---------- ligações entre redes ----------
   async function loadLinks() {
@@ -271,6 +1155,58 @@
     if (!b) return;
     if (!confirm(`Remover a ligação ${b.dataset.desc}?\nAs duas redes voltam a ficar isoladas nesse sentido.`)) return;
     try { await api('DELETE', `/api/admin/links/${encodeURIComponent(b.dataset.unlink)}`); loadLinks(); } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+  // ---------- aparelhos da rede local ----------
+  const DEV_STATE = {
+    ok: ['respondendo', 'ok'],
+    falhando: ['falhou no último teste', 'warn'],
+    sem_resposta: ['sem resposta', 'bad'],
+    fora_da_rede: ['fora da rede local da máquina que testa', 'warn'],
+    sem_verificacao: ['sem verificação (nenhuma máquina com o app 1.10 ligada)', ''],
+  };
+  async function loadDevices() {
+    if (!current || me.role === 'cliente') return;
+    const id = current.id;
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${id}/devices`); } catch (e) {
+      if (await handleAuthError(e)) return;
+      $('#devRows').innerHTML = `<tr><td colspan="4" class="error">${esc(e.message)}</td></tr>`;
+      return;
+    }
+    if (!current || current.id !== id) return;
+    $('#devRows').innerHTML = list.map((d) => {
+      const [txt, cls] = DEV_STATE[d.state] || [d.state, ''];
+      const quando = d.lastOkAt ? `respondeu ${esc(fmtAgo(d.lastOkAt))}` : 'ainda não respondeu';
+      return `
+      <tr>
+        <td>${esc(d.name)}</td>
+        <td><code>${esc(d.ip)}:${esc(String(d.port))}</code></td>
+        <td><span class="badge ${cls}">${esc(txt)}</span><br><span class="muted small">${quando}</span></td>
+        <td><div class="row-actions"><button class="small danger admin-only" data-dev-del="${esc(String(d.id))}" data-name="${esc(d.name)}">Remover</button></div></td>
+      </tr>`;
+    }).join('');
+    show($('#noDevs'), list.length === 0);
+  }
+  $('#btnDevAdd').addEventListener('click', () => {
+    $('#devForm').reset();
+    showErr($('#devError'), null);
+    $('#dlgDev').showModal();
+    $('#devName').focus();
+  });
+  $('#devForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', `/api/admin/networks/${current.id}/devices`, { name: $('#devName').value, ip: $('#devIp').value, port: Number($('#devPort').value) });
+      $('#dlgDev').close();
+      loadDevices();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#devError'), e); }
+  });
+  $('#devRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-dev-del]');
+    if (!b) return;
+    if (!confirm(`Parar de vigiar ${b.dataset.name}?`)) return;
+    try { await api('DELETE', `/api/admin/networks/${current.id}/devices/${encodeURIComponent(b.dataset.devDel)}`); loadDevices(); }
+    catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
   // máquinas da rede de origem: só para ligação de um sentido
   async function loadLinkMachines() {
@@ -387,6 +1323,49 @@
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#stError'), e); }
   });
 
+  // ---------- inventário (informado pelo app) ----------
+  const fmtMb = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GB` : `${mb} MB`);
+  async function openInventory(nodeId) {
+    let inv;
+    try { inv = await api('GET', `/api/admin/members/${encodeURIComponent(nodeId)}/inventory`); } catch (e) {
+      if (!(await handleAuthError(e))) alert(e.message);
+      return;
+    }
+    $('#invName').textContent = inv.name;
+    $('#invWhen').textContent = `Informado pelo app ${fmtAgo(inv.reportedAt)}. Quem informa é a própria máquina: serve de pista, não de prova.`;
+    const rows = [
+      ['Sistema', [inv.os, inv.osBuild && `build ${inv.osBuild}`].filter(Boolean).join(' · ')],
+      ['Computador', [inv.manufacturer, inv.model].filter(Boolean).join(' ')],
+      ['Processador', [inv.cpu, inv.cores && `${inv.cores} núcleos lógicos`].filter(Boolean).join(' · ')],
+      ['Memória', inv.ramMb ? fmtMb(inv.ramMb) : ''],
+    ].filter((r) => r[1]);
+    $('#invInfo').innerHTML = rows.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('');
+    $('#invDisks').innerHTML = inv.disks.map((d) => {
+      const low = d.freeMb / d.totalMb < 0.1;
+      return `<tr><td>${esc(d.name)}</td><td>${esc(fmtMb(d.totalMb))}</td><td>${low ? '<span class="badge warn">' : ''}${esc(fmtMb(d.freeMb))} (${Math.round((d.freeMb / d.totalMb) * 100)}%)${low ? '</span>' : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="3" class="muted">Nenhum disco informado.</td></tr>';
+    $('#invNics').innerHTML = inv.nics.map((n) => `<tr><td>${esc(n.name)}${n.wireless ? ' <span class="badge">Wi-Fi</span>' : ''}</td><td><code>${esc(n.mac)}</code></td><td><code>${esc(n.lanIp)}</code></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhuma placa informada.</td></tr>';
+    show($('#invWifiOnly'), inv.nics.length > 0 && inv.nics.every((n) => n.wireless));
+    const dias = (iso) => Math.floor((Date.parse(iso) - Date.now()) / 86400e3);
+    $('#invCerts').innerHTML = (inv.certs || []).map((c) => {
+      const d = dias(c.notAfter);
+      const quando = `${new Date(c.notAfter).toLocaleDateString('pt-BR')} (${d < 0 ? 'vencido' : d === 0 ? 'hoje' : `${d} dia${d === 1 ? '' : 's'}`})`;
+      return `<tr><td>${esc(c.name)}</td><td><code>${esc(c.doc)}</code></td><td>${d <= 30 ? `<span class="badge warn">${esc(quando)}</span>` : esc(quando)}</td></tr>`;
+    }).join('') || '<tr><td colspan="3" class="muted">Nenhum certificado informado (precisa do app 1.12 ou mais novo).</td></tr>';
+    $('#invProgCount').textContent = inv.programs.length;
+    $('#invFilter').value = '';
+    const draw = () => {
+      const q = $('#invFilter').value.trim().toLowerCase();
+      const list = inv.programs.filter((p) => !q || p.name.toLowerCase().includes(q));
+      $('#invProgs').innerHTML = list.map((p) => `<tr><td>${esc(p.name)}</td><td class="small">${esc(p.version)}</td></tr>`).join('')
+        || '<tr><td colspan="2" class="muted">Nenhum programa.</td></tr>';
+    };
+    $('#invFilter').oninput = draw;
+    draw();
+    $('#dlgInventory').showModal();
+  }
+
   $('#memberRows').addEventListener('click', async (ev) => {
     const r = ev.target.closest('[data-rename]');
     const d = ev.target.closest('[data-remove]');
@@ -395,8 +1374,55 @@
     const te = ev.target.closest('[data-temp-end]');
     const tx = ev.target.closest('[data-temp-extend]');
     const ss = ev.target.closest('[data-sessions]');
+    const iv = ev.target.closest('[data-inventory]');
+    const wk = ev.target.closest('[data-wake]');
+    const ex = ev.target.closest('[data-exit]');
+    const xo = ev.target.closest('[data-exit-off]');
+    const nt = ev.target.closest('[data-note]');
+    const mg = ev.target.closest('[data-msg]');
+    const ct = ev.target.closest('[data-chat]');
+    if (ct) { openChat(ct.dataset.chat, ct.dataset.name); return; }
+    const evb = ev.target.closest('[data-events]');
+    if (evb) { openEvents(evb.dataset.events, evb.dataset.name); return; }
+    const pfb = ev.target.closest('[data-periph]');
+    if (pfb) { openPeriph(pfb.dataset.periph, pfb.dataset.name); return; }
+    const scb = ev.target.closest('[data-script]');
+    if (scb) { openScripts(scb.dataset.script); return; }
+    const sh = ev.target.closest('[data-shot]');
+    const qa = ev.target.closest('[data-qa]');
+    const rb = ev.target.closest('[data-reboot]');
+    const rc = ev.target.closest('[data-reboot-cancel]');
+    const rm = ev.target.closest('[data-remote]');
     try {
-      if (ss) {
+      if (rm) {
+        openReason(rm.dataset.remote, rm.dataset.name, 'tela');
+      } else if (qa) {
+        openActions(qa.dataset.qa, qa.dataset.name);
+      } else if (sh) {
+        openShot(sh.dataset.shot, sh.dataset.name);
+      } else if (rb) {
+        openReboot(rb.dataset.reboot, rb.dataset.name);
+      } else if (rc) {
+        if (!confirm(`Cancelar o reinício de "${rc.dataset.name}"?`)) return;
+        await api('DELETE', `/api/admin/reboots/${rc.dataset.rebootCancel}`);
+        loadMembers();
+      } else if (mg) {
+        openMsg(mg.dataset.msg, mg.dataset.name);
+      } else if (nt) {
+        openNote(nt.dataset.note, nt.dataset.name, lastMembers.find((m) => String(m.id) === nt.dataset.note));
+      } else if (ex) {
+        openExit(ex.dataset.exit, ex.dataset.name);
+      } else if (xo) {
+        if (!confirm(`Desligar agora a navegação pela internet de "${xo.dataset.name}"? Quem estiver usando volta para a própria internet.`)) return;
+        await api('DELETE', `/api/admin/members/${xo.dataset.exitOff}/exit`);
+        loadMembers();
+      } else if (iv) {
+        openInventory(iv.dataset.inventory);
+      } else if (wk) {
+        if (!confirm(`Ligar "${wk.dataset.name}" pela rede local (Wake-on-LAN)?\nOutra máquina ligada desta rede manda o sinal. Só funciona se a placa de rede e a BIOS estiverem com o Wake-on-LAN ativado e o computador estiver no cabo.`)) return;
+        const r = await api('POST', `/api/admin/members/${wk.dataset.wake}/wake`, {});
+        alert(`Pedido enviado. ${r.relays.join(', ')} vai mandar o sinal no próximo minuto. Se a máquina ligar, ela aparece online em 1 a 3 minutos.`);
+      } else if (ss) {
         openSessions(ss.dataset.sessions, ss.dataset.name);
       } else if (rv) {
         if (!confirm(`Revogar a chave de "${rv.dataset.name}"? Ela para de conectar na hora, as outras máquinas não mudam nada. Para voltar, a máquina precisa entrar de novo (convite ou senha da rede).`)) return;
@@ -424,6 +1450,25 @@
         loadMembers(); loadNetworks(true);
       }
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+
+  // ---------- navegar pela internet de uma loja ----------
+  let exitNode = null;
+  function openExit(id, name) {
+    exitNode = id;
+    $('#exName').textContent = name;
+    $('#exHours').value = '4';
+    showErr($('#exitError'), null);
+    $('#dlgExit').showModal();
+  }
+  $('#exitForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showErr($('#exitError'), null);
+    try {
+      await api('POST', `/api/admin/members/${exitNode}/exit`, { hours: Number($('#exHours').value) });
+      $('#dlgExit').close();
+      loadMembers();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#exitError'), e); }
   });
 
   // ---------- busca em todas as redes ----------
@@ -454,11 +1499,12 @@
     $('#searchRows').innerHTML = r.results.length ? r.results.map((m) => `
       <tr>
         <td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b>
-          ${m.routes.filter((x) => x.approved).map((x) => `<br><span class="badge">${esc(x.cidr)}</span>`).join('')}</td>
+          ${m.routes.filter((x) => x.approved).map((x) => `<br><span class="badge">${esc(x.cidr)}</span>`).join('')}
+          ${m.note ? `<div class="machine-note small">${esc(m.note)}</div>` : ''}</td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td><a href="#" data-goto-net="${m.networkId}">${esc(m.networkDisplay)}</a></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
-        <td><a class="btn small secondary" style="padding:4px 10px;font-size:13px" href="/api/admin/members/${encodeURIComponent(m.id)}/rdp" download>RDP</a></td>
+        <td><button class="small secondary" data-rdp="${esc(m.id)}" data-name="${esc(m.name)}">RDP</button></td>
       </tr>`).join('') : '<tr><td colspan="5" class="muted small">Nenhuma máquina encontrada.</td></tr>';
   }
 
@@ -589,12 +1635,48 @@
     $('#nfJoin').checked = net ? net.joinEnabled : true;
     $('#nfApproval').checked = net ? net.requireApproval : false;
     $('#nfNotify').checked = net ? net.notifyOffline : false;
+    $('#nfSpeed').checked = net ? !!net.speedTest : false;
+    $('#nfConsent').checked = net ? !!net.requireConsent : false;
     $('#nfSupport').checked = net ? net.isSupport : false;
+    $('#nfPorts').value = net ? (net.allowedPorts || []).join(', ') : '';
+    $('#nfServices').value = net ? net.quickServices || '' : '';
+    // horário de acesso: só ao configurar uma rede que já existe
+    const sched = net && net.schedule;
+    show($('#nfSchedBox'), !!net);
+    $('#nfSchedOn').checked = !!sched;
+    show($('#nfSchedWrap'), !!sched);
+    $$('#nfSchedDays input').forEach((c) => { c.checked = sched ? sched.days.includes(Number(c.value)) : Number(c.value) >= 1 && Number(c.value) <= 6; });
+    $('#nfSchedStart').value = sched ? sched.start : '08:00';
+    $('#nfSchedEnd').value = sched ? sched.end : '18:00';
     showErr($('#netFormError'), null);
     $('#dlgNet').showModal();
   }
 
+  $('#nfSchedOn').addEventListener('change', () => show($('#nfSchedWrap'), $('#nfSchedOn').checked));
   $('#btnNewNet').addEventListener('click', () => openNetForm(null));
+  $('#dFlags').addEventListener('click', async (ev) => {
+    if (!current) return;
+    try {
+      if (ev.target.closest('[data-sched-open]')) {
+        const h = prompt(`Abrir "${current.displayName}" fora do horário por quantas horas? (1 a 24)\nO suporte e as redes ligadas voltam a alcançar a loja. Vai para o registro e para o Telegram e o WhatsApp.`, '4');
+        if (h === null) return;
+        await api('POST', `/api/admin/networks/${current.id}/open`, { hours: Number(h) });
+        await loadNetworks();
+      } else if (ev.target.closest('[data-pause]')) {
+        const h = prompt(`Pausar os avisos de "${current.displayName}" por quantas horas? (1 a 168, ou seja, até 7 dias)\nMáquina offline, disco, problemas da máquina e aparelhos da rede local ficam em silêncio. Pedidos de ajuda e de entrada continuam avisando. Quando acabar, chega um aviso com o que estiver fora.`, '24');
+        if (h === null) return;
+        await api('POST', `/api/admin/networks/${current.id}/pause`, { hours: Number(h) });
+        await loadNetworks();
+      } else if (ev.target.closest('[data-resume]')) {
+        await api('DELETE', `/api/admin/networks/${current.id}/pause`);
+        await loadNetworks();
+      } else if (ev.target.closest('[data-sched-close]')) {
+        if (!confirm(`Encerrar agora o acesso fora do horário de "${current.displayName}"? Quem estiver conectado de fora perde o acesso em cerca de 1 minuto.`)) return;
+        await api('DELETE', `/api/admin/networks/${current.id}/open`);
+        await loadNetworks();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
   $('#btnEditNet').addEventListener('click', () => openNetForm(current));
 
   $('#netForm').addEventListener('submit', async (ev) => {
@@ -606,9 +1688,19 @@
       joinEnabled: $('#nfJoin').checked,
       requireApproval: $('#nfApproval').checked,
       notifyOffline: $('#nfNotify').checked,
+      speedTest: $('#nfSpeed').checked,
+      requireConsent: $('#nfConsent').checked,
       isSupport: $('#nfSupport').checked,
+      allowedPorts: $('#nfPorts').value,
+      quickServices: $('#nfServices').value,
     };
     if ($('#nfPass').value) body.password = $('#nfPass').value;
+    if (editing) {
+      body.schedule = $('#nfSchedOn').checked ? {
+        days: $$('#nfSchedDays input').filter((c) => c.checked).map((c) => Number(c.value)),
+        start: $('#nfSchedStart').value, end: $('#nfSchedEnd').value,
+      } : null;
+    }
     try {
       let saved;
       if (editing) {
@@ -708,6 +1800,7 @@
       $('#siLink').textContent = inv.link;
       $('#siApp').textContent = `${location.origin}/download/RGConnect.exe?convite=${inv.code}`;
       $('#siPs').textContent = `irm ${location.origin}/entrar.ps1?convite=${inv.code} | iex`;
+      $('#siPsSilent').textContent = `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm '${location.origin}/entrar.ps1?convite=${inv.code}&silencioso=1' | iex"`;
       $('#siPhone').textContent = `${location.origin}/celular?convite=${inv.code}`;
       $('#dlgShowInvite').showModal();
       loadInvites();
@@ -750,15 +1843,16 @@
     }
   });
 
-  // ---------- histórico dos avisos do Telegram ----------
+  // ---------- histórico dos avisos (Telegram e WhatsApp) ----------
   const noticeKinds = {
-    join_request: 'Pedido de entrada', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
+    join_request: 'Pedido de entrada', resumo_semanal: 'Resumo semanal', maquina_nova: 'Máquina nova', offline: 'Máquina offline', online: 'Máquina voltou',
+    offline_rede: 'Rede inteira offline', online_rede: 'Rede voltou',
     teste: 'Teste', verificacao: 'Verificação da conexão', aviso: 'Aviso',
   };
   function markNoticeHealth(h) {
     const bad = !!(h && h.failing);
-    $('#btnNotices').textContent = bad ? 'Avisos do Telegram ⚠' : 'Avisos do Telegram';
-    $('#btnNotices').title = bad ? 'A última tentativa de falar com o Telegram FALHOU. Clique para ver o motivo.' : 'Últimos avisos enviados pelo Telegram, e as falhas';
+    $('#btnNotices').textContent = bad ? 'Avisos enviados ⚠' : 'Avisos enviados';
+    $('#btnNotices').title = bad ? 'A última tentativa de mandar um aviso FALHOU. Clique para ver o motivo.' : 'Últimos avisos enviados pelo Telegram e pelo WhatsApp, e as falhas';
   }
   async function loadNotices() {
     try {
@@ -769,7 +1863,7 @@
         ? `Último sucesso: ${fmtDate(h.lastOkAt)} (${fmtAgo(h.lastOkAt)}). Falhas nas últimas 24 h: ${h.failures24h}.`
         : `Nenhum aviso entregue ainda. Falhas nas últimas 24 h: ${h.failures24h}.`;
       $('#noticeAlert').textContent = h.failing
-        ? `A última tentativa falhou${h.lastFailAt ? ` (${fmtAgo(h.lastFailAt)})` : ''}. Confira TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env e o erro abaixo. Se o token foi trocado ou revogado, atualize e rode: docker compose up -d panel.`
+        ? `A última tentativa falhou${h.lastFailAt ? ` (${fmtAgo(h.lastFailAt)})` : ''}. Veja o erro abaixo. Mensagens marcadas com [WhatsApp]: confira WHATSAPP_PHONE e WHATSAPP_API_KEY no .env. As outras: confira TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID. Depois de mudar o .env, rode: docker compose up -d panel.`
         : '';
       show($('#noticeAlert'), !!h.failing);
       $('#noticeRows').innerHTML = r.rows.length ? r.rows.map((x) => `
@@ -788,10 +1882,32 @@
     loadNotices();
   });
 
+  // resumo semanal: mostra como sairia agora e deixa mandar na hora
+  const htmlToText = (html) => new DOMParser().parseFromString(html, 'text/html').body.textContent;
+  $('#weeklyPreview').addEventListener('click', async () => {
+    try {
+      const r = await api('GET', '/api/admin/weekly-summary');
+      $('#weeklyText').textContent = htmlToText(r.html);
+      $('#weeklyWhen').textContent = r.enabled && r.channels ? `(sai sozinho: ${r.schedule}, horário de Brasília)`
+        : r.channels ? '(envio automático desligado no .env)' : '(configure o Telegram ou o WhatsApp no .env para receber)';
+      $('#weeklySend').disabled = !r.channels;
+      show($('#weeklyBox'), true);
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+  });
+  $('#weeklySend').addEventListener('click', async () => {
+    try {
+      const r = await api('POST', '/api/admin/weekly-summary/send', {});
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
+      alert(`Resumo enviado pelo ${foi.join(' e ')}.`);
+    } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
+    loadNotices();
+  });
+
   $('#btnTestNotify').addEventListener('click', async () => {
     try {
-      await api('POST', '/api/admin/notifications/test', {});
-      alert('Mensagem de teste enviada no Telegram.');
+      const r = await api('POST', '/api/admin/notifications/test', {});
+      const foi = [r.telegram && 'Telegram', r.whatsapp && 'WhatsApp', r.email && 'e-mail'].filter(Boolean);
+      alert(`Mensagem de teste enviada${foi.length ? ` pelo ${foi.join(' e ')}` : ''}.`);
     } catch (e) { if (!(await handleAuthError(e))) alert(e.message); }
   });
 
@@ -1020,6 +2136,119 @@
   $('#sesAll').addEventListener('click', () => openSessions(null));
   $('#sesDays').addEventListener('change', loadSessions);
 
+  // ---------- disponibilidade por loja ----------
+  const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const nomeMes = (m) => { const [y, mo] = m.split('-'); return `${MESES[Number(mo) - 1]} de ${y}`; };
+  const fmtPct = (p) => (p === null ? 'sem medição' : `${p.toLocaleString('pt-BR')}%`);
+  const pctClass = (p) => (p === null ? 'muted' : p >= 99 ? 'av-ok' : p >= 95 ? 'av-warn' : 'av-bad');
+  const fmtHoras = (ms) => fmtDur(Math.round(ms / 1000));
+  function avQuery() {
+    const q = new URLSearchParams();
+    if ($('#avMonth').value) q.set('month', $('#avMonth').value);
+    if ($('#avNet').value) q.set('network', $('#avNet').value);
+    return q.toString();
+  }
+  async function loadAvail() {
+    showErr($('#avError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/availability?${avQuery()}`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#avError'), e); return; }
+    if (!$('#avMonth').options.length) {
+      $('#avMonth').innerHTML = r.months.map((m) => `<option value="${esc(m)}">${esc(nomeMes(m))}</option>`).join('');
+      $('#avNet').innerHTML = '<option value="">Todas</option>' + r.networks.map((n) => `<option value="${esc(n.id)}">${esc(n.displayName || n.name)}</option>`).join('');
+    }
+    $('#avMonth').value = r.month;
+    $('#avExport').href = `/api/admin/availability.csv?${avQuery()}`;
+    const notas = [];
+    if (!r.complete) notas.push(`Mês em andamento: a conta vai até agora (${fmtDate(r.to)}).`);
+    if (r.historyStart && Date.parse(r.historyStart) > Date.parse(r.from)) notas.push(`O histórico do painel começa em ${fmtDate(r.historyStart)}; antes disso não há medição.`);
+    if (!r.historyStart) notas.push('O painel ainda não registrou nenhum período online.');
+    $('#avNote').textContent = notas.join(' ');
+    $('#avNets').innerHTML = r.networks.length ? r.networks.map((n) => `
+      <h3>${esc(n.displayName || n.name)} <span class="${pctClass(n.pct)} small">${esc(fmtPct(n.pct))}</span>
+        <span class="muted small">${n.drops === 1 ? '1 queda' : `${esc(n.drops)} quedas`}</span>
+        <a class="small" href="/relatorio?rede=${encodeURIComponent(n.id)}&amp;mes=${encodeURIComponent(r.month)}" target="_blank" rel="noopener"
+          title="Página do mês para imprimir ou salvar em PDF e mandar ao cliente">Relatório do mês</a></h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Online</th><th>Quedas</th><th>Maior tempo offline</th></tr></thead>
+        <tbody>${n.machines.length ? n.machines.map((m) => `
+          <tr><td><span class="dot ${m.online ? 'on' : ''}"></span><b>${esc(m.name)}</b><br><code class="muted small">${esc(m.ip)}</code>
+            ${m.partial && m.pct !== null ? `<div class="small muted">medido desde ${esc(fmtDate(m.measuredFrom))}</div>` : ''}</td>
+            <td class="${pctClass(m.pct)}">${esc(fmtPct(m.pct))}</td>
+            <td>${m.pct === null ? '' : esc(m.drops)}</td>
+            <td class="small">${m.pct === null ? '' : esc(fmtHoras(m.longestOffline))}</td></tr>`).join('')
+          : '<tr><td colspan="4" class="muted small">Nenhuma máquina nesta rede.</td></tr>'}</tbody>
+      </table></div>`).join('')
+      : '<p class="muted small">Nenhuma rede.</p>';
+  }
+  // ---------- horas de suporte por cliente ----------
+  const fmtHM = (min) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
+  const fmtBRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  let hrData = null;
+  function hrQuery() {
+    const q = new URLSearchParams();
+    if ($('#hrMonth').value) q.set('month', $('#hrMonth').value);
+    if ($('#hrGroup').value) q.set('group', $('#hrGroup').value);
+    return q.toString();
+  }
+  async function loadHours() {
+    showErr($('#hrError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/support-hours?${hrQuery()}`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); return; }
+    hrData = r;
+    if (!$('#hrMonth').options.length) {
+      $('#hrMonth').innerHTML = r.months.map((m) => `<option value="${esc(m)}">${esc(nomeMes(m))}</option>`).join('');
+      await loadGroups();
+      $('#hrGroup').innerHTML = '<option value="">Todos</option>' + groupList.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
+      $('#hrNet').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<option value="${esc(n.name)}">${esc(n.displayName)}</option>`).join('');
+      $('#hrDay').value = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    }
+    $('#hrMonth').value = r.month;
+    $('#hrExport').href = `/api/admin/support-hours.csv?${hrQuery()}`;
+    $('#hrClients').innerHTML = r.clients.length ? r.clients.map((c, ci) => `
+      <h3>${esc(c.name)} <span class="small">${esc(fmtHM(c.minutes))}</span>
+        ${r.values && c.id ? `<span class="small muted">· ${c.rateCents ? `${esc(fmtBRL(c.rateCents))}/h = <b>${esc(fmtBRL(c.valueCents))}</b>` : 'sem valor por hora'}</span>
+          <input data-hrate="${ci}" class="small" style="width:110px;display:inline-block" placeholder="R$/hora" value="${c.rateCents ? esc((c.rateCents / 100).toFixed(2).replace('.', ',')) : ''}">
+          <button type="button" class="small secondary" data-hrsave="${ci}">Salvar valor</button>` : ''}</h3>
+      ${c.stores.map((st) => `<div class="table-wrap"><table>
+        <thead><tr><th>${esc(st.displayName)} · ${esc(fmtHM(st.minutes))}</th><th>Tempo</th><th>Origem</th><th>Motivo</th><th></th></tr></thead>
+        <tbody>${st.entries.length ? st.entries.map((e) => `<tr><td class="small">${esc(e.kind === 'auto' ? fmtDate(e.at) : fmtDate(e.at).split(',')[0])}</td>
+          <td>${esc(fmtHM(e.minutes))}</td>
+          <td class="small">${e.kind === 'auto' ? `${esc(e.from)} → ${esc(e.machines.join(', '))}` : `lançado por ${esc(e.by)}`}</td>
+          <td class="small">${esc(e.reason)}${e.kind === 'auto' && e.by ? ` <span class="muted">(${esc(e.by)})</span>` : ''}</td>
+          <td>${e.kind === 'manual' && (me.role === 'admin' || e.by === me.username) ? `<button type="button" class="small danger" data-hrdel="${esc(e.id)}">Apagar</button>` : ''}</td></tr>`).join('')
+          : '<tr><td colspan="5" class="muted small">Nenhum atendimento no mês.</td></tr>'}</tbody></table></div>`).join('')}`).join('')
+      : '<p class="muted small">Nenhum atendimento no mês.</p>';
+  }
+  $('#btnHours').addEventListener('click', () => { $('#hrMonth').innerHTML = ''; $('#hrGroup').value = ''; $('#dlgHours').showModal(); loadHours(); });
+  $('#hrMonth').addEventListener('change', loadHours);
+  $('#hrGroup').addEventListener('change', loadHours);
+  $('#hrClients').addEventListener('click', async (ev) => {
+    const save = ev.target.closest('[data-hrsave]');
+    const del = ev.target.closest('[data-hrdel]');
+    try {
+      if (save) {
+        const c = hrData.clients[Number(save.dataset.hrsave)];
+        await api('PUT', `/api/admin/groups/${c.id}/rate`, { rate: $(`[data-hrate="${save.dataset.hrsave}"]`).value });
+        loadHours();
+      } else if (del) {
+        if (!confirm('Apagar este lançamento?')) return;
+        await api('DELETE', `/api/admin/support-hours/entries/${encodeURIComponent(del.dataset.hrdel)}`);
+        loadHours();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); }
+  });
+  $('#hrForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', '/api/admin/support-hours/entries', { network: $('#hrNet').value, day: $('#hrDay').value, minutes: Number($('#hrMin').value), description: $('#hrDesc').value });
+      $('#hrMin').value = ''; $('#hrDesc').value = '';
+      loadHours();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); }
+  });
+  $('#btnAvail').addEventListener('click', () => { $('#avMonth').innerHTML = ''; $('#avNet').value = ''; $('#dlgAvail').showModal(); loadAvail(); });
+  $('#avMonth').addEventListener('change', loadAvail);
+  $('#avNet').addEventListener('change', loadAvail);
+
   // ---------- minha senha ----------
   $('#btnMyPass').addEventListener('click', () => {
     $('#mpCurrent').value = ''; $('#mpNew').value = ''; $('#mpNew2').value = '';
@@ -1127,7 +2356,7 @@
   const actionNames = {
     login: 'Login', login_failed: 'Login recusado', join: 'Entrou na rede', join_failed: 'Entrada recusada',
     network_create: 'Rede criada', network_update: 'Rede alterada', network_delete: 'Rede excluída',
-    member_rename: 'Máquina renomeada', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
+    member_rename: 'Máquina renomeada', member_note: 'Anotação da máquina alterada', weekly_summary_send: 'Resumo semanal enviado', member_remove: 'Máquina removida', stale_cleanup: 'Máquinas antigas removidas', key_revoke: 'Chave revogada', audit_export: 'Registro exportado', availability_export: 'Disponibilidade exportada', help_done: 'Pedido de ajuda resolvido', machine_message: 'Mensagem enviada para a máquina', exit_node_on: 'Internet da loja liberada', exit_node_off: 'Internet da loja desligada', invite_create: 'Convite criado', login_recovery: 'Login com código de recuperação', recovery_codes_generate: 'Códigos de recuperação gerados',
     invite_delete: 'Convite cancelado', key_create: 'Chave criada', policy_sync: 'Sincronização',
     join_request: 'Pediu para entrar', join_approve: 'Entrada aprovada', join_reject: 'Entrada recusada',
     user_create: 'Usuário criado', user_update: 'Usuário alterado', user_delete: 'Usuário removido', password_change: 'Trocou a própria senha',

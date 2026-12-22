@@ -18,13 +18,21 @@
     <div class="logo">RG<span>Connect</span> <span class="muted small">administração</span></div>
     <div class="toolbar">
       <span id="whoami" class="whoami hidden"></span>
-      <button id="btnTestNotify" class="secondary small hidden admin-only" title="Enviar mensagem de teste no Telegram">Testar aviso</button>
-      <button id="btnNotices" class="secondary small hidden admin-only" title="Últimos avisos enviados pelo Telegram, e as falhas">Avisos do Telegram</button>
+      <button id="btnTestNotify" class="secondary small hidden admin-only" title="Enviar mensagem de teste pelo Telegram e pelo WhatsApp">Testar aviso</button>
+      <button id="btnNotices" class="secondary small hidden admin-only" title="Últimos avisos enviados pelo Telegram e pelo WhatsApp, e as falhas">Avisos enviados</button>
       <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
       <button id="btnMap" class="secondary small hidden admin-only" title="Quem alcança quem entre as redes">Mapa de acesso</button>
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
+      <button id="btnRecordings" class="secondary small hidden admin-only" title="Sessões da tela pelo navegador gravadas nos últimos dias">Gravações</button>
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
+      <button id="btnHours" class="secondary small hidden" title="Horas de suporte por cliente no mês, para cobrança">Horas de suporte</button>
+      <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
+      <button id="btnGroups" class="secondary small hidden admin-only" title="Grupos de lojas por cliente: filtrar, mandar mensagem e pausar avisos de um grupo">Grupos</button>
+      <button id="btnMsgAll" class="secondary small hidden admin-only" title="A mesma mensagem na tela de todas as máquinas de todas as lojas">Mensagem para todas</button>
+      <button id="btnScripts" class="secondary small hidden" title="Scripts PowerShell aprovados pelo administrador, para rodar numa máquina ou em várias (app 1.22+)">Scripts</button>
+      <button id="btnChats" class="secondary small hidden" title="Conversas com as lojas pelo app RGConnect (1.19 ou mais novo)">Conversas <span id="chatCount" class="badge warn hidden"></span></button>
+      <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
       <button id="btnMyPass" class="secondary small hidden">Minha senha</button>
@@ -69,6 +77,7 @@
           <button id="btnNewNet" class="small admin-only" style="flex:0 0 auto">+ Nova rede</button>
         </div>
         <input id="search" type="search" placeholder="Buscar máquina, IP ou rede..." style="margin-top:10px" autocomplete="off">
+        <select id="groupFilter" class="hidden" style="margin-top:8px" aria-label="Filtrar por grupo"><option value="">Todos os grupos</option></select>
         <ul id="netList" class="netlist" style="margin-top:10px"></ul>
         <p id="noNets" class="muted small hidden">Nenhuma rede ainda. Crie a primeira.</p>
       </aside>
@@ -135,10 +144,30 @@
             <p id="noLinks" class="muted small hidden">Nenhuma ligação: esta rede está isolada.</p>
           </div>
 
+          <div id="devCard" class="card staff-only">
+            <div class="row" style="align-items:center">
+              <h2 style="margin:0">Aparelhos da rede local</h2>
+              <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnDevAdd" class="secondary small admin-only">Vigiar aparelho</button>
+              </div>
+            </div>
+            <p class="small muted">Uma máquina desta loja com o app RGConnect 1.10 ou mais novo testa cada aparelho a cada minuto (só tenta abrir a porta).
+              O resultado é informado pelo app. Se a rede avisa quando fica offline, o aviso sai depois de 3 testes sem resposta e quando volta.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Aparelho</th><th>Endereço</th><th>Situação</th><th></th></tr></thead>
+                <tbody id="devRows"></tbody>
+              </table>
+            </div>
+            <p id="noDevs" class="muted small hidden">Nenhum aparelho vigiado nesta rede.</p>
+          </div>
+
           <div class="card">
             <div class="row" style="align-items:center">
               <h2 style="margin:0">Membros <span id="dCount" class="muted small"></span></h2>
               <div class="actions" style="flex:0 0 auto;margin-top:0">
+                <button id="btnMsgNet" class="secondary small staff-only" title="A mesma mensagem na tela de todas as máquinas desta rede">Mensagem para a loja</button>
+                <button id="btnQuality" class="secondary small" title="Latência, uso do relé da VPS e quedas de cada máquina desta loja">Conexão</button>
                 <button id="btnStale" class="secondary small admin-only">Limpar antigas</button>
                 <button id="btnRefresh" class="secondary small">Atualizar</button>
               </div>
@@ -207,8 +236,38 @@
       </div>
       <label class="check"><input id="nfJoin" type="checkbox" checked> Aceitando novos membros</label>
       <label class="check"><input id="nfApproval" type="checkbox"> Exigir minha aprovação para quem entrar com a senha (convites não precisam)</label>
-      <label class="check"><input id="nfNotify" type="checkbox"> Avisar no Telegram quando máquinas desta rede ficarem offline</label>
+      <label class="check"><input id="nfNotify" type="checkbox"> Avisar (Telegram ou WhatsApp) quando máquinas desta rede ficarem offline, com disco quase cheio ou com problema</label>
+      <label class="check" title="Antes da Área de Trabalho Remota ou da tela pelo navegador, aparece na máquina &quot;O suporte quer acessar, permitir?&quot; (app 1.17+). A loja tem 2 minutos; o aceite fica no registro com o usuário do Windows. É um aviso com registro, não bloqueia a VPN."><input id="nfConsent" type="checkbox"> Pedir a autorização da loja antes de cada acesso remoto da equipe</label>
+      <label class="check" title="Uma máquina da loja com o app 1.14+ mede download e upload (uns 35 MB por dia, num servidor público de teste). Avisa se o download cair para menos da metade do normal."><input id="nfSpeed" type="checkbox"> Testar a velocidade da internet de madrugada (entre 2h e 5h) e avisar se cair muito</label>
       <label class="check"><input id="nfSupport" type="checkbox"> Rede de suporte (técnicos acessam todas as redes)</label>
+      <label>Serviços que a equipe pode reiniciar pelas ações rápidas (nome do serviço no Windows, separados por vírgula; vazio = só a fila de impressão)
+        <input id="nfServices" placeholder="ex.: NCAServicoPDV, MSSQL$NCA" autocomplete="off" spellcheck="false" maxlength="900">
+      </label>
+      <label>Portas liberadas nesta rede (vazio = todas)
+        <input id="nfPorts" placeholder="ex.: 3389, 5432, udp:53, 8000-8010" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="muted small">Vale para o que chega às máquinas desta rede vindo da própria rede e das ligações. A rede de suporte continua alcançando tudo, e o ping continua liberado.</p>
+      <div id="nfSchedBox">
+        <label class="check"><input id="nfSchedOn" type="checkbox"> Horário de acesso: fora dele, ninguém de fora alcança esta loja (nem o suporte)</label>
+        <div id="nfSchedWrap" class="hidden">
+          <div id="nfSchedDays" class="actions">
+            <label class="check"><input type="checkbox" value="1"> seg</label>
+            <label class="check"><input type="checkbox" value="2"> ter</label>
+            <label class="check"><input type="checkbox" value="3"> qua</label>
+            <label class="check"><input type="checkbox" value="4"> qui</label>
+            <label class="check"><input type="checkbox" value="5"> sex</label>
+            <label class="check"><input type="checkbox" value="6"> sáb</label>
+            <label class="check"><input type="checkbox" value="0"> dom</label>
+          </div>
+          <div class="row">
+            <div><label for="nfSchedStart">Das (Brasília)</label><input id="nfSchedStart" type="time" value="08:00"></div>
+            <div><label for="nfSchedEnd">Às</label><input id="nfSchedEnd" type="time" value="18:00"></div>
+          </div>
+          <p class="muted small">Dentro da loja as máquinas continuam se enxergando. Quem estiver conectado de fora perde o acesso em cerca de 1 minuto
+            quando o horário acaba. Horário que passa da meia-noite (22:00 às 06:00) vale a partir do dia marcado; o mesmo horário nos dois campos
+            libera o dia inteiro. Fora do horário, um administrador pode abrir por 1 a 24 horas no topo da rede.</p>
+        </div>
+      </div>
       <div id="netFormError" class="error hidden"></div>
       <div class="actions">
         <button type="submit" value="ok">Salvar</button>
@@ -329,6 +388,8 @@
     <div class="copy-wrap"><pre id="siApp"></pre><button class="small secondary" data-copy="siApp">Copiar</button></div>
     <label>Windows (PowerShell)</label>
     <div class="copy-wrap"><pre id="siPs"></pre><button class="small secondary" data-copy="siPs">Copiar</button></div>
+    <label>Windows sem nenhuma pergunta (vários caixas; rode num PowerShell de administrador ou pela ferramenta de implantação)</label>
+    <div class="copy-wrap"><pre id="siPsSilent"></pre><button class="small secondary" data-copy="siPsSilent">Copiar</button></div>
     <label>Celular (Android e iPhone, com o app oficial do Tailscale)</label>
     <div class="copy-wrap"><pre id="siPhone"></pre><button class="small secondary" data-copy="siPhone">Copiar</button></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
@@ -452,6 +513,134 @@
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
+  <dialog id="dlgShot" style="max-width:980px">
+    <form method="dialog">
+      <h2>Print da tela: <span id="shName"></span></h2>
+      <p id="shStatus" class="small"></p>
+      <div id="shImgWrap" class="hidden"><a id="shImgLink" target="_blank" rel="noopener"><img id="shImg" alt="Print da tela" style="max-width:100%;border:1px solid var(--line)"></a></div>
+      <h3>Prints anteriores desta máquina</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Pedido por</th><th>Resposta da loja</th><th></th></tr></thead>
+        <tbody id="shRows"></tbody>
+      </table></div>
+      <p class="muted small">A loja sempre precisa clicar em Enviar (sem resposta em 1 minuto, nada sai). As imagens ficam 7 dias e só a equipe vê.
+        Precisa do app RGConnect 1.16 ou mais novo.</p>
+      <div id="shotError" class="error hidden"></div>
+      <div class="actions">
+        <button type="button" id="btnShotAgain" class="secondary small">Pedir outro print</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgActions">
+    <form id="actionsForm" method="dialog">
+      <h2>Ações rápidas: <span id="qaName"></span></h2>
+      <div id="qaChoices"></div>
+      <p id="qaStatus" class="small" role="status"></p>
+      <h3>Ações anteriores desta máquina</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Ação</th><th>Pedido por</th><th>Resultado</th></tr></thead>
+        <tbody id="qaRows"></tbody>
+      </table></div>
+      <p class="muted small">Precisa do app RGConnect 1.18 ou mais novo. Na primeira vez, alguém na loja precisa clicar em <b>Preparar</b> e aceitar o
+        aviso de administrador do Windows uma vez; o app cria uma tarefa que só limpa a fila de impressão e reinicia os serviços cadastrados.
+        Serviço cadastrado depois precisa de um novo Preparar.</p>
+      <div id="actionsError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" id="qaGo">Fazer agora</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgReboot">
+    <form id="rebootForm" method="dialog">
+      <h2>Reiniciar: <span id="rbName"></span></h2>
+      <label class="check"><input type="radio" name="rbWhen" id="rbNow" value="agora" checked> Agora</label>
+      <label class="check"><input type="radio" name="rbWhen" id="rbLater" value="marcar"> Marcar para</label>
+      <input id="rbAt" type="datetime-local">
+      <p class="muted small">Na hora, a máquina mostra um aviso por cima das outras janelas com uma contagem de 5 minutos; a loja pode adiar
+        uma vez por 15 minutos. Precisa do app RGConnect 1.15 ou mais novo e da máquina ligada: se ela não ligar até 1 hora depois, o pedido
+        vence. Vai para o registro e para o Telegram.</p>
+      <div id="rebootError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok" class="danger">Pedir reinício</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgQuality" style="max-width:860px">
+    <form method="dialog">
+      <h2>Qualidade da conexão: <span id="qName"></span></h2>
+      <label for="qDays" class="small">Período</label>
+      <select id="qDays"><option value="1">últimas 24 horas</option><option value="7" selected>últimos 7 dias</option><option value="30">últimos 30 dias</option></select>
+      <p class="muted small">Latência até o servidor retransmissor mais próximo, medida pelo app 1.13 ou mais novo a cada 15 minutos (informado pela própria
+        máquina). "Pelo relé" é quando a conexão não consegue ir direto e passa pela VPS: funciona, mas fica mais lenta. Quedas e tempo offline
+        vêm do painel.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Latência</th><th>Típica / pior</th><th>Pelo relé</th><th>Quedas</th><th>Offline</th></tr></thead>
+        <tbody id="qRows"></tbody>
+      </table></div>
+      <p class="muted small"><span class="q-dot"></span> direto &nbsp; <span class="q-dot relay"></span> pelo relé. Linhas sem gráfico: máquina sem o app 1.13.</p>
+      <h3>Velocidade da internet</h3>
+      <p id="qSpeedInfo" class="muted small"></p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Download</th><th>Upload</th><th>Medido em</th></tr></thead>
+        <tbody id="qSpeed"></tbody>
+      </table></div>
+      <div class="actions"><button type="button" id="btnSpeedNow" class="small secondary staff-only">Testar velocidade agora</button></div>
+      <h3>Internet da loja</h3>
+      <p class="muted small">O endereço público de onde cada máquina fala com o painel (o IPv4, ou o começo do IPv6). Quando ele muda, por exemplo
+        quando a loja cai para o 4G de reserva, sai um aviso (redes com "Avisar"). Dê um nome a cada internet para o aviso ficar mais claro.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Internet agora</th><th>Desde</th></tr></thead>
+        <tbody id="qNet"></tbody>
+      </table></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Máquina</th><th>Trocou de</th><th>Para</th></tr></thead>
+        <tbody id="qNetChanges"></tbody>
+      </table></div>
+      <div id="qLabels" class="staff-only"></div>
+      <div id="qError" class="error hidden"></div>
+      <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgInventory" style="max-width:760px">
+    <h2>Inventário de <span id="invName"></span></h2>
+    <p id="invWhen" class="small muted"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Item</th><th>Valor</th></tr></thead>
+      <tbody id="invInfo"></tbody>
+    </table></div>
+    <h3>Discos</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Disco</th><th>Tamanho</th><th>Livre</th></tr></thead>
+      <tbody id="invDisks"></tbody>
+    </table></div>
+    <h3>Placas de rede</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Placa</th><th>Endereço físico (MAC)</th><th>IP na rede local</th></tr></thead>
+      <tbody id="invNics"></tbody>
+    </table></div>
+    <p id="invWifiOnly" class="small muted hidden">Esta máquina só tem Wi-Fi: o Wake-on-LAN quase nunca funciona sem o cabo de rede.</p>
+    <h3>Certificados digitais</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Certificado</th><th>CNPJ/CPF</th><th>Vence em</th></tr></thead>
+      <tbody id="invCerts"></tbody>
+    </table></div>
+    <p class="small muted">Certificados ICP-Brasil (A1) instalados no Windows desta máquina, lidos pelo app 1.12 ou mais novo. Arquivos .pfx soltos numa pasta não aparecem.</p>
+    <h3>Programas instalados (<span id="invProgCount"></span>)</h3>
+    <input id="invFilter" placeholder="Procurar programa" autocomplete="off">
+    <div class="table-wrap" style="max-height:34vh;overflow:auto;margin-top:8px"><table>
+      <thead><tr><th>Programa</th><th>Versão</th></tr></thead>
+      <tbody id="invProgs"></tbody>
+    </table></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
   <dialog id="dlgSessions" style="max-width:960px">
     <h2>Registro de sessões <span id="sesFor" class="muted small"></span></h2>
     <div class="row" style="align-items:flex-end">
@@ -477,6 +666,256 @@
     </div>
     <div id="sesError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgExit">
+    <form id="exitForm" method="dialog">
+      <h2>Navegar pela internet de <span id="exName"></span></h2>
+      <p class="small">Quem está na <b>rede de suporte</b> poderá escolher esta máquina no app RGConnect (menu da bandeja) e acessar sites
+        como se estivesse na loja. Nenhuma outra loja usa esta internet.</p>
+      <p class="small warn-text">Tudo o que for acessado por esse caminho sai com o endereço da loja e usa a internet dela.</p>
+      <label for="exHours">Por quanto tempo</label>
+      <select id="exHours">
+        <option value="1">1 hora</option><option value="2">2 horas</option><option value="4" selected>4 horas</option>
+        <option value="8">8 horas</option><option value="12">12 horas</option><option value="24">24 horas</option>
+      </select>
+      <p class="small muted">Desliga sozinho no fim. A máquina precisa do app RGConnect 1.8 ou mais novo, ligado; o app avisa na bandeja enquanto
+        estiver liberado. Fica no registro de atividades e vai para o Telegram e o WhatsApp.</p>
+      <div id="exitError" class="error hidden"></div>
+      <div class="actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Liberar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgHelp" style="max-width:760px">
+    <h2>Pedidos de ajuda</h2>
+    <p class="small muted">A loja pede pelo menu da bandeja do app RGConnect (1.9 ou mais novo). O pedido também chega no Telegram e no WhatsApp.
+      O painel não tem como provar de qual máquina veio: é informado pelo app.</p>
+    <div id="helpRows"></div>
+    <div id="helpError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgDev">
+    <form id="devForm" method="dialog">
+      <h2>Vigiar aparelho da rede local</h2>
+      <label for="devName">Nome</label>
+      <input id="devName" maxlength="60" placeholder="Ex.: impressora fiscal" required>
+      <div class="row">
+        <div style="flex:2 1 160px"><label for="devIp">Endereço na rede da loja</label><input id="devIp" placeholder="192.168.0.50" inputmode="decimal" required></div>
+        <div style="flex:1 1 90px"><label for="devPort">Porta</label><input id="devPort" type="number" min="1" max="65535" placeholder="9100" required></div>
+      </div>
+      <p class="muted small">Só endereços da rede local (10.x, 172.16 a 172.31, 192.168.x). Portas comuns: 9100 impressora de rede,
+        554 câmera (RTSP), 1433 SQL Server, 5432 PostgreSQL, 3389 área de trabalho remota.</p>
+      <div id="devError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Vigiar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgGroups" style="max-width:820px">
+    <form method="dialog">
+      <h2>Grupos de lojas</h2>
+      <p class="muted small">Junte as lojas de um mesmo cliente. Um grupo filtra a lista de redes e permite mandar a mesma mensagem para a tela de
+        todas as máquinas do grupo ou pausar os avisos de todas as lojas dele. Uma loja pode estar em mais de um grupo. Contas cliente não veem os grupos.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Grupo</th><th>Lojas</th><th></th></tr></thead>
+        <tbody id="grpRows"></tbody>
+      </table></div>
+      <h3 id="grpFormTitle">Novo grupo</h3>
+      <label for="grpName">Nome</label>
+      <input id="grpName" maxlength="40" placeholder="ex.: Rede Mundo das Delícias" autocomplete="off">
+      <p class="small" style="margin:8px 0 4px">Lojas do grupo</p>
+      <div id="grpNets" class="actions" style="max-height:220px;overflow:auto"></div>
+      <div id="grpError" class="error hidden"></div>
+      <div class="actions">
+        <button type="button" id="grpSave">Salvar grupo</button>
+        <button type="button" id="grpNew" class="secondary hidden">Novo grupo</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgEvents" style="max-width:860px">
+    <h2>Erros do Windows: <span id="evName"></span></h2>
+    <p class="muted small">Do log de eventos do Windows, lidos pelo app 1.20 ou mais novo a cada 15 minutos (informado pela própria máquina). Avisam
+      (redes com "Avisar"): desligamento inesperado, tela azul e erro de disco sempre; programa travando só se for um dos programas do PDV abaixo.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>O quê</th><th>Programa</th><th>Detalhe</th></tr></thead>
+      <tbody id="evRows"></tbody>
+    </table></div>
+    <label for="evPdv" class="small">Programas do PDV desta rede (nome do arquivo, separados por vírgula): travar um deles avisa</label>
+    <input id="evPdv" placeholder="ex.: NCAPDV.exe, NCAADM.exe" maxlength="900" autocomplete="off" spellcheck="false">
+    <div class="actions"><button type="button" id="evPdvSave" class="small secondary admin-only">Salvar programas do PDV</button></div>
+    <div id="evError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgScripts" style="max-width:1000px">
+    <h2>Scripts aprovados</h2>
+    <p class="muted small">Só o administrador cadastra e muda; cada versão fica no registro. O app 1.22+ roda o script como está, sem parâmetros: como o
+      usuário da máquina, ou com o aviso de administrador do Windows (UAC) na loja quando marcado. Se a rede pede a autorização da loja, ela aceita
+      antes. Até 5 minutos; a saída fica guardada 90 dias. Técnico roda numa máquina por vez; em várias, só o administrador.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Script</th><th>Versão</th><th></th></tr></thead>
+      <tbody id="scRows"></tbody>
+    </table></div>
+    <details id="scEditBox" class="admin-only">
+      <summary id="scEditTitle">Novo script</summary>
+      <label for="scName">Nome</label><input id="scName" maxlength="60" autocomplete="off">
+      <label for="scDesc">Para que serve</label><input id="scDesc" maxlength="200" autocomplete="off">
+      <label for="scBody">Script PowerShell (até 8.000 caracteres)</label>
+      <textarea id="scBody" rows="10" maxlength="8000" spellcheck="false" style="font-family:monospace"></textarea>
+      <label class="check"><input id="scAdmin" type="checkbox"> Precisa de administrador (o Windows pede a permissão na loja a cada vez)</label>
+      <div class="actions"><button type="button" id="scSave" class="small">Salvar script</button><button type="button" id="scNew" class="small secondary">Limpar</button></div>
+    </details>
+    <h3>Rodar</h3>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="scRunScript">Script</label><select id="scRunScript"></select></div>
+      <div><label for="scRunNet">Rede</label><select id="scRunNet"></select></div>
+    </div>
+    <div id="scRunNodes" class="actions" style="max-height:180px;overflow:auto"></div>
+    <div class="actions"><button type="button" id="scRun" class="small">Rodar nas máquinas marcadas</button></div>
+    <h3>Execuções</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Script</th><th>Máquina</th><th>Quem</th><th>Situação</th></tr></thead>
+      <tbody id="scRuns"></tbody>
+    </table></div>
+    <div id="scError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgPeriph" style="max-width:820px">
+    <h2>Periféricos: <span id="pfName"></span></h2>
+    <p class="muted small">Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados na máquina, lidos pelo app 1.21 ou mais novo (informado pela
+      própria máquina). Marque o que vigiar: se sumir (ou a impressora ficar offline) por mais de 5 minutos, sai um aviso, e outro quando voltar
+      (redes com "Avisar"). Máquina com aparelho vigiado manda a lista a cada 2 minutos.</p>
+    <p id="pfInfo" class="small"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Tipo</th><th>Aparelho</th><th>Situação</th><th></th></tr></thead>
+      <tbody id="pfRows"></tbody>
+    </table></div>
+    <div id="pfError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgChats" style="max-width:760px">
+    <h2>Conversas com as lojas</h2>
+    <p class="muted small">A pessoa na loja escreve pela bandeja do RGConnect (Conversar com o suporte, app 1.19+). Clique numa conversa para responder;
+      para começar uma, use o botão Conversa da máquina. A máquina é identificada pelo IP da VPN que o app informa.</p>
+    <div id="chatList"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgChat" style="max-width:640px">
+    <form id="chatForm" method="dialog">
+      <h2>Conversa com <span id="chatName"></span></h2>
+      <div id="chatHist" class="chat-hist"></div>
+      <label for="chatText" class="small">Sua mensagem (aparece na janela de conversa do app na loja; com a janela fechada, ela abre em até 1 minuto)</label>
+      <textarea id="chatText" rows="2" maxlength="500"></textarea>
+      <div id="chatError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Enviar</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgMsg">
+    <form id="msgForm" method="dialog">
+      <h2>Mensagem para <span id="msgName"></span></h2>
+      <label for="msgText">Aparece na tela da máquina, pelo app RGConnect (1.9 ou mais novo)</label>
+      <textarea id="msgText" rows="4" maxlength="300" placeholder="Ex.: vou acessar seu computador agora para ver a impressora"></textarea>
+      <p class="muted small">Até 300 caracteres. Chega em até 1 minuto se a máquina estiver ligada, e vale por 24 horas. Fica no registro de atividades.
+        Não mande senha nem dado sigiloso.</p>
+      <div id="msgHist" class="small"></div>
+      <div id="msgError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Enviar</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgAvail" style="max-width:960px">
+    <h2>Disponibilidade por loja</h2>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="avMonth">Mês</label><select id="avMonth"></select></div>
+      <div><label for="avNet">Rede</label><select id="avNet"><option value="">Todas</option></select></div>
+      <div style="flex:0 0 auto"><a id="avExport" href="#" download class="small">Baixar planilha</a></div>
+    </div>
+    <p id="avNote" class="small muted"></p>
+    <div id="avNets"></div>
+    <div id="avError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgRecordings" style="max-width:960px">
+    <h2>Gravações da tela pelo navegador</h2>
+    <p id="recInfo" class="muted small"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Máquina</th><th>Quem abriu</th><th>Motivo</th><th>Duração</th><th></th></tr></thead>
+      <tbody id="recRows"></tbody>
+    </table></div>
+    <div id="recError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgHours" style="max-width:980px">
+    <h2>Horas de suporte por cliente</h2>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="hrMonth">Mês</label><select id="hrMonth"></select></div>
+      <div><label for="hrGroup">Cliente (grupo)</label><select id="hrGroup"><option value="">Todos</option></select></div>
+      <div style="flex:0 0 auto"><a id="hrExport" href="#" download class="small">Baixar planilha</a></div>
+    </div>
+    <p class="small muted">Conexões que partiram da rede de suporte para a loja (informadas pelo app do PC de suporte; pedaços da mesma conexão
+      a menos de 5 minutos viram um atendimento só), com o motivo do acesso aberto pelo painel, mais os lançamentos manuais. Cliente é o grupo
+      de lojas; lojas sem grupo aparecem sozinhas. A tela pelo navegador não aparece nas conexões: lance à mão.</p>
+    <div id="hrClients"></div>
+    <h3>Lançar atendimento</h3>
+    <form id="hrForm" class="row" style="align-items:flex-end">
+      <div><label for="hrNet">Loja</label><select id="hrNet" required></select></div>
+      <div style="flex:0 1 150px"><label for="hrDay">Dia</label><input id="hrDay" type="date" required></div>
+      <div style="flex:0 1 110px"><label for="hrMin">Minutos</label><input id="hrMin" type="number" min="1" max="1440" required></div>
+      <div style="flex:2 1 220px"><label for="hrDesc">Atendimento</label><input id="hrDesc" maxlength="200" placeholder="ex.: visita para trocar a impressora" required></div>
+      <div style="flex:0 0 auto"><button type="submit" class="small">Lançar</button></div>
+    </form>
+    <div id="hrError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgReason">
+    <form id="reasonForm" method="dialog">
+      <h2><span id="rsWhat">Área de Trabalho Remota</span>: <span id="rsName"></span></h2>
+      <label for="rsText">Motivo do acesso</label>
+      <input id="rsText" list="rsList" maxlength="200" autocomplete="off" placeholder="Ex.: erro na emissão de nota no caixa 2">
+      <datalist id="rsList"></datalist>
+      <p id="rsHint" class="muted small">Vai para o registro de atividades e para o relatório mensal da loja (o cliente vê o motivo, sem o nome de quem acessou).</p>
+      <p id="rsWait" class="small hidden" role="status"></p>
+      <div id="reasonError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" id="rsGo" value="ok">Baixar o arquivo .rdp</button>
+        <button type="button" id="rsSkip" class="secondary admin-only hidden" title="Só em emergência: abre sem o Permitir da loja. Pede o motivo, que vai para o registro e para o Telegram/WhatsApp.">Pular a autorização</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgNote">
+    <form id="noteForm" method="dialog">
+      <h2>Anotação: <span id="ntName"></span></h2>
+      <label for="ntText">O que a equipe precisa saber desta máquina</label>
+      <textarea id="ntText" rows="5" maxlength="500" placeholder="Ex.: caixa 2, impressora fiscal no USB, fica ligado direto"></textarea>
+      <p class="muted small">Até 500 caracteres. Aparece para administradores e técnicos e entra na busca. Clientes não veem.
+        Não guarde senhas aqui. Para apagar, deixe em branco e salve.</p>
+      <p id="ntInfo" class="muted small"></p>
+      <div id="noteError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Salvar</button>
+        <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlgMyPass">
@@ -533,7 +972,7 @@
   </dialog>
 
   <dialog id="dlgNotices" style="max-width:900px">
-    <h2>Avisos do Telegram</h2>
+    <h2>Avisos enviados</h2>
     <p id="noticeSummary" class="small muted"></p>
     <div id="noticeAlert" class="notice small hidden"></div>
     <div class="table-wrap" style="max-height:50vh;overflow:auto">
@@ -542,9 +981,15 @@
         <tbody id="noticeRows"></tbody>
       </table>
     </div>
-    <p class="small muted">Guarda os últimos 90 dias (até 1000 avisos). A conexão com o Telegram é conferida sozinha a cada 6 horas, sem mandar mensagem.</p>
+    <div id="weeklyBox" class="hidden">
+      <h3>Resumo semanal <span id="weeklyWhen" class="small muted"></span></h3>
+      <pre id="weeklyText" class="weekly-text"></pre>
+      <button type="button" id="weeklySend" class="secondary small">Enviar este resumo agora</button>
+    </div>
+    <p class="small muted">Guarda os últimos 90 dias (até 1000 avisos). A conexão com o Telegram é conferida sozinha a cada 6 horas, sem mandar mensagem. Os avisos do WhatsApp aparecem com [WhatsApp] na frente.</p>
     <div class="actions">
       <button type="button" id="noticeTest" class="secondary">Enviar aviso de teste</button>
+      <button type="button" id="weeklyPreview" class="secondary">Ver resumo semanal</button>
       <button type="button" class="secondary" data-close>Fechar</button>
     </div>
   </dialog>

@@ -169,6 +169,7 @@ namespace RGConnectTray
         public readonly CheckBox Startup = new CheckBox { Text = "Iniciar o RGConnect junto com o Windows", AutoSize = true, Font = UI.Base };
         public readonly CheckBox AutoReconnect = new CheckBox { Text = "Religar sozinho se a VPN ficar desligada sem eu pedir", AutoSize = true, Font = UI.Base };
         public readonly CheckBox AutoUpdate = new CheckBox { Text = "Instalar versões novas sem perguntar (só versões assinadas)", AutoSize = true, Font = UI.Base };
+        public readonly CheckBox ReceiveFiles = new CheckBox { Text = "Receber arquivos do suporte pela VPN", AutoSize = true, Font = UI.Base };
 
         public SettingsForm(AppConfig cfg, bool startup)
         {
@@ -184,10 +185,18 @@ namespace RGConnectTray
             Startup.Checked = startup;
             AutoReconnect.Checked = cfg.AutoReconnect;
             AutoUpdate.Checked = cfg.AutoUpdate;
+            ReceiveFiles.Checked = cfg.ReceiveFiles;
             flow.Controls.Add(Notify);
             flow.Controls.Add(Startup);
             flow.Controls.Add(AutoReconnect);
             flow.Controls.Add(AutoUpdate);
+            flow.Controls.Add(ReceiveFiles);
+            flow.Controls.Add(new Label
+            {
+                Text = "Os arquivos chegam em Documentos\\Arquivos RGConnect. Só a equipe de suporte consegue mandar. " +
+                       "Ao ligar, o Windows pede permissão de administrador uma vez, para liberar o firewall.",
+                AutoSize = true, MaximumSize = new Size(360, 0), ForeColor = SystemColors.GrayText, Font = UI.Small,
+            });
             var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 360, Margin = new Padding(0, 14, 0, 0) };
             var ok = UI.Button("Salvar", DialogResult.OK);
             var cancel = UI.Button("Cancelar", DialogResult.Cancel);
@@ -198,6 +207,255 @@ namespace RGConnectTray
             CancelButton = cancel;
             UI.Fill(this, flow);
         }
+    }
+
+    /// <summary>Pedido de ajuda: uma frase curta que chega ao suporte no Telegram e no WhatsApp.</summary>
+    public class HelpRequestForm : Form
+    {
+        public readonly TextBox Message = new TextBox { Multiline = true, Font = UI.Base, Width = 360, Height = 90, MaxLength = HelpDesk.MaxChars, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true };
+        readonly Label error = new Label { AutoSize = true, ForeColor = Color.Firebrick, Font = UI.Small, Visible = false, MaximumSize = new Size(360, 0) };
+        readonly Label counter = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Font = UI.Small };
+
+        public HelpRequestForm(string machine)
+        {
+            UI.Dialog(this, "Pedir ajuda ao suporte");
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = "O que está acontecendo?", AutoSize = true, Font = UI.Bold, Margin = new Padding(0, 0, 0, 2) });
+            flow.Controls.Add(new Label { Text = "O suporte recebe o pedido na hora, com o nome desta máquina (" + machine + ").", AutoSize = true, MaximumSize = new Size(360, 0), Font = UI.Small, ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, 6) });
+            flow.Controls.Add(Message);
+            counter.Text = "0 de " + HelpDesk.MaxChars;
+            Message.TextChanged += (s, e) => { counter.Text = Message.TextLength + " de " + HelpDesk.MaxChars; error.Visible = false; };
+            flow.Controls.Add(counter);
+            flow.Controls.Add(new Label { Text = "Não escreva senhas aqui.", AutoSize = true, ForeColor = SystemColors.GrayText, Font = UI.Small });
+            flow.Controls.Add(error);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 360, Margin = new Padding(0, 14, 0, 0) };
+            var ok = UI.Button("Enviar pedido", DialogResult.OK);
+            var cancel = UI.Button("Cancelar", DialogResult.Cancel);
+            ok.Click += (s, e) =>
+            {
+                var err = HelpDesk.Validate(Message.Text);
+                if (err == null) return;
+                error.Text = err;
+                error.Visible = true;
+                DialogResult = DialogResult.None;
+            };
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(ok);
+            flow.Controls.Add(buttons);
+            CancelButton = cancel;
+            UI.Fill(this, flow);
+        }
+    }
+
+    /// <summary>Mensagem do suporte mostrada na tela da loja. Fica por cima das outras janelas até a pessoa fechar.</summary>
+    public class SupportMessageForm : Form
+    {
+        public SupportMessageForm(SupportMessage m)
+        {
+            UI.Dialog(this, "Mensagem do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = HelpDesk.Header(m), AutoSize = true, ForeColor = SystemColors.GrayText, Font = UI.Small });
+            flow.Controls.Add(new Label { Text = m.Text, AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false, Margin = new Padding(0, 6, 0, 0) });
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 380, Margin = new Padding(0, 16, 0, 0) };
+            var ok = UI.Button("Entendi", DialogResult.OK);
+            buttons.Controls.Add(ok);
+            flow.Controls.Add(buttons);
+            AcceptButton = ok;
+            CancelButton = ok;
+            UI.Fill(this, flow);
+        }
+    }
+
+    /// <summary>
+    /// Aviso de reinício pedido pelo suporte: por cima das outras janelas, com contagem. Não fecha pelo X: só "Reiniciar agora" ou
+    /// "Adiar 15 minutos" (uma vez). Resultado: Postponed = true se adiou; senão reinicia quando a contagem acaba.
+    /// </summary>
+    public class RebootForm : Form
+    {
+        public bool Postponed;
+        int left;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 56), Font = new Font("Segoe UI Semibold", 26f), Margin = new Padding(0, 10, 0, 0) };
+        readonly Timer timer = new Timer { Interval = 1000 };
+        bool done;
+
+        public RebootForm(RebootOrder o)
+        {
+            UI.Dialog(this, "Reinício pedido pelo suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            left = o.Seconds;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = Reboot.Message(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false });
+            clock.Text = Reboot.Countdown(left);
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Width = 380, Margin = new Padding(0, 16, 0, 0) };
+            var now = UI.Button("Reiniciar agora");
+            now.Click += (s, e) => Finish(false);
+            buttons.Controls.Add(now);
+            if (o.CanPostpone)
+            {
+                var later = UI.Button("Adiar 15 minutos");
+                later.Click += (s, e) => Finish(true);
+                buttons.Controls.Add(later);
+            }
+            else flow.Controls.Add(new Label { Text = "O reinício já foi adiado uma vez.", AutoSize = true, Font = UI.Small, ForeColor = SystemColors.GrayText });
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            // tamanho fixo: o AutoSize do FlowLayoutPanel no Mono deixava a linha dos botões de fora
+            buttons.AutoSize = false;
+            buttons.Size = new Size(380, 40);
+            AutoSize = false;
+            ClientSize = new Size(420, 260);
+            timer.Tick += (s, e) => { left--; clock.Text = Reboot.Countdown(left); if (left <= 0) Finish(false); };
+            Shown += (s, e) => timer.Start();
+            FormClosing += (s, e) => { if (!done && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
+        }
+
+        void Finish(bool postpone)
+        {
+            if (done) return;
+            done = true;
+            timer.Stop();
+            Postponed = postpone;
+            Close();
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
+    }
+
+    /// <summary>
+    /// Pergunta da loja antes do print: Enviar ou Não enviar, com contagem. Sem resposta até o fim da contagem, nada sai (Answer = null).
+    /// </summary>
+    public class ScreenshotAskForm : Form
+    {
+        public bool? Answer;
+        int left;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 24), Font = UI.Small, ForeColor = SystemColors.GrayText };
+        readonly Timer timer = new Timer { Interval = 1000 };
+
+        public ScreenshotAskForm(ScreenshotOrder o)
+        {
+            UI.Dialog(this, "Pedido do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            left = o.Seconds;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = Screenshot.Question(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false });
+            clock.Text = Tick();
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(380, 40), WrapContents = false, Margin = new Padding(0, 12, 0, 0) };
+            var yes = UI.Button("Enviar");
+            var no = UI.Button("Não enviar");
+            yes.Click += (s, e) => { Answer = true; Close(); };
+            no.Click += (s, e) => { Answer = false; Close(); };
+            buttons.Controls.Add(yes);
+            buttons.Controls.Add(no);
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            AutoSize = false;
+            ClientSize = new Size(420, 230);
+            // Enter não envia sem querer: o botão padrão é "Não enviar"
+            AcceptButton = no;
+            CancelButton = no;
+            timer.Tick += (s, e) => { left--; clock.Text = Tick(); if (left <= 0) { Answer = null; Close(); } };
+            Shown += (s, e) => timer.Start();
+            FormClosed += (s, e) => timer.Stop();
+        }
+
+        string Tick() { return "Sem resposta em " + Reboot.Countdown(left) + ", nada é enviado."; }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
+    }
+
+    /// <summary>Primeira ação rápida nesta máquina (ou serviço novo): pergunta se pode preparar a tarefa do Windows (pede o UAC).</summary>
+    public class QuickPrepareForm : Form
+    {
+        public bool? Answer;
+        int left = 120;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 24), Font = UI.Small, ForeColor = SystemColors.GrayText };
+        readonly Timer timer = new Timer { Interval = 1000 };
+
+        public QuickPrepareForm(QuickOrder o)
+        {
+            UI.Dialog(this, "Ações rápidas do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = QuickActions.Question(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Base, UseMnemonic = false });
+            clock.Text = Tick();
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(380, 40), WrapContents = false, Margin = new Padding(0, 12, 0, 0) };
+            var yes = UI.Button("Preparar");
+            var no = UI.Button("Agora não");
+            yes.Click += (s, e) => { Answer = true; Close(); };
+            no.Click += (s, e) => { Answer = false; Close(); };
+            buttons.Controls.Add(yes);
+            buttons.Controls.Add(no);
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            AutoSize = false;
+            ClientSize = new Size(420, 230);
+            AcceptButton = no;
+            CancelButton = no;
+            timer.Tick += (s, e) => { left--; clock.Text = Tick(); if (left <= 0) { Answer = null; Close(); } };
+            Shown += (s, e) => timer.Start();
+            FormClosed += (s, e) => timer.Stop();
+        }
+
+        string Tick() { return "Sem resposta em " + Reboot.Countdown(left) + ", nada é feito."; }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
+    }
+
+    /// <summary>Pedido de acesso da equipe (redes com a autorização da loja ligada): Permitir ou Negar, com 2 minutos para responder.</summary>
+    public class ConsentForm : Form
+    {
+        public bool? Answer;
+        int left;
+        readonly Label clock = new Label { AutoSize = false, Size = new Size(380, 24), Font = UI.Small, ForeColor = SystemColors.GrayText };
+        readonly Timer timer = new Timer { Interval = 1000 };
+
+        public ConsentForm(ConsentOrder o)
+        {
+            UI.Dialog(this, "Pedido de acesso do suporte");
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            left = o.Seconds;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            flow.Controls.Add(new Label { Text = Consent.Question(o), AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Title, UseMnemonic = false });
+            var why = Consent.ReasonLine(o);
+            if (why.Length > 0) flow.Controls.Add(new Label { Text = why, AutoSize = true, MaximumSize = new Size(380, 0), Font = UI.Base, UseMnemonic = false, Margin = new Padding(0, 6, 0, 0) });
+            clock.Text = Tick();
+            flow.Controls.Add(clock);
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = false, Size = new Size(380, 40), WrapContents = false, Margin = new Padding(0, 12, 0, 0) };
+            var yes = UI.Button("Permitir");
+            var no = UI.Button("Negar");
+            yes.Click += (s, e) => { Answer = true; Close(); };
+            no.Click += (s, e) => { Answer = false; Close(); };
+            buttons.Controls.Add(yes);
+            buttons.Controls.Add(no);
+            flow.Controls.Add(buttons);
+            UI.Fill(this, flow);
+            AutoSize = false;
+            ClientSize = new Size(420, why.Length > 0 ? 265 : 230);
+            // Enter não permite sem querer: o botão padrão é "Negar"
+            AcceptButton = no;
+            CancelButton = no;
+            timer.Tick += (s, e) => { left--; clock.Text = Tick(); if (left <= 0) { Answer = null; Close(); } };
+            Shown += (s, e) => timer.Start();
+            FormClosed += (s, e) => timer.Stop();
+        }
+
+        string Tick() { return "Sem resposta em " + Reboot.Countdown(left) + ", o acesso não é liberado."; }
+
+        protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }
     }
 
     /// <summary>Escolha das redes locais que esta máquina vai oferecer como sub-rede.</summary>

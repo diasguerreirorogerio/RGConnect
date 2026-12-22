@@ -1,4 +1,8 @@
-import { buildPolicy, policyToString, routesFromNodes } from './policy.js';
+import { buildPolicy, policyToString, routesFromNodes, normalizePorts, portList } from './policy.js';
+import { normalizeSchedule, parseSchedule, describeSchedule, accessState, ScheduleError, OPEN_DEFAULT_HOURS, OPEN_MAX_HOURS } from './schedule.js';
+import { sqlTime, isoTime } from './sessions-log.js';
+import { pausedUntilMs } from './alert-pause.js';
+import { parseServices, QuickError } from './quick-actions.js';
 import { parseIPv4Cidr, toVia, fromVia, describeRoute, routerCommands, isExitRoute, MAX_SITE_ID } from './routes.js';
 import crypto from 'node:crypto';
 import { hashPassword, verifyPassword, randomCode, safeEqualStrings } from './auth.js';
@@ -34,7 +38,19 @@ export function normalizeHostname(name) {
   return h;
 }
 
-function toNetworkDto(n) {
+function servicesOrError(input) {
+  try { return parseServices(input); } catch (e) { if (e instanceof QuickError) throw new UserError(e.message); throw e; }
+}
+
+function parsePorts(input) {
+  try { return normalizePorts(input); } catch (e) { throw new UserError(e.message); }
+}
+
+const openUntilMs = (n) => (n && n.open_until ? Date.parse(isoTime(n.open_until)) : null);
+
+function toNetworkDto(n, t = Date.now()) {
+  const sched = n.is_support ? null : parseSchedule(n.access_schedule);
+  const state = accessState(n, t, openUntilMs(n));
   return {
     id: n.id,
     name: n.name,
@@ -44,8 +60,21 @@ function toNetworkDto(n) {
     joinEnabled: !!n.join_enabled,
     requireApproval: !!n.require_approval,
     notifyOffline: !!n.notify_offline,
+    // testar a velocidade da internet de madrugada (app 1.14+)
+    speedTest: !!n.speed_test,
+    requireConsent: !!n.require_consent,
+    quickServices: n.quick_services || '',
+    // [] = todas as portas
+    allowedPorts: portList(n),
     maxMembers: n.max_members,
     createdAt: n.created_at,
+    // horário de acesso: null = sem restrição; accessOpen = alguém de fora pode alcançar agora
+    schedule: sched,
+    scheduleText: describeSchedule(sched),
+    accessOpen: state.open,
+    openUntil: state.override ? isoTime(n.open_until) : null,
+    // avisos pausados até (null = não pausados)
+    alertsPausedUntil: pausedUntilMs(n, t) !== null ? isoTime(n.alerts_paused_until) : null,
   };
 }
 
@@ -108,6 +137,11 @@ export const HEALTH_CODES = {
   rdp_porta: { level: 'warn', label: 'RDP sem porta', hint: 'A Área de Trabalho Remota está ligada, mas a porta 3389 não está escutando.' },
   rdp_firewall: { level: 'warn', label: 'RDP bloqueado no firewall', hint: 'O firewall do Windows não libera a Área de Trabalho Remota.' },
   rdp_desligado: { level: 'info', label: 'RDP desligado', hint: 'A Área de Trabalho Remota está desligada nesta máquina. Só importa se for preciso acessá-la por RDP.' },
+  // app 1.11: saúde do Windows. Só aparecem na tela (alert: false): não geram aviso no Telegram nem no WhatsApp.
+  reinicio_pendente: { level: 'warn', alert: false, label: 'Windows esperando reiniciar', hint: 'Uma atualização do Windows só termina depois de reiniciar o computador.' },
+  windows_desatualizado: { level: 'warn', alert: false, label: 'Windows sem atualizações', hint: 'A última atualização instalada tem mais de 45 dias. Abra o Windows Update e procure atualizações.' },
+  antivirus_desligado: { level: 'warn', alert: false, label: 'antivírus desligado', hint: 'A Central de Segurança do Windows não mostra nenhum antivírus ligado. Abra Segurança do Windows > Proteção contra vírus e ameaças.' },
+  tailscale_antigo: { level: 'warn', alert: false, label: 'Tailscale antigo', hint: 'O cliente Tailscale desta máquina é mais antigo que o recomendado. Baixe a versão atual em tailscale.com/download e instale por cima.' },
 };
 const HEALTH_ORDER = { fail: 0, warn: 1, info: 2 };
 const HEALTH_MAX_AGE_MS = 48 * 3600e3;
@@ -130,7 +164,7 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-export function createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion = () => null }) {
+export function createService({ db, hs, loginServer, publicUrl, magicDomain, currentAppVersion = () => null, now = () => Date.now() }) {
   const getNetwork = (id) => db.prepare('SELECT * FROM networks WHERE id = ?').get(id);
   const getNetworkByName = (name) => db.prepare('SELECT * FROM networks WHERE name = ?').get(name);
   const allNetworks = () => db.prepare('SELECT * FROM networks ORDER BY display_name COLLATE NOCASE').all();
@@ -150,11 +184,68 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return { from: l.from_name, to: l.to_name, srcIps };
   });
 
+  // ---------- horário de acesso ----------
+
+  /** Nomes das redes fora do horário agora (a rede de suporte nunca entra). */
+  const closedNetworks = (nets = allNetworks(), t = now()) => nets.filter((n) => !accessState(n, t, openUntilMs(n)).open).map((n) => n.name).sort();
+  let appliedClosed = null;   // situação usada na última política enviada (null = ainda não enviada por este processo)
+
   async function syncPolicy() {
     const nodes = await hs.listNodes();
-    const policy = policyToString(buildPolicy(allNetworks(), routesFromNodes(nodes), linkPairs(nodes)));
+    const nets = allNetworks();
+    const closed = closedNetworks(nets);
+    const policy = policyToString(buildPolicy(nets, routesFromNodes(nodes), linkPairs(nodes), closed));
     await hs.setPolicy(policy);
+    appliedClosed = closed.join(',');
     return policy;
+  }
+
+  /**
+   * Roda a cada minuto: se alguma rede entrou ou saiu do horário (ou a exceção acabou), refaz a política.
+   * Devolve as mudanças [{ name, display, closed }] (vazio quando nada mudou). Se o Headscale falhar, tenta no minuto seguinte.
+   */
+  async function sweepSchedules() {
+    const nets = allNetworks();
+    const closed = closedNetworks(nets);
+    const key = closed.join(',');
+    if (key === appliedClosed) return [];
+    const before = new Set(appliedClosed === null ? [] : appliedClosed.split(',').filter(Boolean));
+    const first = appliedClosed === null;
+    await syncPolicy();
+    // exceções vencidas: limpa o campo
+    db.prepare("UPDATE networks SET open_until = '' WHERE open_until != '' AND open_until <= ?").run(sqlTime(now()));
+    if (first) return [];
+    const changes = [];
+    for (const n of nets) {
+      const isClosed = closed.includes(n.name);
+      if (isClosed !== before.has(n.name)) changes.push({ name: n.name, display: n.display_name || n.name, closed: isClosed });
+    }
+    return changes;
+  }
+
+  const isNetworkClosed = (name) => closedNetworks().includes(name);
+
+  /** Abre a rede fora do horário por 1 a 24 horas (administrador). */
+  async function openNetwork(id, hours) {
+    const n = getNetwork(id);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    if (!parseSchedule(n.access_schedule) || n.is_support) throw new UserError('Esta rede não tem horário de acesso.');
+    const h = hours === undefined || hours === null || hours === '' ? OPEN_DEFAULT_HOURS : Number(hours);
+    if (!Number.isInteger(h) || h < 1 || h > OPEN_MAX_HOURS) throw new UserError(`Informe de 1 a ${OPEN_MAX_HOURS} horas.`);
+    const until = now() + h * 3600e3;
+    db.prepare('UPDATE networks SET open_until = ? WHERE id = ?').run(sqlTime(until), id);
+    try { await syncPolicy(); } catch (e) { db.prepare('UPDATE networks SET open_until = ? WHERE id = ?').run(n.open_until || '', id); throw e; }
+    return { ...toNetworkDto(getNetwork(id), now()), hours: h, until: isoTime(sqlTime(until)) };
+  }
+
+  /** Encerra a exceção agora (volta a valer o horário). */
+  async function closeNetworkOverride(id) {
+    const n = getNetwork(id);
+    if (!n) throw new UserError('Rede não encontrada.', 404);
+    if (!n.open_until) throw new UserError('Esta rede não está aberta fora do horário.', 404);
+    db.prepare("UPDATE networks SET open_until = '' WHERE id = ?").run(id);
+    await syncPolicy();
+    return toNetworkDto(getNetwork(id), now());
   }
 
   // Garante que toda rede do painel tem um usuário correspondente no Headscale.
@@ -180,7 +271,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return allNetworks().map((n) => {
       const members = nodes.filter((x) => x.user?.name === n.name);
       return {
-        ...toNetworkDto(n),
+        ...toNetworkDto(n, now()),
         siteId: n.id,
         pendingCount: db.prepare(`SELECT COUNT(*) AS c FROM join_requests WHERE network_id = ? AND status = 'pending'
           AND created_at > datetime('now', '-1 day')`).get(n.id).c,
@@ -191,7 +282,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     });
   }
 
-  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false }) {
+  async function createNetwork({ name, displayName, description = '', password, isSupport = false, maxMembers = 50, requireApproval, notifyOffline = false, allowedPorts = '', speedTest = false, requireConsent = false, quickServices = '' }) {
     // A rede de suporte alcança todas as outras: por padrão, entrar nela exige aprovação.
     if (requireApproval === undefined) requireApproval = !!isSupport;
     name = String(name || '').trim().toLowerCase();
@@ -203,16 +294,18 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     maxMembers = Number(maxMembers);
     if (!Number.isInteger(maxMembers) || maxMembers < 1 || maxMembers > 1000) throw new UserError('Limite de membros inválido.');
     displayName = String(displayName || name).trim().slice(0, 80);
+    const ports = parsePorts(allowedPorts);
+    const services = servicesOrError(quickServices);
 
     const existing = (await hs.listUsers()).find((u) => u.name === name);
     const user = existing || (await hs.createUser(name, displayName));
     const info = db.prepare(`
-      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO networks (name, display_name, description, password_hash, hs_user_id, is_support, max_members, require_approval, notify_offline, allowed_ports, speed_test, require_consent, quick_services)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(name, displayName, String(description).slice(0, 300), hashPassword(String(password)),
-      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0);
+      String(user.id), isSupport ? 1 : 0, maxMembers, requireApproval ? 1 : 0, notifyOffline ? 1 : 0, ports, speedTest ? 1 : 0, requireConsent ? 1 : 0, services);
     await syncPolicy();
-    return toNetworkDto(getNetwork(info.lastInsertRowid));
+    return toNetworkDto(getNetwork(info.lastInsertRowid), now());
   }
 
   async function updateNetwork(id, patch) {
@@ -224,8 +317,21 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     if (patch.description !== undefined) { fields.push('description = ?'); values.push(String(patch.description).slice(0, 300)); }
     if (patch.joinEnabled !== undefined) { fields.push('join_enabled = ?'); values.push(patch.joinEnabled ? 1 : 0); }
     if (patch.notifyOffline !== undefined) { fields.push('notify_offline = ?'); values.push(patch.notifyOffline ? 1 : 0); }
+    if (patch.speedTest !== undefined) { fields.push('speed_test = ?'); values.push(patch.speedTest ? 1 : 0); }
+    if (patch.requireConsent !== undefined) { fields.push('require_consent = ?'); values.push(patch.requireConsent ? 1 : 0); }
+    if (patch.quickServices !== undefined) { fields.push('quick_services = ?'); values.push(servicesOrError(patch.quickServices)); }
     if (patch.requireApproval !== undefined) { fields.push('require_approval = ?'); values.push(patch.requireApproval ? 1 : 0); }
     if (patch.isSupport !== undefined) { fields.push('is_support = ?'); values.push(patch.isSupport ? 1 : 0); }
+    const ports = patch.allowedPorts !== undefined ? parsePorts(patch.allowedPorts) : null;
+    if (ports !== null) { fields.push('allowed_ports = ?'); values.push(ports); }
+    let schedule = null;
+    if (patch.schedule !== undefined) {
+      try { schedule = normalizeSchedule(patch.schedule); } catch (e) { if (e instanceof ScheduleError) throw new UserError(e.message); throw e; }
+      const willBeSupport = patch.isSupport !== undefined ? !!patch.isSupport : !!n.is_support;
+      if (schedule && willBeSupport) throw new UserError('A rede de suporte não tem horário de acesso: é ela que acessa as outras.');
+      fields.push('access_schedule = ?'); values.push(schedule);
+      if (!schedule) { fields.push("open_until = ''"); }
+    }
     if (patch.maxMembers !== undefined) {
       const m = Number(patch.maxMembers);
       if (!Number.isInteger(m) || m < 1 || m > 1000) throw new UserError('Limite de membros inválido.');
@@ -235,9 +341,12 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       checkNetworkPassword(patch.password);
       fields.push('password_hash = ?'); values.push(hashPassword(String(patch.password)));
     }
+    if (patch.isSupport && patch.schedule === undefined && parseSchedule(n.access_schedule)) { fields.push("access_schedule = ''", "open_until = ''"); }
     if (fields.length) db.prepare(`UPDATE networks SET ${fields.join(', ')} WHERE id = ?`).run(...values, id);
-    if (patch.isSupport !== undefined && !!patch.isSupport !== !!n.is_support) await syncPolicy();
-    return toNetworkDto(getNetwork(id));
+    const supportChanged = patch.isSupport !== undefined && !!patch.isSupport !== !!n.is_support;
+    const scheduleChanged = schedule !== null && schedule !== (n.access_schedule || '');
+    if (supportChanged || scheduleChanged || (ports !== null && ports !== (n.allowed_ports || ''))) await syncPolicy();
+    return toNetworkDto(getNetwork(id), now());
   }
 
   // ---------- ligações entre redes ----------
@@ -324,7 +433,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       });
     }
     return {
-      networks: nets.map((n) => ({ ...dto(n), isSupport: !!n.is_support, machineCount: count(n) })),
+      networks: nets.map((n) => ({ ...dto(n), isSupport: !!n.is_support, machineCount: count(n), allowedPorts: portList(n) })),
       edges,
     };
   }
@@ -416,8 +525,8 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     return node;
   }
 
-  /** Busca máquinas em todas as redes por nome, IP, nome DNS ou nome da rede. */
-  async function searchMachines(q, { networks = null } = {}) {
+  /** Busca máquinas em todas as redes por nome, IP, nome DNS, nome da rede ou anotação (só para a equipe, que recebe `notes`). */
+  async function searchMachines(q, { networks = null, notes = null } = {}) {
     const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const term = norm(q).trim();
     const nets = new Map(allNetworks().map((n) => [n.name, n]));
@@ -427,9 +536,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       const n = nets.get(node.user?.name);
       if (!n || (networks && !networks.includes(n.id))) continue;
       const m = toMemberDto(node, magicDomain);
-      const hay = norm([m.name, m.hostname, m.fqdn, ...m.ips, n.name, n.display_name, ...m.routes.map((r) => r.cidr)].join(' '));
+      const note = notes ? notes.get(String(node.id)) || null : null;
+      const hay = norm([m.name, m.hostname, m.fqdn, ...m.ips, n.name, n.display_name, ...m.routes.map((r) => r.cidr), note?.note || ''].join(' '));
       if (term && !term.split(/\s+/).every((w) => hay.includes(w))) continue;
-      out.push({ ...m, networkId: n.id, networkDisplay: n.display_name });
+      out.push({ ...m, networkId: n.id, networkDisplay: n.display_name, ...(notes ? { note: note?.note || '' } : {}) });
     }
     out.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
     return { total: out.length, results: out.slice(0, 100) };
@@ -456,7 +566,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
       'autoreconnection enabled:i:1',
       `alternate full address:s:${m.ipv4}`,
     ];
-    return { filename: `${m.name}.rdp`, content: lines.join('\r\n') + '\r\n' };
+    return { filename: `${m.name}.rdp`, content: lines.join('\r\n') + '\r\n', name: m.name, network: node.user?.name || '' };
   }
 
   async function renameMember(nodeId, newName) {
@@ -1006,9 +1116,10 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   }
 
   return {
-    startupSync, syncPolicy, overview, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
+    startupSync, syncPolicy, overview, findNode, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
     members, recordAppVersion, renameMember, removeMember, revokeMember, sweepTempAccess, endTempAccess, extendTempAccess, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, listDirectKeys, revokeDirectKey, join, joinPhone, joinRequestStatus, listJoinRequests, decideJoinRequest,
-    getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); return policyToString(buildPolicy(allNetworks(), routesFromNodes(nodesNow), linkPairs(nodesNow))); },
+    getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); const nets = allNetworks(); return policyToString(buildPolicy(nets, routesFromNodes(nodesNow), linkPairs(nodesNow), closedNetworks(nets))); },
+    sweepSchedules, isNetworkClosed, openNetwork, closeNetworkOverride,
   };
 }

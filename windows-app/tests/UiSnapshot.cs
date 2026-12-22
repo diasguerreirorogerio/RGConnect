@@ -36,6 +36,26 @@ static class UiSnapshot
         Application.DoEvents();
         Save(sh, args[0] + "-share.png");
 
+        var rb = new RebootForm(new RebootOrder { Id = 1, By = "tec", Seconds = 300, CanPostpone = true });
+        rb.Show();
+        Application.DoEvents();
+        Save(rb, args[0] + "-reboot.png");
+
+        var sa = new ScreenshotAskForm(new ScreenshotOrder { Id = 1, By = "tec", Seconds = 60 });
+        sa.Show();
+        Application.DoEvents();
+        Save(sa, args[0] + "-print.png");
+
+        var ca = new ConsentForm(new ConsentOrder { Id = 1, By = "tec", What = "pela Área de Trabalho Remota", Reason = "erro na emissão de nota fiscal no caixa 2, cliente esperando no balcão", Seconds = 120 });
+        ca.Show();
+        Application.DoEvents();
+        Save(ca, args[0] + "-autorizacao.png");
+
+        var qp = new QuickPrepareForm(new QuickOrder { Id = 1, By = "tec", Action = "fila_impressao" });
+        qp.Show();
+        Application.DoEvents();
+        Save(qp, args[0] + "-acoes.png");
+
         var busy = new BusyForm("Aguardando a aprovação do administrador (2 min)...");
         busy.AllowCancel();
         busy.Show();
@@ -68,6 +88,35 @@ static class UiSnapshot
         warn.SetProblems(Diagnostics.Problems(checks));
         Application.DoEvents();
         warn.StartPosition = FormStartPosition.Manual; Save(warn, args[0] + "-main-warn.png");
+
+        // pedir ajuda e mensagem do suporte
+        var hp = new HelpRequestForm("caixa01");
+        hp.Message.Text = "A impressora fiscal parou de imprimir o cupom.";
+        hp.Show();
+        Application.DoEvents();
+        Save(hp, args[0] + "-ajuda.png");
+        var sm = new SupportMessageForm(new SupportMessage { Id = 1, By = "rogerio", AtUtc = DateTime.UtcNow,
+            Text = "Vou acessar seu computador agora para conferir a impressora. Não desligue a máquina, por favor." });
+        sm.Show();
+        Application.DoEvents();
+        Save(sm, args[0] + "-mensagem.png");
+
+        // chat com o suporte (app 1.19)
+        var conversa = new System.Collections.Generic.List<ChatLine> {
+            new ChatLine { Id = 1, FromStore = true, Text = "A impressora fiscal parou de imprimir o cupom.", AtUtc = DateTime.UtcNow.AddMinutes(-3) },
+            new ChatLine { Id = 2, FromStore = false, Author = "rogerio", Text = "Vou olhar agora. Ela está ligada e com papel?", AtUtc = DateTime.UtcNow.AddMinutes(-2) },
+            new ChatLine { Id = 3, FromStore = true, Text = "Está sim, a luz verde acesa.", AtUtc = DateTime.UtcNow.AddMinutes(-1) } };
+        var ch = new ChatForm("caixa01", after => after == 0 ? conversa : new System.Collections.Generic.List<ChatLine>(), t => { });
+        ch.Show();
+        for (int i = 0; i < 20; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+        Save(ch, args[0] + "-chat.png");
+
+        // pergunta da loja antes de um script (rede com autorização da loja, app 1.22)
+        var ask = new AskForm("Pedido do suporte", "O suporte quer rodar \"Limpar a fila de impressão\" neste computador. Permitir?",
+            "Pedido por rogerio. O Windows vai pedir a permissão de administrador.", 120, "o script não roda.");
+        ask.Show();
+        Application.DoEvents();
+        Save(ask, args[0] + "-pergunta.png");
 
         var off = new MainForm();
         off.Show();
