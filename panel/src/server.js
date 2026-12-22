@@ -38,6 +38,7 @@ import { createSupportHours, supportHoursCsv, HoursError } from './support-hours
 import { createAccessReasons, cleanReason, ReasonError } from './access-reasons.js';
 import { createMachineAlerts, diskProblems, healthProblems, certProblems } from './machine-alerts.js';
 import { guacConfig, remoteLink, RemoteError, GUAC_LINK_MS } from './remote-desktop.js';
+import { recordingConfig, createRecordings, RecordingError } from './recordings.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
 } from './auth.js';
@@ -94,6 +95,9 @@ export function createApp(opts = {}) {
   const guac = guacConfig(env);
   const remoteLinks = new Map();   // link de uso único -> { url do Guacamole, quem pediu, validade }
   if (guac.problem && !opts.quiet) console.error(`Tela pelo navegador desligada: ${guac.problem}.`);
+  // gravação das sessões da tela pelo navegador (ligada por padrão quando a tela está configurada; GUACAMOLE_GRAVAR=0 desliga)
+  const recCfg = recordingConfig(env, opts.dataDir || env.DATA_DIR || './data');
+  const recordings = createRecordings({ db, cfg: { ...recCfg, enabled: recCfg.enabled && guac.enabled }, now: opts.now });
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs, now: opts.now });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
@@ -206,6 +210,12 @@ export function createApp(opts = {}) {
   app.get('/admin', page('admin.html'));
   app.get('/celular', page('celular.html'));
   app.get('/relatorio', page('relatorio.html'));
+  // tocador das gravações da tela: o guacamole-common-js desenha imagens a partir de blobs
+  app.get('/gravacao', (req, res, next) => {
+    res.set('Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    next();
+  }, page('gravacao.html'));
   // Painel instalável (PWA): manifesto, service worker (só página "sem conexão") e a própria página offline.
   app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').sendFile(path.join(ROOT, 'public', 'manifest.webmanifest')));
   app.get('/sw.js', (req, res) => res.set({ 'Service-Worker-Allowed': '/' }).type('text/javascript').sendFile(path.join(ROOT, 'public', 'sw.js')));
@@ -1189,7 +1199,17 @@ export function createApp(opts = {}) {
     res.json(r);
   }));
   // Ver a tela pelo navegador: administrador e técnico. Devolve o endereço do Guacamole com um pacote de uso único que vale 1 minuto.
-  admin.get('/remote-desktop', (req, res) => res.json({ enabled: guac.enabled && req.admin.role !== 'cliente', problem: guac.problem || null }));
+  admin.get('/remote-desktop', (req, res) => res.json({ enabled: guac.enabled && req.admin.role !== 'cliente', problem: guac.problem || null,
+    recording: recordings.enabled, recordingDays: recordings.days }));
+  // gravações da tela pelo navegador: só administradores veem a lista e assistem (cada vez vai para o registro)
+  const recErr = (e) => { if (e instanceof RecordingError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/recordings', adminOnly, (req, res) => res.json({ enabled: recordings.enabled, days: recordings.days, rows: recordings.list({ limit: req.query.limit }) }));
+  admin.get('/recordings/:id/file', adminOnly, (req, res) => {
+    let f;
+    try { f = recordings.file(req.params.id); } catch (e) { recErr(e); }
+    log(req, 'recording_view', { id: f.row.id, name: f.row.name, network: f.row.network, by: f.row.actor });
+    res.type('application/octet-stream').sendFile(path.resolve(f.path), { dotfiles: 'deny' });
+  });
   admin.post('/members/:nodeId/remote', wrap(async (req, res) => {
     const b = req.body || {};
     const reason = reasonFrom(b.motivo);
@@ -1200,8 +1220,9 @@ export function createApp(opts = {}) {
     if (!ip) throw new UserError('A máquina não tem IP na rede.', 404);
     if (!node.online) throw new UserError('A máquina está offline: ligue-a (ou use Ligar) e tente de novo.', 409);
     const t = opts.now ? opts.now() : Date.now();
+    const recordingName = recordings.enabled ? recordings.newName() : '';
     let r;
-    try { r = remoteLink(guac, { actor: req.admin.username, ip, name, nowMs: t }); } catch (e) {
+    try { r = remoteLink(guac, { actor: req.admin.username, ip, name, recordingName, nowMs: t }); } catch (e) {
       if (e instanceof RemoteError) throw new UserError(e.message, e.status);
       throw e;
     }
@@ -1209,13 +1230,14 @@ export function createApp(opts = {}) {
     const consent = consents.requiredFor(network)
       ? useConsent(b.consent, { nodeId: req.params.nodeId, kind: 'tela', actor: req.admin.username }) : null;
     accessReasons.record({ actor: req.admin.username, kind: 'tela', nodeId: req.params.nodeId, nodeName: name, network, reason });
+    const recordingId = recordingName ? recordings.record({ name: recordingName, actor: req.admin.username, nodeId: req.params.nodeId, nodeName: name, network, reason }) : null;
     // O Guacamole aceita o mesmo pacote mais de uma vez enquanto ele vale (1 minuto): por isso o painel entrega um link próprio, de
     // uso único e só para quem pediu, que redireciona para o Guacamole.
     for (const [k, v] of remoteLinks) if (v.exp < t) remoteLinks.delete(k);
     const nonce = crypto.randomBytes(18).toString('base64url');
     remoteLinks.set(nonce, { url: r.url, actor: req.admin.username, exp: t + GUAC_LINK_MS });
-    log(req, 'remote_open', { node: req.params.nodeId, name, network, motivo: reason, ...consentLog(consent) });
-    res.json({ url: `/api/admin/remote/${nonce}`, expires: r.expires });
+    log(req, 'remote_open', { node: req.params.nodeId, name, network, motivo: reason, ...consentLog(consent), ...(recordingId ? { gravacao: recordingId } : {}) });
+    res.json({ url: `/api/admin/remote/${nonce}`, expires: r.expires, recorded: !!recordingId });
   }));
   admin.get('/remote/:nonce', (req, res) => {
     const v = remoteLinks.get(String(req.params.nonce));
@@ -1346,12 +1368,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1389,6 +1411,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     });
     setTimeout(sweep, first(15e3)).unref();
     setInterval(sweep, 60e3).unref();
+    if (recordings.enabled) {
+      console.log(`Gravação da tela pelo navegador ligada (guarda ${recordings.days} dias).`);
+      const recSweep = guarded('Gravações', () => recordings.sweep());
+      setTimeout(recSweep, first(120e3)).unref();
+      setInterval(recSweep, 3600e3).unref();
+    }
     if (alerts.enabled) monitor.start(60000);
     if (alerts.enabled && weekly.schedule) {
       console.log(`Resumo semanal ativado: ${weekly.describe()} (horário de Brasília).`);

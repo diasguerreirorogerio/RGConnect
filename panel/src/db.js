@@ -476,6 +476,19 @@ export function openDb(dataDir) {
       created_at   TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS support_entries_at ON support_entries (at);
+
+    -- Gravações da tela pelo navegador (veja recordings.js): o arquivo fica em DATA_DIR/gravacoes/<name>; deleted_at = apagado pelo prazo.
+    CREATE TABLE IF NOT EXISTS screen_recordings (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL UNIQUE,
+      actor       TEXT NOT NULL DEFAULT '',
+      node_id     TEXT NOT NULL DEFAULT '',
+      node_name   TEXT NOT NULL DEFAULT '',
+      network     TEXT NOT NULL DEFAULT '',
+      reason      TEXT NOT NULL DEFAULT '',
+      started_at  TEXT NOT NULL,
+      deleted_at  TEXT
+    );
   `);
   const grpCols = db.prepare('PRAGMA table_info(network_groups)').all().map((c) => c.name);
   if (!grpCols.includes('hourly_rate_cents')) {

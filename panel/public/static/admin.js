@@ -43,6 +43,7 @@
     show($('#btnUsers'), false);
     show($('#btnMsgAll'), false);
     show($('#btnGroups'), false);
+    show($('#btnRecordings'), false);
     $('#lUser').focus();
   }
 
@@ -224,8 +225,28 @@
   let remoteOn = false;
   async function loadRemoteStatus() {
     if (!me || me.role === 'cliente') { remoteOn = false; return; }
-    try { remoteOn = !!(await api('GET', '/api/admin/remote-desktop')).enabled; } catch { remoteOn = false; }
+    try {
+      const st = await api('GET', '/api/admin/remote-desktop');
+      remoteOn = !!st.enabled;
+      show($('#btnRecordings'), !!st.recording && me.role === 'admin');
+    } catch { remoteOn = false; }
   }
+  // gravações da tela pelo navegador (só administrador)
+  const fmtBytes = (b) => (b >= 1048576 ? `${(b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  async function loadRecordings() {
+    showErr($('#recError'), null);
+    let r;
+    try { r = await api('GET', '/api/admin/recordings'); } catch (e) { if (!(await handleAuthError(e))) showErr($('#recError'), e); return; }
+    $('#recInfo').textContent = `As sessões abertas pelo botão Tela são gravadas (tela e mouse, sem as teclas) e guardadas por ${r.days} dia${r.days === 1 ? '' : 's'}. Assistir vai para o registro de atividades.`;
+    $('#recRows').innerHTML = r.rows.map((x) => {
+      const dur = x.available && x.endedAt ? Math.max(0, Date.parse(x.endedAt) - Date.parse(x.startedAt)) : null;
+      return `<tr><td class="small">${esc(fmtDate(x.startedAt))}</td><td><b>${esc(x.name)}</b><br><span class="muted small">${esc(x.network)}</span></td>
+        <td>${esc(x.actor)}</td><td class="small">${esc(x.reason)}</td>
+        <td class="small">${dur !== null ? `${esc(fmtOffline(dur))} · ${esc(fmtBytes(x.bytes))}` : x.deletedAt ? 'apagada (prazo)' : '<span class="muted">sem arquivo</span>'}</td>
+        <td>${x.available ? `<a class="small" href="/gravacao?id=${encodeURIComponent(x.id)}" target="_blank" rel="noopener">Assistir</a>` : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="6" class="muted">Nenhuma gravação ainda.</td></tr>';
+  }
+  $('#btnRecordings').addEventListener('click', () => { $('#dlgRecordings').showModal(); loadRecordings(); });
   // w: aba aberta já no clique (o navegador bloqueia abas abertas depois de esperar a resposta)
   async function openRemote(nodeId, body, w) {
     try {
