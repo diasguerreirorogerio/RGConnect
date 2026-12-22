@@ -784,6 +784,17 @@ cair para **menos da metade do normal** da loja (mediana dos últimos 7 testes, 
 e-mail, nas redes marcadas com "Avisar"). O botão **Testar velocidade agora** (equipe) pede um teste fora do horário, mesmo com o teste
 diário desligado; a máquina escolhida recebe o pedido em até 1 minuto. O painel guarda 90 dias. Autodeclarado: só exibe e avisa.
 
+### Troca de internet da loja
+
+O app consulta o painel a cada minuto pelo endereço público, e o painel (atrás do Caddy, com `TRUST_PROXY`, que o `docker-compose.yml`
+já define) vê de qual IP público a consulta saiu. Quando esse endereço muda, por exemplo quando a loja cai para o 4G de reserva ou
+volta para a fibra, sai um aviso (Telegram, WhatsApp e e-mail, nas redes marcadas com "Avisar", respeitando a pausa dos avisos). A
+troca só vale depois de aparecer em duas consultas seguidas, e as máquinas da mesma loja que trocam juntas saem numa mensagem só.
+
+Em **Conexão**, a parte **Internet da loja** mostra a internet atual de cada máquina e as trocas do período. Dê um nome a cada
+internet (ex.: "Fibra", "4G") e o aviso passa a dizer "Fibra → 4G". No IPv6 conta o começo do endereço (o prefixo /64), porque o fim
+muda sozinho. Não depende da versão do app. A máquina se identifica pelo IP da VPN que ela informa: serve para avisar, nunca decide acesso.
+
 ### Enviar arquivos para uma máquina
 
 A partir do app 1.7.0, o técnico manda um arquivo direto pela VPN, sem passar pelo painel: no app, clique com o botão direito na

@@ -25,6 +25,7 @@ import { monthlyReport } from './monthly-report.js';
 import { createMetrics } from './metrics.js';
 import { qualityReport } from './conn-quality.js';
 import { createSpeedTests, SpeedError } from './speed-test.js';
+import { createPublicIps, InternetError } from './public-ip.js';
 import { createReboots, RebootError } from './reboots.js';
 import { createScreenshots, ShotError } from './screenshots.js';
 import { createConsents, ConsentError, CONSENT_KINDS } from './consents.js';
@@ -102,6 +103,8 @@ export function createApp(opts = {}) {
   const alertPause = createAlertPause({ db, hs, alerts, now: opts.now });
   // teste de velocidade da internet da loja, de madrugada (uma máquina por loja, app 1.14+)
   const speedTests = createSpeedTests({ db, hs, alerts, now: opts.now });
+  // troca de internet da loja: o IP público de onde o app consulta o painel (só com TRUST_PROXY, atrás do Caddy)
+  const publicIps = createPublicIps({ db, hs, alerts, now: opts.now });
   const reportEmail = createReportEmail({ db, svc, hs, email, publicUrl, now: opts.now || Date.now });
   // reiniciar uma máquina pelo painel (agora ou marcado), com aviso de 5 minutos na tela da loja (app 1.15+)
   const reboots = createReboots({ db, hs, alerts, now: opts.now });
@@ -380,6 +383,8 @@ export function createApp(opts = {}) {
     const lim = wakePollLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const ip = (req.body || {}).ip;
+    // de onde a consulta veio (IP público da loja): só atrás do proxy; nunca atrapalha a resposta
+    if (env.TRUST_PROXY) await publicIps.seen(ip, req.ip);
     // exitUntil: até quando o suporte pode usar a internet desta máquina (o app anuncia a saída e mostra na bandeja)
     // messages: mensagens do suporte para a tela desta máquina (entregues uma vez)
     // checks: aparelhos da rede local que esta máquina deve testar (só a máquina escolhida da loja recebe)
@@ -913,7 +918,19 @@ export function createApp(opts = {}) {
     const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
     if (!net) throw new UserError('Rede não encontrada.', 404);
     const r = qualityReport(db, { network: net, nodes: await hs.listNodes(), days: req.query.days, nowMs: opts.now ? opts.now() : Date.now() });
-    res.json({ ...r, speedTest: !!net.speedTest, speed: speedTests.history(net.name, r.days) });
+    res.json({ ...r, speedTest: !!net.speedTest, speed: speedTests.history(net.name, r.days), internet: publicIps.report(net.name, { days: r.days }) });
+  }));
+  // nome de uma internet da loja ("Fibra", "4G"), para os avisos de troca: equipe (não cliente)
+  admin.put('/networks/:id/internet-label', wrap(async (req, res) => {
+    const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    let label;
+    try { label = publicIps.setLabel(net.name, (req.body || {}).key, (req.body || {}).label); } catch (e) {
+      if (e instanceof InternetError) throw new UserError(e.message, e.status);
+      throw e;
+    }
+    log(req, 'internet_label', { network: net.name, key: String((req.body || {}).key || '').slice(0, 60), label });
+    res.json({ ok: true, label });
   }));
   // pede um teste de velocidade agora (a máquina escolhida da loja recebe na próxima consulta, até 1 minuto)
   admin.post('/networks/:id/speed-test', wrap(async (req, res) => {
@@ -1223,12 +1240,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1260,6 +1277,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       try { reboots.sweep(); } catch (e) { console.error(`Reinícios: ${e.message}`); }
       try { screenshots.sweep(); } catch (e) { console.error(`Prints: ${e.message}`); }
       try { quickActions.sweep(); consents.sweep(); } catch (e) { console.error(`Ações rápidas: ${e.message}`); }
+      publicIps.sweep().catch((e) => console.error(`Troca de internet: ${e.message}`));
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });
