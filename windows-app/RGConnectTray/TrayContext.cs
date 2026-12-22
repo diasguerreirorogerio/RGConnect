@@ -33,6 +33,7 @@ namespace RGConnectTray
         // navegar pela internet de uma loja: aviso na loja e menu no suporte
         readonly ToolStripMenuItem miExitStore = new ToolStripMenuItem("") { Visible = false };
         readonly ToolStripMenuItem miExitUse = new ToolStripMenuItem("Navegar pela internet de uma loja") { Visible = false };
+        readonly ToolStripMenuItem miPgPassword = new ToolStripMenuItem("Senha do backup do banco...") { Visible = false };
         DateTime? exitUntil;                 // até quando o suporte pode usar a internet desta máquina (o painel diz a cada minuto)
         bool exitAdvertising;                // este app ligou o anúncio de saída
         bool exitCleanupDone;                // ao abrir, desliga um anúncio que tenha ficado de antes (uma vez)
@@ -63,6 +64,11 @@ namespace RGConnectTray
         int sendingFiles;
         int wakePolling;
         int installing;   // uma instalação por vez (app 1.23)
+        // backup do banco desta máquina (app 1.24): configuração vinda do painel, se já pedimos a senha nesta sessão e se está rodando
+        PgBackupConfig pgBackup;
+        bool pgAsked;
+        int pgRunning;
+        PgPasswordForm pgForm;
         readonly HashSet<long> wakeDone = new HashSet<long>();   // pedidos de ligar já atendidos por esta máquina
         readonly HashSet<long> messagesShown = new HashSet<long>();   // mensagens do suporte já mostradas
         int helpSending;
@@ -125,6 +131,8 @@ namespace RGConnectTray
             menu.Items.Add(new ToolStripMenuItem("Pedir ajuda ao suporte...", null, (s, e) => AskHelp()));
             menu.Items.Add(new ToolStripMenuItem("Conversar com o suporte...", null, (s, e) => OpenChat(false)));
             menu.Items.Add(new ToolStripMenuItem("Verificar esta máquina...", null, (s, e) => ShowDiagnostics()));
+            menu.Items.Add(miPgPassword);
+            miPgPassword.Click += (s, e) => AskPgPassword();
             menu.Items.Add(miUpdate);
             miUpdate.Click += (s, e) => ApplyUpdate();
             menu.Items.Add(miMigrate);
@@ -541,6 +549,7 @@ namespace RGConnectTray
                 int periph = 0;
                 ScriptOrder script = null;
                 InstallOrder install = null;
+                PgBackupConfig pg = null;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
@@ -555,6 +564,7 @@ namespace RGConnectTray
                     periph = poll.Peripherals;
                     script = poll.Script;
                     install = poll.Install;
+                    pg = poll.PgBackup;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -604,6 +614,7 @@ namespace RGConnectTray
                     if (chatPending > 0) OpenChat(true);
                     if (script != null) RunScript(script, url, ip);
                     if (install != null) RunInstall(install, url, ip);
+                    if (answered) UpdatePgBackup(pg, url, ip);
                     if (answered)
                     {
                         peripheralsWatched = periph == 1;
@@ -704,6 +715,53 @@ namespace RGConnectTray
                     }
                     finally { Interlocked.Exchange(ref installing, 0); }
                 });
+            };
+            f.Show();
+            f.Activate();
+        }
+
+        /// <summary>
+        /// Backup do banco (app 1.24): guarda a configuração do painel, pede a senha uma vez se ainda não foi digitada nesta máquina e,
+        /// na hora marcada, roda o pg_dump e manda para o VPS em segundo plano (um por vez).
+        /// </summary>
+        void UpdatePgBackup(PgBackupConfig c, string url, string ip)
+        {
+            pgBackup = c;
+            miPgPassword.Visible = c != null;
+            if (c == null) return;
+            var password = PgBackup.LoadSecret(c);
+            if (password == null && !pgAsked) { pgAsked = true; AskPgPassword(); }
+            if (!PgBackup.Due(c, DateTime.Now, PgBackup.LastRunDay())) return;
+            if (Interlocked.CompareExchange(ref pgRunning, 1, 0) != 0) return;
+            PgBackup.SetLastRunDay(PgBackup.Day(DateTime.Now));
+            var from = Environment.MachineName;
+            Task.Run(() =>
+            {
+                try
+                {
+                    var r = PgBackup.Run(c, password, from);
+                    try { PanelApi.ReportPgBackup(url, ip, r); } catch (Exception) { }
+                }
+                finally { Interlocked.Exchange(ref pgRunning, 0); }
+            });
+        }
+
+        void AskPgPassword()
+        {
+            var c = pgBackup;
+            if (c == null) return;
+            if (pgForm != null && !pgForm.IsDisposed) { pgForm.Activate(); return; }
+            pgForm = new PgPasswordForm(c);
+            var f = pgForm;
+            f.FormClosed += (s, e) =>
+            {
+                if (f.Saved)
+                {
+                    try { PgBackup.SaveSecret(c, f.Password.Text); balloonIsUpdate = false; balloonIsDiag = false; balloonAction = null; tray.ShowBalloonTip(6000, "RGConnect", "Senha do banco guardada neste computador. O backup roda todo dia às " + c.Hour + "h.", ToolTipIcon.Info); }
+                    catch (Exception ex) { Error("Não deu para guardar a senha: " + ex.Message); }
+                }
+                f.Dispose();
+                pgForm = null;
             };
             f.Show();
             f.Activate();

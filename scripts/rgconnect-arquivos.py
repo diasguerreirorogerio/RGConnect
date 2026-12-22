@@ -17,6 +17,14 @@ Configuração (variáveis de ambiente, o serviço lê de /etc/rgconnect-arquivo
   RGCONNECT_ARQUIVOS_PASTA   onde os arquivos caem (padrão: /opt/rgconnect/arquivos-recebidos)
   RGCONNECT_ARQUIVOS_PORTA   porta (padrão: 41680, a mesma do app)
   RGCONNECT_ARQUIVOS_IP      IP onde escutar (padrão: o IPv4 da VPN, de "tailscale ip -4"). Nunca escuta em 0.0.0.0.
+  RGCONNECT_BACKUP_AGE       chave pública age (age1...) do backup externo. Com ela, o serviço também recebe o backup do banco das
+                             lojas (app 1.24+, cabeçalho com "kind":"pgbackup"); sem ela, recusa esses envios.
+  RGCONNECT_BACKUP_PASTA     onde ficam os backups do banco (padrão: /opt/rgconnect/backups-lojas/REDE/MAQUINA)
+  RGCONNECT_BACKUP_MANTER    quantos backups manter por máquina (padrão: 7)
+
+Backup do banco das lojas: o painel só deixa a máquina com o backup ligado alcançar este servidor (regra da VPN só para a porta
+41680). O arquivo passa direto pelo age enquanto chega: o que fica no disco já está cifrado (só a chave privada abre), com o nome
+AAAAMMDD-HHMMSS-banco.dump.age na pasta da rede e da máquina (nomes tirados da VPN, nunca do que a máquina diz).
 
 Segurança: só escuta no IP da VPN (nada fica aberto na internet); a política do painel decide quem alcança este servidor,
 e este serviço ainda confere, pela lista de máquinas da VPN, que quem conecta é de uma das redes permitidas. O arquivo é
@@ -32,6 +40,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import uuid
 
 PORT = 41680
@@ -41,6 +50,8 @@ MAGIC = "RGCF1 "
 MAX_LINE = 4096
 MAX_NAME = 120
 PASTA_PADRAO = "/opt/rgconnect/arquivos-recebidos"
+BACKUP_PASTA_PADRAO = "/opt/rgconnect/backups-lojas"
+BACKUP_SUFIXO = ".dump.age"
 RESERVADOS = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
 
 
@@ -94,17 +105,30 @@ def maquinas(status):
     return res
 
 
+def acha_par(ip, status):
+    """(nome, rede) da máquina da VPN com este IP, ou None."""
+    for p in ((status or {}).get("Peer") or {}).values():
+        if ip in (p.get("TailscaleIPs") or []):
+            return str(p.get("HostName") or ""), nome_da_rede(status, p.get("UserID"))
+    return None
+
+
 def confere_remetente(ip, status, redes):
     """None se pode mandar; senão o motivo da recusa (vai para quem mandou)."""
     if status is None:
         return "o servidor não conseguiu consultar a VPN"
-    for p in (status.get("Peer") or {}).values():
-        if ip in (p.get("TailscaleIPs") or []):
-            rede = nome_da_rede(status, p.get("UserID"))
-            if rede and rede.lower() in redes:
-                return None
-            return "só a equipe de suporte pode mandar arquivos para o servidor"
-    return "não é uma máquina da VPN"
+    par = acha_par(ip, status)
+    if par is None:
+        return "não é uma máquina da VPN"
+    if par[1] and par[1].lower() in redes:
+        return None
+    return "só a equipe de suporte pode mandar arquivos para o servidor"
+
+
+def parte_segura(bruto, padrao):
+    """Pedaço de nome de pasta ou arquivo só com letras, números, ponto, hífen e sublinhado."""
+    s = "".join(c if (c.isascii() and (c.isalnum() or c in "._-")) else "_" for c in str(bruto or ""))[:60].strip("._")
+    return s or padrao
 
 
 # ---------- nomes ----------
@@ -177,7 +201,8 @@ def le_cabecalho(linha):
         return None
     if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
         return None
-    return {"name": nome, "size": tam, "sha256": sha, "from": de[:100]}
+    kind = d.get("kind") if d.get("kind") == "pgbackup" else ""
+    return {"name": nome, "size": tam, "sha256": sha, "from": de[:100], "kind": kind, "db": str(d.get("db") or "")[:63]}
 
 
 # ---------- receber ----------
@@ -186,9 +211,10 @@ class Recebedor(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, endereco, pasta, redes, status_fn=tailscale_status):
+    def __init__(self, endereco, pasta, redes, status_fn=tailscale_status, backup=None):
         self.pasta = pasta
         self.redes = redes
+        self.backup = backup or {}   # {"age": "age1...", "pasta": ..., "manter": 7}; vazio = não recebe backup do banco
         self.status_fn = status_fn
         self.vagas = threading.BoundedSemaphore(2)
         super().__init__(endereco, Atendimento)
@@ -208,24 +234,95 @@ class Atendimento(socketserver.BaseRequestHandler):
         if ip.startswith("::ffff:"):
             ip = ip[7:]
         self.request.settimeout(60)
-        motivo = confere_remetente(ip, srv.status_fn(), srv.redes)   # antes de ler qualquer coisa
-        if motivo:
-            return self.recusa(motivo)
+        status = srv.status_fn()
+        if status is None:
+            return self.recusa("o servidor não conseguiu consultar a VPN")
+        par = acha_par(ip, status)
+        if par is None:   # antes de ler qualquer coisa
+            return self.recusa("não é uma máquina da VPN")
         if not srv.vagas.acquire(blocking=False):
             return self.recusa("o servidor já está recebendo outros arquivos; tente daqui a pouco")
         try:
-            self.recebe(ip)
+            try:
+                h = le_cabecalho(le_linha(self.request))
+            except OSError:
+                return
+            if h is None:
+                return self.recusa("envio inválido")
+            if h["kind"] == "pgbackup":
+                # backup do banco: a regra da VPN (feita pelo painel) já limita quem alcança esta porta
+                return self.recebe_backup(ip, h, par)
+            motivo = confere_remetente(ip, status, srv.redes)
+            if motivo:
+                return self.recusa(motivo)
+            self.recebe(ip, h)
         finally:
             srv.vagas.release()
 
-    def recebe(self, ip):
+    def recebe_backup(self, ip, h, par):
         srv = self.server
+        cfg = srv.backup
+        if not cfg.get("age"):
+            return self.recusa("o servidor não recebe backup do banco (falta a chave age: rode scripts/arquivos-configurar.sh de novo)")
+        if h["size"] > MAX_BYTES:
+            return self.recusa("o backup passa de 4 GB")
+        if h["size"] == 0:
+            return self.recusa("o backup veio vazio")
+        rede = parte_segura(par[1], "rede")
+        maquina = parte_segura(par[0], ip.replace(".", "-"))
+        banco = parte_segura(h["db"], "banco")
+        pasta = os.path.join(cfg["pasta"], rede, maquina)
         try:
-            h = le_cabecalho(le_linha(self.request))
+            os.makedirs(pasta, mode=0o700, exist_ok=True)
+            if shutil.disk_usage(pasta).free < h["size"] + SPARE_BYTES:
+                return self.recusa("não há espaço livre suficiente no disco do servidor")
         except OSError:
-            return
-        if h is None:
-            return self.recusa("envio inválido")
+            return self.recusa("não foi possível usar a pasta de backups")
+        temp = os.path.join(pasta, "." + uuid.uuid4().hex + ".parcial")
+        ok = False
+        proc = None
+        try:
+            # o age grava o arquivo já cifrado: o conteúdo aberto nunca toca o disco
+            proc = subprocess.Popen(["age", "-r", cfg["age"], "-o", temp], stdin=subprocess.PIPE,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            escreve_linha(self.request, "OK")
+            sha = hashlib.sha256()
+            falta = h["size"]
+            while falta > 0:
+                bloco = self.request.recv(min(81920, falta))
+                if not bloco:
+                    log(f"conexão caiu: backup de {maquina} ({ip})")
+                    return
+                proc.stdin.write(bloco)
+                sha.update(bloco)
+                falta -= len(bloco)
+            proc.stdin.close()
+            if proc.wait(timeout=600) != 0:
+                return self.recusa("o servidor não conseguiu cifrar o backup")
+            if sha.hexdigest() != h["sha256"]:
+                return self.recusa("o backup chegou diferente do enviado")
+            os.chmod(temp, 0o600)
+            final = time.strftime("%Y%m%d-%H%M%S") + "-" + banco + BACKUP_SUFIXO
+            final = grava_sem_substituir(temp, pasta, final)
+            ok = True
+            removidos = limpa_backups(pasta, cfg.get("manter", 7))
+            escreve_linha(self.request, "DONE " + final)
+            log(f"backup do banco recebido: {rede}/{maquina}/{final} ({h['size']} bytes, cifrado){' ; apagados: ' + ', '.join(removidos) if removidos else ''}")
+        except (OSError, subprocess.SubprocessError):
+            if not ok:
+                self.recusa("não foi possível gravar o backup")
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if not ok:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+
+    def recebe(self, ip, h):
+        srv = self.server
         if h["size"] > MAX_BYTES:
             return self.recusa("o arquivo passa de 4 GB")
         try:
@@ -268,6 +365,36 @@ class Atendimento(socketserver.BaseRequestHandler):
                     pass
 
 
+def limpa_backups(pasta, manter):
+    """Deixa só os `manter` backups mais novos da pasta (pela hora em que chegaram). Devolve os apagados."""
+    def chegada(n):
+        try:
+            return (os.stat(os.path.join(pasta, n)).st_mtime_ns, n)
+        except OSError:
+            return (0, n)
+    nomes = sorted((n for n in os.listdir(pasta) if n.endswith(BACKUP_SUFIXO) and not n.startswith(".")), key=chegada)
+    apagar = nomes[:-manter] if manter > 0 and len(nomes) > manter else []
+    for n in apagar:
+        try:
+            os.unlink(os.path.join(pasta, n))
+        except OSError:
+            pass
+    return apagar
+
+
+def config_backup():
+    chave = os.environ.get("RGCONNECT_BACKUP_AGE", "").strip()
+    if chave and not chave.startswith("age1"):
+        raise Recusa("RGCONNECT_BACKUP_AGE precisa ser uma chave pública age (age1...).")
+    if chave and not shutil.which("age"):
+        raise Recusa("falta o age para cifrar o backup do banco (apt install age).")
+    try:
+        manter = int(os.environ.get("RGCONNECT_BACKUP_MANTER") or 7)
+    except ValueError:
+        manter = 7
+    return {"age": chave, "pasta": os.environ.get("RGCONNECT_BACKUP_PASTA") or BACKUP_PASTA_PADRAO, "manter": max(1, manter)}
+
+
 def redes_permitidas():
     return {r.strip().lower() for r in os.environ.get("RGCONNECT_ARQUIVOS_REDES", "").split(",") if r.strip()}
 
@@ -289,8 +416,12 @@ def cmd_receber():
         raise Recusa("não escuto em todos os endereços: informe o IP da VPN.")
     os.umask(0o027)
     os.makedirs(pasta, mode=0o750, exist_ok=True)
-    srv = Recebedor((ip, porta), pasta, redes)
+    backup = config_backup()
+    if backup["age"]:
+        os.makedirs(backup["pasta"], mode=0o700, exist_ok=True)
+    srv = Recebedor((ip, porta), pasta, redes, backup=backup)
     log(f"recebendo arquivos em {ip}:{porta} -> {pasta} (redes permitidas: {', '.join(sorted(redes))})")
+    log(f"backup do banco das lojas: {'ligado, cifrado com age, em ' + backup['pasta'] if backup['age'] else 'desligado (sem RGCONNECT_BACKUP_AGE)'}")
     srv.serve_forever()
 
 

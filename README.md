@@ -685,6 +685,26 @@ tamanho e o SHA-256 e instala com o aviso de administrador do Windows (UAC), que
 máquina; o pedido espera até 1 hora a máquina ligar. O resultado (instalado, pede para reiniciar, falhou com o código, a loja negou)
 aparece em **Instalações**. Apagar um instalador tira o arquivo do VPS e cancela o que ainda não começou. Contas cliente não veem.
 
+### Backup do banco da loja (app 1.24)
+
+O app roda o `pg_dump` do PostgreSQL da loja todo dia, num horário entre 1h e 5h, e manda o arquivo **pela VPN** para o VPS. Lá o
+serviço de arquivos passa o arquivo direto pelo `age` enquanto ele chega (o conteúdo aberto nunca fica no disco do VPS), com a mesma
+chave pública do backup externo, e guarda os **7 mais novos de cada máquina** em `/opt/rgconnect/backups-lojas/REDE/MAQUINA/`
+(`AAAAMMDD-HHMMSS-banco.dump.age`, até 4 GB cada). Só quem tem a chave privada abre: `age -d -i chave.txt arquivo.dump.age > banco.dump`
+e depois `pg_restore`. O cliente não baixa backup.
+
+Para ligar:
+1. No VPS, com o backup externo configurado (`BACKUP_AGE_RECIPIENT` no `.env`): `sudo ./scripts/arquivos-configurar.sh suporte`
+   (o script mostra o IP do VPS na VPN).
+2. Ponha `BACKUP_SERVIDOR_IP=` com esse IP no `.env` e rode `sudo docker compose up -d`.
+3. No painel, botão **Backup do banco** da máquina que tem o banco (só administradores): nome do banco, usuário, porta e horário.
+4. Na máquina, o app pede a senha do banco uma vez (ou pelo menu da bandeja, **Senha do backup do banco...**). Ela fica cifrada pelo
+   Windows (DPAPI, só aquele usuário do Windows abre) e vai para o `pg_dump` pela variável `PGPASSWORD`; o painel nunca vê.
+
+A política da VPN ganha uma regra só para isso: a máquina ligada alcança apenas o IP do VPS, apenas na porta TCP 41680. Uma falha
+(senha não digitada, `pg_dump` não encontrado, erro do `pg_dump`, servidor sem resposta) ou **26 horas sem backup** geram aviso no
+Telegram, WhatsApp e e-mail. O botão **Backups do banco** no topo mostra todas as máquinas e o último resultado.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais

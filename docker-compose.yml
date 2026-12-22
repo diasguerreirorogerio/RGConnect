@@ -66,6 +66,7 @@ services:
       RESUMO_SEMANAL: ${RESUMO_SEMANAL:-}
       GUACAMOLE_JSON_KEY: ${GUACAMOLE_JSON_KEY:-}
       GUACAMOLE_URL: ${GUACAMOLE_URL:-}
+      BACKUP_SERVIDOR_IP: ${BACKUP_SERVIDOR_IP:-}
       TRUST_PROXY: "1"
     # deixa o painel alcançar um serviço do próprio VPS (ex.: Evolution API) em http://host.docker.internal:PORTA
     extra_hosts:
