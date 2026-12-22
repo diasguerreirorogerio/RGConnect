@@ -194,3 +194,7 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 .q-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #16a34a; vertical-align: middle; }
 .q-dot.relay { background: #ea580c; }
 .gv-screen { margin-top: 12px; overflow: hidden; background: #000; border-radius: 6px; min-height: 120px; }
+.chat-hist { max-height: 340px; overflow-y: auto; border: 1px solid var(--border, #d0d7de); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+.chat-msg { margin: 6px 0; padding: 6px 8px; border-radius: 6px; max-width: 85%; }
+.chat-msg.loja { background: rgba(127, 127, 127, 0.12); }
+.chat-msg.suporte { background: rgba(31, 111, 235, 0.12); margin-left: auto; }

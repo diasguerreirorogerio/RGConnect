@@ -39,6 +39,7 @@
     show($('#btnAvail'), false);
     show($('#btnHours'), false);
     show($('#btnHelp'), false);
+    show($('#btnChats'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     show($('#btnMsgAll'), false);
@@ -114,6 +115,8 @@
     show($('#btnHours'), me.role !== 'cliente');
     show($('#btnHelp'), me.role !== 'cliente');
     loadHelpCount();
+    show($('#btnChats'), me.role !== 'cliente');
+    loadChatCount();
     show($('#btnUsers'), me.role === 'admin');
     show($('#btnMsgAll'), me.role === 'admin');
     show($('#btnGroups'), me.role === 'admin');
@@ -141,6 +144,7 @@
       if (document.visibilityState === 'visible') {
         loadNetworks(true);
         loadHelpCount();
+        loadChatCount();
         if (searching()) runSearch(); else if (current) { loadMembers(); loadDevices(); }
       }
     }, 15000);
@@ -781,6 +785,74 @@
   });
 
   // ---------- pedidos de ajuda ----------
+  // ---------- conversas com as lojas ----------
+  let chatNode = null;
+  let chatTimer = null;
+  async function loadChatCount() {
+    if (!me || me.role === 'cliente') return null;
+    try {
+      const r = await api('GET', '/api/admin/chats');
+      $('#chatCount').textContent = r.unread ? String(r.unread) : '';
+      show($('#chatCount'), r.unread > 0);
+      return r;
+    } catch { return null; }
+  }
+  async function loadChats() {
+    const r = await loadChatCount();
+    if (!r) return;
+    $('#chatList').innerHTML = r.conversations.length ? r.conversations.map((c) => `
+      <div class="card" style="margin-bottom:8px;cursor:pointer" data-chat="${esc(c.nodeId)}" data-name="${esc(c.name)}">
+        <b>${esc(c.name)}</b> <span class="small muted">(${esc(c.network)}, ${esc(fmtAgo(c.last.at))})</span>
+        ${c.unread ? `<span class="badge warn">${esc(c.unread)} nova${c.unread === 1 ? '' : 's'}</span>` : ''}
+        <div class="small">${c.last.from === 'loja' ? 'Loja' : esc(c.last.author)}: ${esc(c.last.text)}</div>
+      </div>`).join('') : '<p class="muted">Nenhuma conversa nos últimos 30 dias.</p>';
+  }
+  $('#btnChats').addEventListener('click', () => { $('#dlgChats').showModal(); loadChats(); });
+  $('#chatList').addEventListener('click', (ev) => {
+    const c = ev.target.closest('[data-chat]');
+    if (!c) return;
+    $('#dlgChats').close();
+    openChat(c.dataset.chat, c.dataset.name);
+  });
+  async function loadChat() {
+    if (!chatNode) return;
+    let list;
+    try { list = await api('GET', `/api/admin/members/${encodeURIComponent(chatNode)}/chat?read=1`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#chatError'), e); return; }
+    const box = $('#chatHist');
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = list.length ? list.map((m) => `<div class="chat-msg ${m.from === 'loja' ? 'loja' : 'suporte'}">
+      <div class="small muted">${m.from === 'loja' ? `Loja${m.author ? ` (${esc(m.author)})` : ''}` : esc(m.author)} · ${esc(fmtDate(m.at))}${m.from === 'suporte' ? (m.deliveredAt ? ' · entregue' : ' · esperando a máquina') : ''}</div>
+      <div class="help-text">${esc(m.text)}</div></div>`).join('') : '<p class="muted small">Nenhuma mensagem ainda. Escreva abaixo para começar.</p>';
+    if (atBottom || box.dataset.first !== '0') { box.scrollTop = box.scrollHeight; box.dataset.first = '0'; }
+    loadChatCount();
+  }
+  function openChat(nodeId, name) {
+    chatNode = nodeId;
+    $('#chatName').textContent = name;
+    $('#chatText').value = '';
+    $('#chatHist').innerHTML = '';
+    $('#chatHist').dataset.first = '1';
+    showErr($('#chatError'), null);
+    $('#dlgChat').showModal();
+    $('#chatText').focus();
+    loadChat();
+    clearInterval(chatTimer);
+    chatTimer = setInterval(() => { if (document.visibilityState === 'visible') loadChat(); }, 5000);
+  }
+  $('#dlgChat').addEventListener('close', () => { clearInterval(chatTimer); chatTimer = null; chatNode = null; });
+  $('#chatForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', `/api/admin/members/${encodeURIComponent(chatNode)}/chat`, { text: $('#chatText').value });
+      $('#chatText').value = '';
+      showErr($('#chatError'), null);
+      loadChat();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#chatError'), e); }
+  });
+  $('#chatText').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('#chatForm').requestSubmit(); }
+  });
+
   async function loadHelpCount() {
     if (!me || me.role === 'cliente') return;
     try {
@@ -840,6 +912,7 @@
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
+          <button class="small secondary staff-only" data-chat="${esc(m.id)}" data-name="${esc(m.name)}" title="Conversa nos dois sentidos com quem está na máquina (app RGConnect 1.19 ou mais novo)">Conversa</button>
           ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
@@ -1131,6 +1204,8 @@
     const xo = ev.target.closest('[data-exit-off]');
     const nt = ev.target.closest('[data-note]');
     const mg = ev.target.closest('[data-msg]');
+    const ct = ev.target.closest('[data-chat]');
+    if (ct) { openChat(ct.dataset.chat, ct.dataset.name); return; }
     const sh = ev.target.closest('[data-shot]');
     const qa = ev.target.closest('[data-qa]');
     const rb = ev.target.closest('[data-reboot]');

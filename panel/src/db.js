@@ -489,6 +489,22 @@ export function openDb(dataDir) {
       started_at  TEXT NOT NULL,
       deleted_at  TEXT
     );
+
+    -- Chat com a loja (veja chat.js): from_store = 1 escrito na máquina (app 1.19+), 0 escrito pela equipe no painel.
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id       TEXT NOT NULL,
+      node_name     TEXT NOT NULL DEFAULT '',
+      network       TEXT NOT NULL DEFAULT '',
+      ip            TEXT NOT NULL DEFAULT '',
+      from_store    INTEGER NOT NULL,
+      author        TEXT NOT NULL DEFAULT '',
+      text          TEXT NOT NULL,
+      created_at    TEXT NOT NULL,
+      delivered_at  TEXT,
+      read_at       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS chat_messages_node ON chat_messages (node_id, id);
   `);
   const grpCols = db.prepare('PRAGMA table_info(network_groups)').all().map((c) => c.name);
   if (!grpCols.includes('hourly_rate_cents')) {

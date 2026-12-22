@@ -101,6 +101,16 @@ static class UiSnapshot
         Application.DoEvents();
         Save(sm, args[0] + "-mensagem.png");
 
+        // chat com o suporte (app 1.19)
+        var conversa = new System.Collections.Generic.List<ChatLine> {
+            new ChatLine { Id = 1, FromStore = true, Text = "A impressora fiscal parou de imprimir o cupom.", AtUtc = DateTime.UtcNow.AddMinutes(-3) },
+            new ChatLine { Id = 2, FromStore = false, Author = "rogerio", Text = "Vou olhar agora. Ela está ligada e com papel?", AtUtc = DateTime.UtcNow.AddMinutes(-2) },
+            new ChatLine { Id = 3, FromStore = true, Text = "Está sim, a luz verde acesa.", AtUtc = DateTime.UtcNow.AddMinutes(-1) } };
+        var ch = new ChatForm("caixa01", after => after == 0 ? conversa : new System.Collections.Generic.List<ChatLine>(), t => { });
+        ch.Show();
+        for (int i = 0; i < 20; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+        Save(ch, args[0] + "-chat.png");
+
         var off = new MainForm();
         off.Show();
         off.Render(new Status());
