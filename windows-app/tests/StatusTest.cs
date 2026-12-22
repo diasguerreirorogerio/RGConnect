@@ -585,6 +585,94 @@ static class StatusTest
             Check(sc_vazio != null && sc_vazio.Problem != null, "script sc_vazio não roda");
         }
 
+        // ---------- backup do banco da loja (app 1.24) ----------
+        {
+            Func<string, string> pg_pedido = (extra) => "{\"pgBackup\":{\"db\":\"nca_adm\",\"user\":\"postgres\",\"port\":5432,\"hour\":3,\"server\":\"100.64.0.250\",\"serverPort\":41680" + extra + "}}";
+            var pg_c = PgBackup.Parse(Json.Parse(pg_pedido("")));
+            Check(pg_c != null && pg_c.Db == "nca_adm" && pg_c.User == "postgres" && pg_c.Port == 5432 && pg_c.Hour == 3 && pg_c.Server == "100.64.0.250", "configuração do backup do banco lida");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true," + pg_pedido("").Substring(1))).PgBackup.Db == "nca_adm", "a consulta de cada minuto traz o backup do banco");
+            Check(PgBackup.Parse(Json.Parse("{\"pgBackup\":null}")) == null && PgBackup.Parse(Json.Parse("{}")) == null, "sem backup do banco");
+            Check(PgBackup.Parse(Json.Parse(pg_pedido("").Replace("100.64.0.250", "8.8.8.8"))) == null, "servidor fora da VPN: ignora");
+            Check(PgBackup.Parse(Json.Parse(pg_pedido("").Replace("41680", "22"))) == null, "outra porta: ignora");
+            Check(PgBackup.Parse(Json.Parse(pg_pedido("").Replace("nca_adm", "x; del"))) == null, "nome de banco estranho: ignora");
+            Check(PgBackup.Parse(Json.Parse(pg_pedido("").Replace("\"hour\":3", "\"hour\":9"))) == null, "horário fora de 1h a 5h: ignora");
+            Check(PgBackup.DumpArgs(pg_c, "C:\\T\\b.dump") == "-h 127.0.0.1 -p 5432 -U postgres -F c -Z 6 --no-password -f \"C:\\T\\b.dump\" nca_adm", "parâmetros do pg_dump, sem a senha");
+            Check(PgBackup.Due(pg_c, new DateTime(2026, 12, 24, 3, 5, 0), "2026-12-23") && !PgBackup.Due(pg_c, new DateTime(2026, 12, 24, 3, 5, 0), "2026-12-24"), "na hora marcada, uma vez por dia");
+            Check(!PgBackup.Due(pg_c, new DateTime(2026, 12, 24, 4, 0, 0), "") && !PgBackup.Due(null, new DateTime(2026, 12, 24, 3, 0, 0), ""), "fora da hora: não roda");
+            Check(pg_c.Key == "postgres@5432/nca_adm", "a senha guardada vale para este banco, usuário e porta");
+
+            var pg_dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rgc-pg-" + Guid.NewGuid().ToString("N"));
+            var pg_arq = System.IO.Path.Combine(pg_dir, "backup-banco.dat");
+            Func<byte[], byte[]> pg_xor = b => b.Select(x => (byte)(x ^ 0x5a)).ToArray();
+            PgBackup.SaveSecret(pg_arq, pg_c.Key, "senha-do-banco", pg_xor);
+            Check(!System.IO.File.ReadAllText(pg_arq).Contains("senha-do-banco"), "a senha não fica aberta no arquivo");
+            Check(PgBackup.LoadSecret(pg_arq, pg_c.Key, pg_xor) == "senha-do-banco", "a senha guardada volta");
+            Check(PgBackup.LoadSecret(pg_arq, "postgres@5432/outro", pg_xor) == null, "outro banco: pede a senha de novo");
+            Check(PgBackup.LoadSecret(pg_arq, pg_c.Key, b => { throw new Exception("não abre"); }) == null, "não abre (outro usuário do Windows): pede de novo");
+            Check(PgBackup.LoadSecret(System.IO.Path.Combine(pg_dir, "nada.dat"), pg_c.Key, pg_xor) == null, "sem arquivo: sem senha");
+
+            var pf = System.IO.Path.Combine(pg_dir, "pf");
+            foreach (var v in new[] { "9.6", "16", "12" }) { System.IO.Directory.CreateDirectory(System.IO.Path.Combine(pf, "PostgreSQL", v, "bin")); System.IO.File.WriteAllText(System.IO.Path.Combine(pf, "PostgreSQL", v, "bin", "pg_dump.exe"), "x"); }
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(pf, "PostgreSQL", "17", "bin"));
+            Check(PgBackup.FindPgDump(new[] { pf, null, System.IO.Path.Combine(pg_dir, "nada") }) == System.IO.Path.Combine(pf, "PostgreSQL", "16", "bin", "pg_dump.exe"), "acha o pg_dump da versão mais nova que existe");
+            Check(PgBackup.FindPgDump(new[] { System.IO.Path.Combine(pg_dir, "nada") }) == null, "sem PostgreSQL: null");
+            try { System.IO.Directory.Delete(pg_dir, true); } catch (Exception) { }
+
+            Check(PgBackup.Run(pg_c, null, "CAIXA").Status == "sem_senha", "sem senha digitada: não roda e avisa");
+            Check(PgBackup.Run(pg_c, "x", "CAIXA").Status == "sem_pg_dump", "sem pg_dump nesta máquina: avisa");
+            var pg_cab = FileTransfer.BuildHeader(new TransferHeader { Name = "b.dump", Size = 3, Sha256 = new string('a', 64), From = "C", Kind = "pgbackup", Db = "nca_adm" });
+            Check(pg_cab.Contains("\"kind\":\"pgbackup\"") && pg_cab.Contains("\"db\":\"nca_adm\""), "cabeçalho do envio marca o backup do banco");
+            Check(!FileTransfer.BuildHeader(new TransferHeader { Name = "a", Size = 1, Sha256 = new string('a', 64) }).Contains("kind"), "envio comum continua igual");
+        }
+
+        // ---------- instalar programas (app 1.23) ----------
+        {
+            var in_sha = new string('a', 64);
+            Func<string, string> in_pedido = (extra) => "{\"install\":{\"id\":9,\"name\":\"Leitor PDF\",\"kind\":\"msi\",\"args\":\"ALLUSERS=1\",\"fileName\":\"leitor.msi\",\"bytes\":5000,\"sha256\":\"" + in_sha.ToUpperInvariant() + "\",\"url\":\"https://vpn.loja.com/api/app/installer/9?t=abc\",\"by\":\"tec\",\"timeoutSec\":1800" + extra + "}}";
+            var in_o = Installer.Parse(Json.Parse(in_pedido("")));
+            Check(in_o != null && in_o.Id == 9 && in_o.Kind == "msi" && in_o.Args == "ALLUSERS=1" && in_o.Bytes == 5000 && in_o.Sha256 == in_sha && in_o.Problem == null && in_o.TimeoutSec == 1800 && in_o.By == "tec", "pedido de instalação lido");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true," + in_pedido("").Substring(1))).Install.Id == 9, "a consulta de cada minuto traz a instalação");
+            Check(Installer.Parse(Json.Parse("{\"install\":null}")) == null && Installer.Parse(Json.Parse("{}")) == null && Installer.Parse(Json.Parse("{\"install\":{\"id\":0}}")) == null, "sem pedido de instalação");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("\"msi\"", "\"ps1\""))).Problem != null, "tipo desconhecido não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", "/S & calc"))).Problem != null, "parâmetro com & não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", "/S | x"))).Problem != null, "parâmetro com | não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace(in_sha.ToUpperInvariant(), "123"))).Problem != null, "sem SHA-256 não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("\"bytes\":5000", "\"bytes\":400000000"))).Problem != null, "maior que 300 MB não instala");
+            var in_semProb = Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", "/S & calc")));
+            Check(Installer.Run(in_semProb, "https://vpn.loja.com").Status == "falhou", "pedido com problema: falhou sem baixar");
+
+            Check(Installer.UrlFromPanel("https://vpn.loja.com/api/app/installer/9?t=x", "https://vpn.loja.com/"), "link do próprio painel");
+            Check(Installer.UrlFromPanel("https://vpn.loja.com/rg/api/app/installer/9?t=x", "https://vpn.loja.com/rg"), "painel numa subpasta");
+            Check(!Installer.UrlFromPanel("https://outro.com/api/app/installer/9?t=x", "https://vpn.loja.com"), "outro servidor não");
+            Check(!Installer.UrlFromPanel("http://vpn.loja.com/api/app/installer/9?t=x", "https://vpn.loja.com"), "sem https quando o painel é https não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com:8443/api/app/installer/9", "https://vpn.loja.com"), "outra porta não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com.mal.io/api/app/installer/9", "https://vpn.loja.com"), "domínio parecido não");
+            Check(!Installer.UrlFromPanel("https://a@vpn.loja.com/api/app/installer/9", "https://vpn.loja.com"), "com usuário no link não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com/download/RGConnect.exe", "https://vpn.loja.com"), "outro caminho não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com/api/app/installer/../../download/x.exe", "https://vpn.loja.com"), "caminho com .. não");
+            Check(Installer.Run(Installer.Parse(Json.Parse(in_pedido(""))), "https://outro.com").Detail.Contains("não é do painel"), "link de fora: nem baixa");
+
+            var in_msi = Installer.Command(in_o, "C:\\Temp\\RGConnect\\i.msi");
+            Check(in_msi.Key.EndsWith("msiexec.exe") && in_msi.Value == "/i \"C:\\Temp\\RGConnect\\i.msi\" /qn /norestart ALLUSERS=1", "msi pelo msiexec, silencioso e sem reiniciar: " + in_msi.Value);
+            var in_exeO = Installer.Parse(Json.Parse(in_pedido("").Replace("\"msi\"", "\"exe\"").Replace("ALLUSERS=1", "/S")));
+            var in_exe = Installer.Command(in_exeO, "C:\\Temp\\i.exe");
+            Check(in_exe.Key == "C:\\Temp\\i.exe" && in_exe.Value == "/S", "exe com os parâmetros cadastrados");
+            Check(Installer.Command(Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", ""))), "x.msi").Value == "/i \"x.msi\" /qn /norestart", "msi sem parâmetros a mais");
+
+            Check(Installer.FromExitCode(0).Status == "feito" && Installer.FromExitCode(3010).Status == "reiniciar" && Installer.FromExitCode(1641).Status == "reiniciar", "códigos de sucesso");
+            Check(Installer.FromExitCode(1603).Status == "falhou" && Installer.FromExitCode(1618).Detail.Contains("outra instalação") && Installer.FromExitCode(77).Detail.Contains("77"), "códigos de erro");
+
+            var in_dados = new byte[200000];
+            new Random(3).NextBytes(in_dados);
+            string in_hash;
+            using (var h = System.Security.Cryptography.SHA256.Create()) in_hash = string.Concat(h.ComputeHash(in_dados).Select(b => b.ToString("x2")));
+            using (var dst = new System.IO.MemoryStream())
+                Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados), dst, in_dados.Length, in_hash) == null && dst.ToArray().SequenceEqual(in_dados), "download conferido pelo SHA-256");
+            Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados), new System.IO.MemoryStream(), in_dados.Length, new string('0', 64)).Contains("SHA-256"), "SHA-256 diferente: não instala");
+            Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados), new System.IO.MemoryStream(), in_dados.Length - 1, in_hash).Contains("maior"), "maior que o cadastrado: para");
+            Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados, 0, 1000), new System.IO.MemoryStream(), in_dados.Length, in_hash).Contains("incompleto"), "download incompleto: não instala");
+        }
+
         // ---------- vigiar aparelhos da rede local ----------
         {
             var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"

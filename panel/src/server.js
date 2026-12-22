@@ -21,6 +21,8 @@ import { createChat, ChatError } from './chat.js';
 import { createWindowsEvents, EventsError } from './windows-events.js';
 import { createPeripherals, PeripheralError } from './peripherals.js';
 import { createScripts, ScriptError } from './scripts-lib.js';
+import { createInstallers, InstallerError, MAX_INSTALLER_BYTES } from './installers.js';
+import { createPgBackup, PgBackupError } from './pg-backup.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createAlertPause, PauseError } from './alert-pause.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
@@ -119,6 +121,11 @@ export function createApp(opts = {}) {
   const peripherals = createPeripherals({ db, hs, alerts, now: opts.now });
   // scripts PowerShell aprovados pelo administrador (app 1.22+)
   const scriptsLib = createScripts({ db, hs, now: opts.now });
+  // instalar programas cadastrados pelo administrador (app 1.23+)
+  const installers = createInstallers({ db, hs, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
+  // backup do banco PostgreSQL da loja para o VPS pela VPN (app 1.24+); a política ganha a regra estreita de cada máquina ligada
+  const pgBackup = createPgBackup({ db, hs, alerts, serverIp: env.BACKUP_SERVIDOR_IP, now: opts.now });
+  svc.setExtraGrants((nodes) => pgBackup.grants(nodes));
   // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
@@ -195,6 +202,7 @@ export function createApp(opts = {}) {
   const chatLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 300 });   // mensagens da loja no chat, por endereço de origem
   const chatPollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // janela do chat aberta: uma consulta a cada 5 s por máquina
   const eventsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 240 });  // erros do Windows: cada máquina manda a cada 15 minutos
+  const installDlLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 60 });  // download de instalador pelo app (link de uso único)
   const periphLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 600 });  // periféricos: máquina vigiada manda a cada 2 minutos
   const checksLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // resultado dos testes dos aparelhos, por endereço de origem   // pedidos de ajuda, por endereço de origem
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
@@ -460,6 +468,10 @@ export function createApp(opts = {}) {
       peripherals: await peripherals.modeFor(ip),
       // script: script aprovado para rodar nesta máquina (texto, SHA-256, administrador, autorização da loja), ou null
       script: await scriptsLib.orderFor(ip),
+      // install: programa para instalar nesta máquina (link de download de uso deste pedido, SHA-256, parâmetros), ou null
+      install: await installers.orderFor(ip, publicUrl),
+      // pgBackup: backup do banco desta máquina (banco, usuário, porta, horário e o IP do VPS na VPN; sem senha), ou null
+      pgBackup: await pgBackup.configFor(ip),
     });
   }));
 
@@ -558,6 +570,32 @@ export function createApp(opts = {}) {
   app.post('/api/app/script', express.json({ limit: '200kb' }), wrap(async (req, res) => {
     if (!periphLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
     scriptsLib.report((req.body || {}).ip, req.body);
+    res.json({ ok: true });
+  }));
+
+  // Download do instalador pelo app (app 1.23+): só com o link do pedido entregue (token aleatório, 45 minutos).
+  app.get('/api/app/installer/:id', (req, res) => {
+    if (!installDlLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos downloads. Aguarde um pouco.' });
+    let f;
+    try { f = installers.fileForToken(req.params.id, String(req.query.t || '')); } catch (e) {
+      if (e instanceof InstallerError) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
+    res.set('Content-Disposition', 'attachment; filename="instalador"');
+    res.type('application/octet-stream').sendFile(path.resolve(f.path), { dotfiles: 'deny' });
+  });
+
+  // Resultado do backup do banco da loja (app 1.24+): autodeclarado. Responde sempre igual.
+  app.post('/api/app/pgbackup', wrap(async (req, res) => {
+    if (!periphLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
+    await pgBackup.report((req.body || {}).ip, req.body);
+    res.json({ ok: true });
+  }));
+
+  // Resultado de uma instalação (app 1.23+): autodeclarado. Responde sempre igual.
+  app.post('/api/app/install', wrap(async (req, res) => {
+    if (!periphLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
+    installers.report((req.body || {}).ip, req.body);
     res.json({ ok: true });
   }));
 
@@ -867,6 +905,8 @@ export function createApp(opts = {}) {
     const m = await svc.removeMember(req.params.nodeId);
     notes.remove(req.params.nodeId);
     peripherals.forget(req.params.nodeId);
+    // o IP pode ser dado a outra máquina depois: a regra do backup sai da política na hora
+    if (pgBackup.forget(req.params.nodeId)) await svc.syncPolicy().catch((e) => console.error(`Política: ${e.message}`));
     log(req, 'member_remove', { node: req.params.nodeId, name: m.name, network: m.network });
     res.json(m);
   }));
@@ -990,6 +1030,61 @@ export function createApp(opts = {}) {
     res.status(201).json(r);
   }));
   admin.get('/script-runs', (req, res) => res.json(scriptsLib.runs({ scriptId: req.query.script, nodeId: req.query.node, limit: req.query.limit })));
+  // instaladores: só o administrador cadastra (envia o arquivo), muda os parâmetros e apaga; equipe manda instalar (técnico em
+  // máquinas de uma loja por vez); contas cliente não veem
+  const instErr = (e) => { if (e instanceof InstallerError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/installers', (req, res) => res.json(installers.list()));
+  admin.post('/installers', adminOnly, wrap(async (req, res) => {
+    const declared = Number(req.get('content-length') || 0);
+    if (declared > MAX_INSTALLER_BYTES) throw new UserError('O arquivo passa de 300 MB.', 413);
+    if (!req.is('application/octet-stream')) throw new UserError('Envie o arquivo do instalador.', 415);
+    let r;
+    try {
+      r = await installers.upload(req, { name: req.query.name, fileName: req.query.file, args: req.query.args, actor: req.admin.username, declaredBytes: declared });
+    } catch (e) { instErr(e); }
+    log(req, 'installer_upload', { id: r.id, name: r.name, file: r.fileName, bytes: r.bytes, sha256: r.sha256, args: r.args });
+    res.status(201).json(r);
+  }));
+  admin.put('/installers/:id', adminOnly, (req, res) => {
+    let r;
+    try { r = installers.setArgs(req.params.id, (req.body || {}).args); } catch (e) { instErr(e); }
+    log(req, 'installer_args', { id: r.id, name: r.name, args: r.args });
+    res.json(r);
+  });
+  admin.delete('/installers/:id', adminOnly, (req, res) => {
+    let r;
+    try { r = installers.remove(req.params.id); } catch (e) { instErr(e); }
+    log(req, 'installer_delete', r);
+    res.json(r);
+  });
+  admin.post('/installers/:id/install', wrap(async (req, res) => {
+    let r;
+    try {
+      r = await installers.install(req.params.id, (req.body || {}).nodes, { actor: req.admin.username, oneStore: req.admin.role !== 'admin' });
+    } catch (e) { instErr(e); }
+    log(req, 'installer_install', { installer: r.installer.name, machines: r.created.map((x) => x.name), skipped: r.skipped.length });
+    res.status(201).json(r);
+  }));
+  // backup do banco da loja: equipe vê; só o administrador liga, muda e desliga (contas cliente não veem)
+  const pgErr = (e) => { if (e instanceof PgBackupError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/pg-backups', (req, res) => res.json({ serverReady: pgBackup.serverReady, machines: pgBackup.list() }));
+  admin.get('/members/:nodeId/pg-backup', (req, res) => res.json(pgBackup.forNode(String(req.params.nodeId))));
+  admin.put('/members/:nodeId/pg-backup', adminOnly, wrap(async (req, res) => {
+    if (!pgBackup.serverReady) throw new UserError('Defina BACKUP_SERVIDOR_IP no .env (o IP do VPS na VPN) e reinicie o painel antes de ligar.', 409);
+    const node = await svc.findNode(req.params.nodeId);
+    let r;
+    try { r = pgBackup.configure(node, req.body || {}, req.admin.username); } catch (e) { pgErr(e); }
+    if (r.policyChanged) await svc.syncPolicy();
+    log(req, 'pg_backup_set', { node: r.config.name, network: r.config.network, db: r.config.db, user: r.config.user, port: r.config.port, hour: r.config.hour, enabled: r.config.enabled });
+    res.json(r.config);
+  }));
+  admin.delete('/members/:nodeId/pg-backup', adminOnly, wrap(async (req, res) => {
+    try { pgBackup.remove(String(req.params.nodeId)); } catch (e) { pgErr(e); }
+    await svc.syncPolicy();
+    log(req, 'pg_backup_off', { node: String(req.params.nodeId) });
+    res.json({ ok: true });
+  }));
+  admin.get('/install-runs', (req, res) => res.json(installers.runs({ installerId: req.query.installer, nodeId: req.query.node, limit: req.query.limit })));
   // periféricos do caixa: equipe vê e marca o que vigiar (contas cliente não)
   const periphErr = (e) => { if (e instanceof PeripheralError) throw new UserError(e.message, e.status); throw e; };
   admin.get('/members/:nodeId/peripherals', (req, res) => res.json(peripherals.forNode(String(req.params.nodeId))));
@@ -1250,7 +1345,9 @@ export function createApp(opts = {}) {
   admin.post('/networks/:id/stale/remove', adminOnly, wrap(async (req, res) => {
     const { days, ids } = req.body || {};
     const r = await svc.cleanupStale(Number(req.params.id), days, ids);
-    for (const m of r.removed) { notes.remove(m.id); peripherals.forget(m.id); }
+    let pgGone = false;
+    for (const m of r.removed) { notes.remove(m.id); peripherals.forget(m.id); pgGone = pgBackup.forget(m.id) || pgGone; }
+    if (pgGone) await svc.syncPolicy().catch((e) => console.error(`Política: ${e.message}`));
     log(req, 'stale_cleanup', { network: req.params.id, days, removed: r.removed.map((m) => m.name), skipped: r.skipped.length });
     res.json(r);
   }));
@@ -1531,12 +1628,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, installers, pgBackup, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, installers, pgBackup, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1573,6 +1670,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       try { app.locals.helpDesk?.sweep(); } catch (e) { console.error(`Pedidos de ajuda: ${e.message}`); }
       peripherals.sweep().catch((e) => console.error(`Periféricos: ${e.message}`));
       try { scriptsLib.sweep(); } catch (e) { console.error(`Scripts: ${e.message}`); }
+      try { installers.sweep(); } catch (e) { console.error(`Instalações: ${e.message}`); }
+      pgBackup.sweep().catch((e) => console.error(`Backup do banco: ${e.message}`));
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });

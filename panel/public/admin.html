@@ -25,12 +25,14 @@
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
       <button id="btnRecordings" class="secondary small hidden admin-only" title="Sessões da tela pelo navegador gravadas nos últimos dias">Gravações</button>
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
+      <button id="btnPgBackups" class="secondary small hidden" title="Backup do banco PostgreSQL das lojas no VPS, pela VPN (app 1.24+)">Backups do banco</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
       <button id="btnHours" class="secondary small hidden" title="Horas de suporte por cliente no mês, para cobrança">Horas de suporte</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
       <button id="btnGroups" class="secondary small hidden admin-only" title="Grupos de lojas por cliente: filtrar, mandar mensagem e pausar avisos de um grupo">Grupos</button>
       <button id="btnMsgAll" class="secondary small hidden admin-only" title="A mesma mensagem na tela de todas as máquinas de todas as lojas">Mensagem para todas</button>
       <button id="btnScripts" class="secondary small hidden" title="Scripts PowerShell aprovados pelo administrador, para rodar numa máquina ou em várias (app 1.22+)">Scripts</button>
+      <button id="btnInstall" class="secondary small hidden" title="Instalar um programa cadastrado pelo administrador numa máquina ou em várias (app 1.23+)">Instalar</button>
       <button id="btnChats" class="secondary small hidden" title="Conversas com as lojas pelo app RGConnect (1.19 ou mais novo)">Conversas <span id="chatCount" class="badge warn hidden"></span></button>
       <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
@@ -783,6 +785,82 @@
       <tbody id="scRuns"></tbody>
     </table></div>
     <div id="scError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgInstall" style="max-width:1000px">
+    <h2>Instalar programas</h2>
+    <p class="muted small">Só o administrador cadastra os instaladores (.msi ou .exe, até 300 MB) com os parâmetros da instalação silenciosa. O app
+      1.23+ baixa o arquivo, confere o SHA-256, pergunta na tela da loja e instala com o aviso de administrador do Windows (UAC): alguém na loja
+      precisa aceitar. Técnico manda para máquinas de uma loja por vez; para várias lojas, só o administrador. Os instaladores não entram no
+      backup do VPS.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Instalador</th><th>Arquivo</th><th></th></tr></thead>
+      <tbody id="inRows"></tbody>
+    </table></div>
+    <details id="inUploadBox" class="admin-only">
+      <summary>Cadastrar instalador</summary>
+      <label for="inName">Nome</label><input id="inName" maxlength="60" autocomplete="off" placeholder="ex.: Leitor de PDF 24.1">
+      <label for="inFile">Arquivo (.msi ou .exe, até 300 MB)</label><input id="inFile" type="file" accept=".msi,.exe">
+      <label for="inArgs">Parâmetros da instalação silenciosa</label>
+      <input id="inArgs" maxlength="300" autocomplete="off" spellcheck="false" placeholder="ex.: /S   ou   /quiet /norestart">
+      <p class="muted small">Para .msi o app já usa <code>msiexec /i arquivo /qn /norestart</code>; aqui vão só parâmetros a mais (por exemplo
+        <code>ALLUSERS=1</code>). Para .exe, os parâmetros silenciosos do fabricante (sem eles, a instalação abre janelas na loja).</p>
+      <div class="actions"><button type="button" id="inUpload" class="small">Enviar e cadastrar</button><span id="inProgress" class="small muted"></span></div>
+    </details>
+    <h3>Instalar</h3>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="inRunInst">Instalador</label><select id="inRunInst"></select></div>
+      <div><label for="inRunNet">Rede</label><select id="inRunNet"></select></div>
+    </div>
+    <div id="inRunNodes" class="actions" style="max-height:180px;overflow:auto"></div>
+    <p id="inPicked" class="small muted"></p>
+    <div class="actions"><button type="button" id="inRun" class="small">Instalar nas máquinas marcadas</button></div>
+    <h3>Instalações</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Programa</th><th>Máquina</th><th>Quem</th><th>Situação</th></tr></thead>
+      <tbody id="inRuns"></tbody>
+    </table></div>
+    <div id="inError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgPgBackups" style="max-width:900px">
+    <h2>Backups do banco das lojas</h2>
+    <p class="muted small">O app 1.24+ roda o <code>pg_dump</code> na máquina da loja no horário marcado e manda o arquivo pela VPN para o VPS, que cifra
+      com a chave age do backup externo assim que chega e guarda os 7 últimos de cada máquina. A senha do banco é digitada uma vez na própria
+      máquina (menu do RGConnect na bandeja) e fica cifrada pelo Windows: o painel nunca vê. Falha ou mais de 26 horas sem backup geram aviso.
+      Para ligar, use o botão <b>Backup do banco</b> da máquina que tem o banco.</p>
+    <p id="pbNotReady" class="error hidden">Falta configurar o VPS: rode <code>sudo ./scripts/arquivos-configurar.sh suporte</code> (com o
+      <code>BACKUP_AGE_RECIPIENT</code> do backup externo no .env), ponha <code>BACKUP_SERVIDOR_IP</code> no .env e rode <code>sudo docker compose up -d</code>.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Máquina</th><th>Banco</th><th>Último backup</th></tr></thead>
+      <tbody id="pbList"></tbody>
+    </table></div>
+    <div id="pbListError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgPgBackup" style="max-width:820px">
+    <h2>Backup do banco: <span id="pgName"></span></h2>
+    <p id="pgNotReady" class="error hidden">Falta configurar o VPS (veja <b>Backups do banco</b> no topo).</p>
+    <p id="pgInfo" class="small"></p>
+    <div class="admin-only">
+      <div class="row" style="align-items:flex-end">
+        <div><label for="pgDb">Banco</label><input id="pgDb" maxlength="63" autocomplete="off" spellcheck="false" placeholder="ex.: nca_adm"></div>
+        <div><label for="pgUser">Usuário</label><input id="pgUser" maxlength="63" autocomplete="off" spellcheck="false" value="postgres"></div>
+        <div><label for="pgPort">Porta</label><input id="pgPort" type="number" min="1" max="65535" value="5432"></div>
+        <div><label for="pgHour">Horário</label><select id="pgHour"><option value="1">1h</option><option value="2" selected>2h</option><option value="3">3h</option><option value="4">4h</option><option value="5">5h</option></select></div>
+      </div>
+      <label class="check"><input id="pgEnabled" type="checkbox" checked> Ligado</label>
+      <div class="actions"><button type="button" id="pgSave" class="small">Salvar</button><button type="button" id="pgOff" class="small danger">Desligar e apagar a configuração</button></div>
+    </div>
+    <h3>Últimos resultados</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Situação</th><th>Tamanho</th></tr></thead>
+      <tbody id="pgRuns"></tbody>
+    </table></div>
+    <div id="pgError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

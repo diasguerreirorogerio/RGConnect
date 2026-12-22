@@ -8,3 +8,4 @@ node_modules/
 windows-app/bin/
 windows-app/RGConnectTray/bin/
 windows-app/RGConnectTray/obj/
+__pycache__/

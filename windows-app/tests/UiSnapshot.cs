@@ -118,6 +118,19 @@ static class UiSnapshot
         Application.DoEvents();
         Save(ask, args[0] + "-pergunta.png");
 
+        // senha do banco para o backup (app 1.24)
+        var pgf = new PgPasswordForm(new PgBackupConfig { Db = "nca_adm", User = "postgres", Hour = 2 });
+        pgf.Show();
+        Application.DoEvents();
+        Save(pgf, args[0] + "-senha-banco.png");
+
+        // pergunta antes de instalar (app 1.23)
+        var inst = new AskForm("Pedido do suporte", "O suporte quer instalar \"Leitor de PDF 24.1\" neste computador. Permitir?",
+            "Pedido por rogerio. O programa é baixado do painel e conferido; depois o Windows pede a permissão de administrador. Pode levar alguns minutos.", 300, "o programa não é instalado.");
+        inst.Show();
+        Application.DoEvents();
+        Save(inst, args[0] + "-instalar.png");
+
         var off = new MainForm();
         off.Show();
         off.Render(new Status());

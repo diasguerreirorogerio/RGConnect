@@ -585,6 +585,70 @@ export function openDb(dataDir) {
       win_user        TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS script_runs_ip ON script_runs (ip, status);
+
+    -- Instaladores cadastrados pelo administrador e cada pedido de instalação (veja installers.js). O arquivo fica em
+    -- DATA_DIR/instaladores (fora do backup do VPS).
+    CREATE TABLE IF NOT EXISTS installers (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      name           TEXT NOT NULL,
+      file           TEXT NOT NULL,
+      original_name  TEXT NOT NULL DEFAULT '',
+      kind           TEXT NOT NULL,
+      args           TEXT NOT NULL DEFAULT '',
+      size           INTEGER NOT NULL DEFAULT 0,
+      sha256         TEXT NOT NULL,
+      uploaded_by    TEXT NOT NULL DEFAULT '',
+      uploaded_at    TEXT NOT NULL,
+      deleted        INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS install_runs (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      installer_id    INTEGER NOT NULL,
+      installer_name  TEXT NOT NULL DEFAULT '',
+      node_id         TEXT NOT NULL,
+      node_name       TEXT NOT NULL DEFAULT '',
+      network         TEXT NOT NULL DEFAULT '',
+      ip              TEXT NOT NULL DEFAULT '',
+      requested_by    TEXT NOT NULL DEFAULT '',
+      created_at      TEXT NOT NULL,
+      delivered_at    TEXT,
+      finished_at     TEXT,
+      status          TEXT NOT NULL,
+      token_hash      TEXT NOT NULL DEFAULT '',
+      exit_code       INTEGER,
+      detail          TEXT NOT NULL DEFAULT '',
+      win_user        TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS install_runs_ip ON install_runs (ip, status);
+
+    -- Backup do banco PostgreSQL da loja (veja pg-backup.js): a máquina ligada (sem senha: ela fica cifrada na própria máquina) e
+    -- cada resultado que o app manda.
+    CREATE TABLE IF NOT EXISTS pg_backups (
+      node_id        TEXT PRIMARY KEY,
+      node_name      TEXT NOT NULL DEFAULT '',
+      network        TEXT NOT NULL DEFAULT '',
+      db_name        TEXT NOT NULL,
+      db_user        TEXT NOT NULL DEFAULT 'postgres',
+      db_port        INTEGER NOT NULL DEFAULT 5432,
+      hour           INTEGER NOT NULL DEFAULT 2,
+      enabled        INTEGER NOT NULL DEFAULT 1,
+      stale_alerted  INTEGER NOT NULL DEFAULT 0,
+      updated_by     TEXT NOT NULL DEFAULT '',
+      updated_at     TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pg_backup_runs (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id       TEXT NOT NULL,
+      node_name     TEXT NOT NULL DEFAULT '',
+      network       TEXT NOT NULL DEFAULT '',
+      finished_at   TEXT NOT NULL,
+      status        TEXT NOT NULL,
+      bytes         INTEGER NOT NULL DEFAULT 0,
+      file          TEXT NOT NULL DEFAULT '',
+      detail        TEXT NOT NULL DEFAULT '',
+      duration_sec  INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS pg_backup_runs_node ON pg_backup_runs (node_id, id);
   `);
   const pdvCols = db.prepare('PRAGMA table_info(networks)').all().map((c) => c.name);
   if (!pdvCols.includes('pdv_programs')) {

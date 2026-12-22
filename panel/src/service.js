@@ -190,11 +190,15 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
   const closedNetworks = (nets = allNetworks(), t = now()) => nets.filter((n) => !accessState(n, t, openUntilMs(n)).open).map((n) => n.name).sort();
   let appliedClosed = null;   // situação usada na última política enviada (null = ainda não enviada por este processo)
 
+  // regras extras de outros módulos (backup do banco da loja), recebem a lista de máquinas
+  let extraGrants = () => [];
+  const setExtraGrants = (fn) => { extraGrants = fn; };
+
   async function syncPolicy() {
     const nodes = await hs.listNodes();
     const nets = allNetworks();
     const closed = closedNetworks(nets);
-    const policy = policyToString(buildPolicy(nets, routesFromNodes(nodes), linkPairs(nodes), closed));
+    const policy = policyToString(buildPolicy(nets, routesFromNodes(nodes), linkPairs(nodes), closed, extraGrants(nodes)));
     await hs.setPolicy(policy);
     appliedClosed = closed.join(',');
     return policy;
@@ -1119,7 +1123,7 @@ export function createService({ db, hs, loginServer, publicUrl, magicDomain, cur
     startupSync, syncPolicy, overview, findNode, createNetwork, updateNetwork, deleteNetwork, listLinks, createLinks, deleteLink, accessMap,
     members, recordAppVersion, renameMember, removeMember, revokeMember, sweepTempAccess, endTempAccess, extendTempAccess, staleMembers, cleanupStale, rdpFile, searchMachines, memberRoutes, addSubnet, setRouteApproval, listInvites, createInvite, deleteInvite, inviteInfo,
     createDirectKey, listDirectKeys, revokeDirectKey, join, joinPhone, joinRequestStatus, listJoinRequests, decideJoinRequest,
-    getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); const nets = allNetworks(); return policyToString(buildPolicy(nets, routesFromNodes(nodesNow), linkPairs(nodesNow), closedNetworks(nets))); },
-    sweepSchedules, isNetworkClosed, openNetwork, closeNetworkOverride,
+    getPolicyPreview: async () => { const nodesNow = await hs.listNodes(); const nets = allNetworks(); return policyToString(buildPolicy(nets, routesFromNodes(nodesNow), linkPairs(nodesNow), closedNetworks(nets), extraGrants(nodesNow))); },
+    setExtraGrants, sweepSchedules, isNetworkClosed, openNetwork, closeNetworkOverride,
   };
 }
