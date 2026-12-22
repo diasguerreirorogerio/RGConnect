@@ -37,11 +37,14 @@
     show($('#need2faBanner'), false); $('#need2faBanner').style.display = 'none';
     show($('#btnSessions'), false);
     show($('#btnAvail'), false);
+    show($('#btnHours'), false);
     show($('#btnHelp'), false);
     show($('#btnChats'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     show($('#btnMsgAll'), false);
+    show($('#btnGroups'), false);
+    show($('#btnRecordings'), false);
     $('#lUser').focus();
   }
 
@@ -109,18 +112,21 @@
     }
     show($('#btnSessions'), true);
     show($('#btnAvail'), true);
+    show($('#btnHours'), me.role !== 'cliente');
     show($('#btnHelp'), me.role !== 'cliente');
     loadHelpCount();
     show($('#btnChats'), me.role !== 'cliente');
     loadChatCount();
     show($('#btnUsers'), me.role === 'admin');
     show($('#btnMsgAll'), me.role === 'admin');
+    show($('#btnGroups'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
     show($('#btnLogout'), true);
     show($('#btnAudit'), me.role === 'admin');
     show($('#btnMap'), me.role === 'admin');
     await loadRemoteStatus();
+    await loadGroups();
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
@@ -153,10 +159,13 @@
       return;
     }
     const ul = $('#netList');
-    ul.innerHTML = networks.map((n) => `
+    renderGroupFilter();
+    const gf = $('#groupFilter').value;
+    const visible = gf ? networks.filter((n) => (n.groups || []).includes(gf)) : networks;
+    ul.innerHTML = visible.map((n) => `
       <li data-id="${n.id}" class="${current && current.id === n.id ? 'active' : ''}">
         <span><b>${esc(n.displayName)}</b>${n.isSupport ? ' <span class="badge support">suporte</span>' : ''}${n.accessOpen === false ? ' <span class="badge warn" title="fora do horário de acesso">fechada</span>' : ''}<br>
-          <span class="muted small">${esc(n.name)}</span></span>
+          <span class="muted small">${esc(n.name)}</span>${(n.groups || []).map((g) => ` <span class="badge" title="grupo">${esc(g)}</span>`).join('')}</span>
         <span>${n.pendingCount ? `<span class="badge support" title="pedidos de entrada">${n.pendingCount} pedido(s)</span> ` : ''}<span class="badge" title="online / total">${n.onlineCount}/${n.memberCount}</span></span>
       </li>`).join('');
     show($('#noNets'), networks.length === 0);
@@ -220,8 +229,28 @@
   let remoteOn = false;
   async function loadRemoteStatus() {
     if (!me || me.role === 'cliente') { remoteOn = false; return; }
-    try { remoteOn = !!(await api('GET', '/api/admin/remote-desktop')).enabled; } catch { remoteOn = false; }
+    try {
+      const st = await api('GET', '/api/admin/remote-desktop');
+      remoteOn = !!st.enabled;
+      show($('#btnRecordings'), !!st.recording && me.role === 'admin');
+    } catch { remoteOn = false; }
   }
+  // gravações da tela pelo navegador (só administrador)
+  const fmtBytes = (b) => (b >= 1048576 ? `${(b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  async function loadRecordings() {
+    showErr($('#recError'), null);
+    let r;
+    try { r = await api('GET', '/api/admin/recordings'); } catch (e) { if (!(await handleAuthError(e))) showErr($('#recError'), e); return; }
+    $('#recInfo').textContent = `As sessões abertas pelo botão Tela são gravadas (tela e mouse, sem as teclas) e guardadas por ${r.days} dia${r.days === 1 ? '' : 's'}. Assistir vai para o registro de atividades.`;
+    $('#recRows').innerHTML = r.rows.map((x) => {
+      const dur = x.available && x.endedAt ? Math.max(0, Date.parse(x.endedAt) - Date.parse(x.startedAt)) : null;
+      return `<tr><td class="small">${esc(fmtDate(x.startedAt))}</td><td><b>${esc(x.name)}</b><br><span class="muted small">${esc(x.network)}</span></td>
+        <td>${esc(x.actor)}</td><td class="small">${esc(x.reason)}</td>
+        <td class="small">${dur !== null ? `${esc(fmtOffline(dur))} · ${esc(fmtBytes(x.bytes))}` : x.deletedAt ? 'apagada (prazo)' : '<span class="muted">sem arquivo</span>'}</td>
+        <td>${x.available ? `<a class="small" href="/gravacao?id=${encodeURIComponent(x.id)}" target="_blank" rel="noopener">Assistir</a>` : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="6" class="muted">Nenhuma gravação ainda.</td></tr>';
+  }
+  $('#btnRecordings').addEventListener('click', () => { $('#dlgRecordings').showModal(); loadRecordings(); });
   // w: aba aberta já no clique (o navegador bloqueia abas abertas depois de esperar a resposta)
   async function openRemote(nodeId, body, w) {
     try {
@@ -434,6 +463,26 @@
       : 'O teste diário está desligado nesta rede (ligue em Configurar). Dá para testar agora mesmo assim.';
     $('#qSpeed').innerHTML = [...r.speed].reverse().map((x) => `<tr><td class="small">${esc(fmtDate(x.at))}</td><td>${esc(num(x.down))}</td><td>${esc(num(x.up))}</td><td class="small">${esc(x.name)}</td></tr>`).join('')
       || '<tr><td colspan="4" class="muted">Nenhum teste no período.</td></tr>';
+    renderInternet(r.internet || { machines: [], changes: [], internets: [] });
+  }
+  // internet da loja: endereço público atual de cada máquina, trocas do período e o nome de cada internet
+  const netName = (key, label) => (label ? `<b>${esc(label)}</b> <span class="muted small">${esc(key)}</span>` : `<code>${esc(key)}</code>`);
+  function renderInternet(it) {
+    $('#qNet').innerHTML = it.machines.map((m) => `<tr><td>${esc(m.name)}</td><td>${netName(m.key, m.label)}</td><td class="small">${esc(fmtDate(m.since))}</td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhuma máquina consultou o painel ainda (precisa de TRUST_PROXY no painel, atrás do Caddy).</td></tr>';
+    $('#qNetChanges').innerHTML = it.changes.map((c) => `<tr><td class="small">${esc(fmtDate(c.at))}</td><td>${esc(c.name)}</td><td>${netName(c.from, c.fromLabel)}</td><td>${netName(c.to, c.toLabel)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">Nenhuma troca de internet no período.</td></tr>';
+    $('#qLabels').innerHTML = it.internets.length ? `<p class="small" style="margin-bottom:4px"><b>Nomes das internets</b></p>${it.internets.map((x, i) => `<div class="row" style="align-items:center;margin-bottom:4px">
+      <code style="flex:1 1 220px">${esc(x.key)}</code>
+      <input data-ilabel="${i}" value="${esc(x.label)}" maxlength="30" placeholder="ex.: Fibra, 4G" style="flex:1 1 140px">
+      <button type="button" class="small secondary" data-isave="${i}" style="flex:0 0 auto">Salvar</button></div>`).join('')}` : '';
+    $('#qLabels').querySelectorAll('[data-isave]').forEach((b) => b.addEventListener('click', async () => {
+      const i = Number(b.dataset.isave);
+      try {
+        await api('PUT', `/api/admin/networks/${current.id}/internet-label`, { key: it.internets[i].key, label: $(`[data-ilabel="${i}"]`).value });
+        loadQuality();
+      } catch (e) { if (!(await handleAuthError(e))) showErr($('#qError'), e); }
+    }));
   }
   $('#btnSpeedNow').addEventListener('click', async () => {
     try {
@@ -606,20 +655,105 @@
     $('#msgText').focus();
     loadMsgHist();
   }
-  function openBulkMsg(scope) {
+  let msgGroup = null;
+  function openBulkMsg(scope, group) {
     if (scope === 'net' && !current) return;
     msgScope = scope;
     msgNode = null;
-    $('#msgName').textContent = scope === 'net' ? `todas as máquinas de ${current.displayName}` : 'todas as máquinas de todas as lojas';
+    msgGroup = group || null;
+    $('#msgName').textContent = scope === 'net' ? `todas as máquinas de ${current.displayName}`
+      : scope === 'group' ? `todas as máquinas do grupo ${group.name}` : 'todas as máquinas de todas as lojas';
     $('#msgText').value = '';
     $('#msgHist').innerHTML = `<p class="muted">${scope === 'net' ? 'Cada máquina desta rede recebe a mesma mensagem.'
-      : 'Cada máquina de todas as lojas recebe a mesma mensagem (a rede de suporte fica de fora).'} As que estão desligadas recebem ao ligar, em até 24 horas.</p>`;
+      : scope === 'group' ? `Cada máquina das ${group.networks.length} lojas do grupo recebe a mesma mensagem.`
+        : 'Cada máquina de todas as lojas recebe a mesma mensagem (a rede de suporte fica de fora).'} As que estão desligadas recebem ao ligar, em até 24 horas.</p>`;
     showErr($('#msgError'), null);
     $('#dlgMsg').showModal();
     $('#msgText').focus();
   }
   $('#btnMsgNet').addEventListener('click', () => openBulkMsg('net'));
   $('#btnMsgAll').addEventListener('click', () => openBulkMsg('all'));
+
+  // ---------- grupos de lojas ----------
+  let groupList = [];
+  let grpEditing = null;   // id do grupo em edição (null = novo)
+  async function loadGroups() {
+    if (!me || me.role === 'cliente') { groupList = []; return; }
+    try { groupList = await api('GET', '/api/admin/groups'); } catch { groupList = []; }
+  }
+  function renderGroupFilter() {
+    const sel = $('#groupFilter');
+    const was = sel.value;
+    const names = groupList.map((g) => g.name);
+    sel.innerHTML = '<option value="">Todos os grupos</option>' + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    sel.value = names.includes(was) ? was : '';
+    show(sel, names.length > 0);
+  }
+  $('#groupFilter').addEventListener('change', () => loadNetworks(true));
+  function grpForm(g) {
+    grpEditing = g ? g.id : null;
+    $('#grpFormTitle').textContent = g ? `Editar ${g.name}` : 'Novo grupo';
+    $('#grpName').value = g ? g.name : '';
+    $('#grpNets').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<label class="check"><input type="checkbox" value="${n.id}"
+      ${g && g.networks.includes(n.id) ? 'checked' : ''}> ${esc(n.displayName)}</label>`).join('') || '<span class="muted small">Nenhuma loja ainda.</span>';
+    show($('#grpNew'), !!g);
+    showErr($('#grpError'), null);
+  }
+  function renderGroups() {
+    $('#grpRows').innerHTML = groupList.map((g) => `<tr><td><b>${esc(g.name)}</b></td>
+      <td class="small">${esc(g.networkNames.map((nm) => (networks.find((n) => n.name === nm) || {}).displayName || nm).join(', ')) || '<span class="muted">nenhuma</span>'}</td>
+      <td><div class="actions" style="margin:0">
+        <button type="button" class="small secondary" data-gedit="${g.id}">Editar</button>
+        <button type="button" class="small secondary" data-gmsg="${g.id}">Mensagem</button>
+        <button type="button" class="small secondary" data-gpause="${g.id}">Pausar avisos</button>
+        <button type="button" class="small secondary" data-gresume="${g.id}">Retomar avisos</button>
+        <button type="button" class="small danger" data-gdel="${g.id}">Excluir</button></div></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhum grupo ainda. Crie o primeiro abaixo.</td></tr>';
+  }
+  $('#btnGroups').addEventListener('click', async () => {
+    await loadGroups();
+    renderGroups();
+    grpForm(null);
+    $('#dlgGroups').showModal();
+  });
+  $('#grpNew').addEventListener('click', () => grpForm(null));
+  $('#grpSave').addEventListener('click', async () => {
+    const body = { name: $('#grpName').value, networks: $$('#grpNets input:checked').map((i) => Number(i.value)) };
+    try {
+      if (grpEditing) await api('PUT', `/api/admin/groups/${grpEditing}`, body);
+      else await api('POST', '/api/admin/groups', body);
+      await loadGroups();
+      renderGroups();
+      grpForm(null);
+      loadNetworks(true);
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#grpError'), e); }
+  });
+  $('#grpRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const g = groupList.find((x) => String(x.id) === (b.dataset.gedit || b.dataset.gmsg || b.dataset.gpause || b.dataset.gresume || b.dataset.gdel));
+    if (!g) return;
+    try {
+      if (b.dataset.gedit) grpForm(g);
+      else if (b.dataset.gmsg) { $('#dlgGroups').close(); openBulkMsg('group', g); }
+      else if (b.dataset.gpause) {
+        const h = prompt(`Pausar os avisos das ${g.networks.length} lojas do grupo "${g.name}" por quantas horas? (1 a 168)\nPedidos de ajuda e de entrada continuam avisando.`, '24');
+        if (h === null) return;
+        await api('POST', `/api/admin/groups/${g.id}/pause`, { hours: Number(h) });
+        loadNetworks(true);
+      } else if (b.dataset.gresume) {
+        await api('DELETE', `/api/admin/groups/${g.id}/pause`);
+        loadNetworks(true);
+      } else if (b.dataset.gdel) {
+        if (!confirm(`Excluir o grupo "${g.name}"? As lojas continuam como estão.`)) return;
+        await api('DELETE', `/api/admin/groups/${g.id}`);
+        await loadGroups();
+        renderGroups();
+        grpForm(null);
+        loadNetworks(true);
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#grpError'), e); }
+  });
   async function loadMsgHist() {
     try {
       const list = await api('GET', `/api/admin/members/${encodeURIComponent(msgNode)}/messages`);
@@ -638,9 +772,12 @@
         return;
       }
       if (msgScope === 'all' && !confirm('Mandar esta mensagem para a tela de todas as máquinas de todas as lojas?')) return;
+      if (msgScope === 'group' && !confirm(`Mandar esta mensagem para a tela de todas as máquinas do grupo ${msgGroup.name}?`)) return;
       const r = msgScope === 'net'
         ? await api('POST', `/api/admin/networks/${current.id}/message`, { text: $('#msgText').value })
-        : await api('POST', '/api/admin/messages/all', { text: $('#msgText').value });
+        : msgScope === 'group'
+          ? await api('POST', `/api/admin/groups/${msgGroup.id}/message`, { text: $('#msgText').value })
+          : await api('POST', '/api/admin/messages/all', { text: $('#msgText').value });
       $('#msgText').value = '';
       showErr($('#msgError'), null);
       $('#msgHist').innerHTML = `<p>Enviada para ${Number(r.count)} máquina(s), ${Number(r.online)} ligada(s) agora. As outras recebem ao ligar, em até 24 horas.</p>`;
@@ -1861,6 +1998,71 @@
       </table></div>`).join('')
       : '<p class="muted small">Nenhuma rede.</p>';
   }
+  // ---------- horas de suporte por cliente ----------
+  const fmtHM = (min) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`;
+  const fmtBRL = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  let hrData = null;
+  function hrQuery() {
+    const q = new URLSearchParams();
+    if ($('#hrMonth').value) q.set('month', $('#hrMonth').value);
+    if ($('#hrGroup').value) q.set('group', $('#hrGroup').value);
+    return q.toString();
+  }
+  async function loadHours() {
+    showErr($('#hrError'), null);
+    let r;
+    try { r = await api('GET', `/api/admin/support-hours?${hrQuery()}`); } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); return; }
+    hrData = r;
+    if (!$('#hrMonth').options.length) {
+      $('#hrMonth').innerHTML = r.months.map((m) => `<option value="${esc(m)}">${esc(nomeMes(m))}</option>`).join('');
+      await loadGroups();
+      $('#hrGroup').innerHTML = '<option value="">Todos</option>' + groupList.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
+      $('#hrNet').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<option value="${esc(n.name)}">${esc(n.displayName)}</option>`).join('');
+      $('#hrDay').value = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    }
+    $('#hrMonth').value = r.month;
+    $('#hrExport').href = `/api/admin/support-hours.csv?${hrQuery()}`;
+    $('#hrClients').innerHTML = r.clients.length ? r.clients.map((c, ci) => `
+      <h3>${esc(c.name)} <span class="small">${esc(fmtHM(c.minutes))}</span>
+        ${r.values && c.id ? `<span class="small muted">· ${c.rateCents ? `${esc(fmtBRL(c.rateCents))}/h = <b>${esc(fmtBRL(c.valueCents))}</b>` : 'sem valor por hora'}</span>
+          <input data-hrate="${ci}" class="small" style="width:110px;display:inline-block" placeholder="R$/hora" value="${c.rateCents ? esc((c.rateCents / 100).toFixed(2).replace('.', ',')) : ''}">
+          <button type="button" class="small secondary" data-hrsave="${ci}">Salvar valor</button>` : ''}</h3>
+      ${c.stores.map((st) => `<div class="table-wrap"><table>
+        <thead><tr><th>${esc(st.displayName)} · ${esc(fmtHM(st.minutes))}</th><th>Tempo</th><th>Origem</th><th>Motivo</th><th></th></tr></thead>
+        <tbody>${st.entries.length ? st.entries.map((e) => `<tr><td class="small">${esc(e.kind === 'auto' ? fmtDate(e.at) : fmtDate(e.at).split(',')[0])}</td>
+          <td>${esc(fmtHM(e.minutes))}</td>
+          <td class="small">${e.kind === 'auto' ? `${esc(e.from)} → ${esc(e.machines.join(', '))}` : `lançado por ${esc(e.by)}`}</td>
+          <td class="small">${esc(e.reason)}${e.kind === 'auto' && e.by ? ` <span class="muted">(${esc(e.by)})</span>` : ''}</td>
+          <td>${e.kind === 'manual' && (me.role === 'admin' || e.by === me.username) ? `<button type="button" class="small danger" data-hrdel="${esc(e.id)}">Apagar</button>` : ''}</td></tr>`).join('')
+          : '<tr><td colspan="5" class="muted small">Nenhum atendimento no mês.</td></tr>'}</tbody></table></div>`).join('')}`).join('')
+      : '<p class="muted small">Nenhum atendimento no mês.</p>';
+  }
+  $('#btnHours').addEventListener('click', () => { $('#hrMonth').innerHTML = ''; $('#hrGroup').value = ''; $('#dlgHours').showModal(); loadHours(); });
+  $('#hrMonth').addEventListener('change', loadHours);
+  $('#hrGroup').addEventListener('change', loadHours);
+  $('#hrClients').addEventListener('click', async (ev) => {
+    const save = ev.target.closest('[data-hrsave]');
+    const del = ev.target.closest('[data-hrdel]');
+    try {
+      if (save) {
+        const c = hrData.clients[Number(save.dataset.hrsave)];
+        await api('PUT', `/api/admin/groups/${c.id}/rate`, { rate: $(`[data-hrate="${save.dataset.hrsave}"]`).value });
+        loadHours();
+      } else if (del) {
+        if (!confirm('Apagar este lançamento?')) return;
+        await api('DELETE', `/api/admin/support-hours/entries/${encodeURIComponent(del.dataset.hrdel)}`);
+        loadHours();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); }
+  });
+  $('#hrForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('POST', '/api/admin/support-hours/entries', { network: $('#hrNet').value, day: $('#hrDay').value, minutes: Number($('#hrMin').value), description: $('#hrDesc').value });
+      $('#hrMin').value = ''; $('#hrDesc').value = '';
+      loadHours();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#hrError'), e); }
+  });
   $('#btnAvail').addEventListener('click', () => { $('#avMonth').innerHTML = ''; $('#avNet').value = ''; $('#dlgAvail').showModal(); loadAvail(); });
   $('#avMonth').addEventListener('change', loadAvail);
   $('#avNet').addEventListener('change', loadAvail);

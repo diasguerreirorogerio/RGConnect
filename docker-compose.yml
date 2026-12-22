@@ -66,6 +66,8 @@ services:
       RESUMO_SEMANAL: ${RESUMO_SEMANAL:-}
       GUACAMOLE_JSON_KEY: ${GUACAMOLE_JSON_KEY:-}
       GUACAMOLE_URL: ${GUACAMOLE_URL:-}
+      GUACAMOLE_GRAVAR: ${GUACAMOLE_GRAVAR:-}
+      GUACAMOLE_GRAVACOES_DIAS: ${GUACAMOLE_GRAVACOES_DIAS:-7}
       TRUST_PROXY: "1"
     # deixa o painel alcançar um serviço do próprio VPS (ex.: Evolution API) em http://host.docker.internal:PORTA
     extra_hosts:
@@ -80,6 +82,9 @@ services:
     container_name: rgconnect-guacd
     restart: unless-stopped
     profiles: ["tela"]
+    # gravação das sessões (o painel vê a mesma pasta em /data/gravacoes, guarda alguns dias e só administradores assistem)
+    volumes:
+      - ./data/panel/gravacoes:/recordings
 
   guacamole:
     image: docker.io/guacamole/guacamole:${GUACAMOLE_VERSION:-1.5.5}

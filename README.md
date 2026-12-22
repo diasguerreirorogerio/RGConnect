@@ -362,6 +362,29 @@ Depois rode `sudo docker compose up -d panel` e use **Testar aviso**. O painel s
 e confere o certificado do servidor; com `SMTP_SEGURANCA=nenhuma`, usuário e senha são recusados. Os envios aparecem em **Avisos enviados**
 com `[E-mail]` na frente, inclusive as falhas com a resposta do servidor; a senha nunca é gravada.
 
+### Grupos de lojas por cliente
+
+O botão **Grupos** (administrador) junta as lojas de um mesmo cliente. Uma loja pode estar em mais de um grupo; a rede de suporte não
+entra. Com pelo menos um grupo, aparece um filtro **Todos os grupos** embaixo da busca, e cada loja mostra os grupos dela na lista. Para
+cada grupo dá para mandar a mesma **Mensagem** para a tela de todas as máquinas das lojas do grupo (app 1.9+) e **Pausar avisos** ou
+**Retomar avisos** de todas as lojas de uma vez (sai um aviso só para o grupo). Técnicos veem os grupos e filtram; criar, mudar, apagar,
+mandar mensagem e pausar o grupo é só do administrador. Contas cliente não veem os grupos.
+
+### Horas de suporte por cliente
+
+O botão **Horas de suporte** (equipe) soma, por mês (horário de Brasília), o tempo de atendimento de cada cliente. Cliente é o grupo de
+lojas (veja **Grupos**); lojas sem grupo aparecem sozinhas. Entram:
+
+- as conexões que partiram de uma máquina da **rede de suporte** para a loja (informadas pelo app do PC de suporte, as mesmas da tela
+  Sessões). Pedaços da mesma conexão a menos de 5 minutos um do outro viram um atendimento só, e o motivo é o do acesso aberto pelo
+  painel para aquela máquina mais perto do início;
+- os lançamentos manuais (telefone, visita, tela pelo navegador, que roda no VPS e não aparece nas conexões): equipe lança; quem lançou
+  ou um administrador apaga.
+
+O administrador dá um **valor por hora** a cada grupo e vê o total em reais; técnicos veem só as horas; contas cliente não veem. **Baixar
+planilha** gera um CSV com uma linha por atendimento e o total de cada cliente. As conexões são informadas pelo app: servem para o
+relatório, nunca decidem acesso.
+
 ### Pausar avisos de uma loja
 
 Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os
@@ -508,6 +531,13 @@ Para ligar, no VPS:
    porta da rede, se houver, precisam incluir 3389).
 
 Sem `GUACAMOLE_JSON_KEY`, o botão não aparece e nada muda.
+
+**Gravação das sessões.** Com a tela pelo navegador ligada, cada sessão aberta pelo botão **Tela** é gravada pelo `guacd` (o que aparece
+na tela e o mouse; as teclas digitadas **não** são gravadas) em `data/panel/gravacoes` no VPS. O painel guarda quem abriu, a máquina, o
+motivo e quando, e apaga os arquivos com mais de `GUACAMOLE_GRAVACOES_DIAS` dias (padrão 7) desde a última escrita. Só administradores
+veem o botão **Gravações** e assistem no navegador (página `/gravacao`, com o tocador do próprio Guacamole dentro do painel); cada vez que
+alguém assiste vai para o registro de atividades. `GUACAMOLE_GRAVAR=0` desliga. Para ligar numa instalação que já tem a tela: atualize e
+rode `sudo docker compose up -d` (o `guacd` passa a montar a pasta). Uma hora de tela costuma gerar dezenas de MB, então de olho no disco. As gravações não entram no backup do VPS.
 
 ### 9. Contas para a equipe e busca
 
@@ -791,6 +821,17 @@ O resultado aparece no diálogo **Conexão** (seção Velocidade da internet), c
 cair para **menos da metade do normal** da loja (mediana dos últimos 7 testes, com pelo menos 3), sai um aviso (Telegram, WhatsApp e
 e-mail, nas redes marcadas com "Avisar"). O botão **Testar velocidade agora** (equipe) pede um teste fora do horário, mesmo com o teste
 diário desligado; a máquina escolhida recebe o pedido em até 1 minuto. O painel guarda 90 dias. Autodeclarado: só exibe e avisa.
+
+### Troca de internet da loja
+
+O app consulta o painel a cada minuto pelo endereço público, e o painel (atrás do Caddy, com `TRUST_PROXY`, que o `docker-compose.yml`
+já define) vê de qual IP público a consulta saiu. Quando esse endereço muda, por exemplo quando a loja cai para o 4G de reserva ou
+volta para a fibra, sai um aviso (Telegram, WhatsApp e e-mail, nas redes marcadas com "Avisar", respeitando a pausa dos avisos). A
+troca só vale depois de aparecer em duas consultas seguidas, e as máquinas da mesma loja que trocam juntas saem numa mensagem só.
+
+Em **Conexão**, a parte **Internet da loja** mostra a internet atual de cada máquina e as trocas do período. Dê um nome a cada
+internet (ex.: "Fibra", "4G") e o aviso passa a dizer "Fibra → 4G". No IPv6 conta o começo do endereço (o prefixo /64), porque o fim
+muda sozinho. Não depende da versão do app. A máquina se identifica pelo IP da VPN que ela informa: serve para avisar, nunca decide acesso.
 
 ### Enviar arquivos para uma máquina
 

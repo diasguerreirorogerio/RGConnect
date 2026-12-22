@@ -6,3 +6,11 @@ sha256: 79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c
 Por que está dentro do painel e não em um CDN: o QR code leva o segredo do 2FA. Gerar no navegador, com um arquivo que vem do próprio painel,
 garante que o segredo nunca sai da máquina nem vai para um serviço de terceiros (e a política de segurança do painel só aceita scripts do próprio painel).
 Para atualizar: baixe outra versão do npm, troque o arquivo e o sha256 acima (o teste test/qr.test.js confere o hash e decodifica o QR gerado).
+
+guacamole-common.js: guacamole-common-js 1.5.5 do Apache Guacamole (licença Apache 2.0, aviso no cabeçalho de cada parte).
+Origem: https://github.com/apache/guacamole-client, tag 1.5.5 (commit df6f9f335842db3c8156146196fafc4f2a14e410), pasta
+guacamole-common-js/src/main/webapp/modules: os arquivos .js juntos em ordem alfabética (cat), sem alterações.
+sha256: d5c167c0c3c40aae5fa25177dc56465b947ec24ab1a5a7f60e7009684525c9df
+Para que serve: tocar no navegador as gravações da tela (página /gravacao, Guacamole.SessionRecording), sem CDN (a política de segurança
+do painel só aceita scripts do próprio painel). Para atualizar: junte os arquivos de outra tag do mesmo jeito e troque o sha256 acima
+(o teste test/gravacao-tela.test.js confere o hash).

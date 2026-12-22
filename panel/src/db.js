@@ -424,6 +424,72 @@ export function openDb(dataDir) {
   `);
 
   db.exec(`
+    -- Grupos de lojas (etiquetas por cliente, veja groups.js). Uma rede pode estar em vários grupos.
+    CREATE TABLE IF NOT EXISTS network_groups (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS network_group_members (
+      group_id    INTEGER NOT NULL,
+      network_id  INTEGER NOT NULL,
+      PRIMARY KEY (group_id, network_id)
+    );
+    -- Troca de internet da loja (veja public-ip.js): a internet atual de cada máquina (IPv4 público ou prefixo /64 do IPv6, visto
+    -- pelo painel na consulta de cada minuto), as trocas e o nome que a equipe deu a cada internet de uma rede ("Fibra", "4G").
+    CREATE TABLE IF NOT EXISTS public_ips (
+      node_id     TEXT PRIMARY KEY,
+      node_name   TEXT NOT NULL DEFAULT '',
+      network     TEXT NOT NULL DEFAULT '',
+      ikey        TEXT NOT NULL,
+      since       TEXT NOT NULL,
+      last_seen   TEXT NOT NULL,
+      cand_key    TEXT NOT NULL DEFAULT '',
+      cand_count  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS public_ip_changes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id    TEXT NOT NULL,
+      node_name  TEXT NOT NULL DEFAULT '',
+      network    TEXT NOT NULL DEFAULT '',
+      old_key    TEXT NOT NULL,
+      new_key    TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      notified   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS public_ip_changes_net ON public_ip_changes (network, at);
+    CREATE TABLE IF NOT EXISTS internet_labels (
+      network  TEXT NOT NULL,
+      ikey     TEXT NOT NULL,
+      label    TEXT NOT NULL,
+      PRIMARY KEY (network, ikey)
+    );
+
+    -- Horas de suporte lançadas à mão (telefone, visita, tela pelo navegador), veja support-hours.js. at = meio-dia (Brasília) do dia.
+    CREATE TABLE IF NOT EXISTS support_entries (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      network      TEXT NOT NULL,
+      at           TEXT NOT NULL,
+      minutes      INTEGER NOT NULL,
+      description  TEXT NOT NULL DEFAULT '',
+      created_by   TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS support_entries_at ON support_entries (at);
+
+    -- Gravações da tela pelo navegador (veja recordings.js): o arquivo fica em DATA_DIR/gravacoes/<name>; deleted_at = apagado pelo prazo.
+    CREATE TABLE IF NOT EXISTS screen_recordings (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL UNIQUE,
+      actor       TEXT NOT NULL DEFAULT '',
+      node_id     TEXT NOT NULL DEFAULT '',
+      node_name   TEXT NOT NULL DEFAULT '',
+      network     TEXT NOT NULL DEFAULT '',
+      reason      TEXT NOT NULL DEFAULT '',
+      started_at  TEXT NOT NULL,
+      deleted_at  TEXT
+    );
+
     -- Chat com a loja (veja chat.js): from_store = 1 escrito na máquina (app 1.19+), 0 escrito pela equipe no painel.
     CREATE TABLE IF NOT EXISTS chat_messages (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -440,6 +506,11 @@ export function openDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS chat_messages_node ON chat_messages (node_id, id);
   `);
+  const grpCols = db.prepare('PRAGMA table_info(network_groups)').all().map((c) => c.name);
+  if (!grpCols.includes('hourly_rate_cents')) {
+    // valor por hora do suporte deste cliente, em centavos (0 = sem valor). Veja support-hours.js
+    db.exec('ALTER TABLE network_groups ADD COLUMN hourly_rate_cents INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
 }
 
