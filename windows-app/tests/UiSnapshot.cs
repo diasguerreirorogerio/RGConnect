@@ -111,6 +111,13 @@ static class UiSnapshot
         for (int i = 0; i < 20; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
         Save(ch, args[0] + "-chat.png");
 
+        // pergunta da loja antes de um script (rede com autorização da loja, app 1.22)
+        var ask = new AskForm("Pedido do suporte", "O suporte quer rodar \"Limpar a fila de impressão\" neste computador. Permitir?",
+            "Pedido por rogerio. O Windows vai pedir a permissão de administrador.", 120, "o script não roda.");
+        ask.Show();
+        Application.DoEvents();
+        Save(ask, args[0] + "-pergunta.png");
+
         var off = new MainForm();
         off.Show();
         off.Render(new Status());

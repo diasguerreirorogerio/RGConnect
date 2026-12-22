@@ -40,6 +40,7 @@
     show($('#btnHours'), false);
     show($('#btnHelp'), false);
     show($('#btnChats'), false);
+    show($('#btnScripts'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     show($('#btnMsgAll'), false);
@@ -116,6 +117,7 @@
     show($('#btnHelp'), me.role !== 'cliente');
     loadHelpCount();
     show($('#btnChats'), me.role !== 'cliente');
+    show($('#btnScripts'), me.role !== 'cliente');
     loadChatCount();
     show($('#btnUsers'), me.role === 'admin');
     show($('#btnMsgAll'), me.role === 'admin');
@@ -916,6 +918,7 @@
           <button class="small secondary staff-only" data-chat="${esc(m.id)}" data-name="${esc(m.name)}" title="Conversa nos dois sentidos com quem está na máquina (app RGConnect 1.19 ou mais novo)">Conversa</button>
           ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
           <button class="small secondary staff-only" data-events="${esc(m.id)}" data-name="${esc(m.name)}" title="Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)">Erros</button>
+          ${m.online ? `<button class="small secondary staff-only" data-script="${esc(m.id)}" title="Rodar um script aprovado pelo administrador nesta máquina (app 1.22+)">Script</button>` : ''}
           <button class="small secondary staff-only" data-periph="${esc(m.id)}" data-name="${esc(m.name)}" title="Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados; marque o que vigiar (app 1.21+)">Periféricos</button>
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
@@ -961,6 +964,98 @@
       el.innerHTML = x ? `<br><span class="badge ${x.serious || x.pdv ? 'warn' : ''}" title="Do log de eventos do Windows, informado pelo app. Clique em Erros para ver.">🧯 ${x.count} erro${x.count === 1 ? '' : 's'} do Windows em 24 h${x.pdv ? ` (${x.pdv} do PDV)` : ''}</span>` : '';
     });
   }
+  // ---------- scripts aprovados ----------
+  let scList = [];
+  let scEditing = null;
+  let scTimer = null;
+  async function loadScripts() {
+    try { scList = await api('GET', '/api/admin/scripts'); } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); return; }
+    $('#scRows').innerHTML = scList.map((x) => `<tr><td><b>${esc(x.name)}</b>${x.admin ? ' <span class="badge warn">administrador</span>' : ''}<br><span class="small muted">${esc(x.description)}</span></td>
+      <td class="small">v${esc(x.version)} · ${esc(x.updatedBy)}, ${esc(fmtAgo(x.updatedAt))}</td>
+      <td><div class="actions" style="margin:0"><button type="button" class="small secondary admin-only" data-scedit="${x.id}">Editar</button>
+        <button type="button" class="small danger admin-only" data-scdel="${x.id}">Apagar</button></div></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhum script ainda. O administrador cadastra abaixo.</td></tr>';
+    const was = $('#scRunScript').value;
+    $('#scRunScript').innerHTML = scList.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    if (scList.some((x) => String(x.id) === was)) $('#scRunScript').value = was;
+  }
+  async function loadScriptNodes(checkId) {
+    const nid = Number($('#scRunNet').value);
+    if (!nid) { $('#scRunNodes').innerHTML = ''; return; }
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${nid}/members`); } catch { list = []; }
+    const multi = me.role === 'admin';
+    $('#scRunNodes').innerHTML = list.filter((m) => m.online).map((m) => `<label class="check"><input type="${multi ? 'checkbox' : 'radio'}" name="scnode" value="${esc(m.id)}"
+      ${String(m.id) === String(checkId) ? 'checked' : ''}> ${esc(m.name)}</label>`).join('') || '<span class="muted small">Nenhuma máquina online nesta rede.</span>';
+  }
+  async function loadRuns() {
+    let r;
+    try { r = await api('GET', '/api/admin/script-runs?limit=50'); } catch { return; }
+    $('#scRuns').innerHTML = r.map((x) => `<tr><td class="small">${esc(fmtDate(x.createdAt))}</td><td>${esc(x.script)} <span class="muted small">v${esc(x.version)}</span></td>
+      <td>${esc(x.name)}<br><span class="muted small">${esc(x.network)}</span></td><td class="small">${esc(x.by)}</td>
+      <td class="small"><span class="badge ${['feito', 'pendente', 'entregue'].includes(x.status) ? '' : 'warn'}">${esc(x.statusText)}</span>${x.exitCode !== null && x.exitCode !== undefined ? ` código ${esc(x.exitCode)}` : ''}
+        ${x.output ? `<details><summary>saída</summary><pre class="small" style="white-space:pre-wrap;max-height:240px;overflow:auto">${esc(x.output)}</pre></details>` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="muted">Nenhuma execução ainda.</td></tr>';
+  }
+  function scForm(x) {
+    scEditing = x ? x.id : null;
+    $('#scEditTitle').textContent = x ? `Editar ${x.name}` : 'Novo script';
+    $('#scName').value = x ? x.name : '';
+    $('#scDesc').value = x ? x.description : '';
+    $('#scBody').value = x ? x.body : '';
+    $('#scAdmin').checked = x ? x.admin : false;
+  }
+  async function openScripts(nodeId) {
+    showErr($('#scError'), null);
+    scForm(null);
+    $('#dlgScripts').showModal();
+    $('#scRunNet').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<option value="${n.id}">${esc(n.displayName)}</option>`).join('');
+    if (nodeId && current) $('#scRunNet').value = String(current.id);
+    await loadScripts();
+    await loadScriptNodes(nodeId);
+    loadRuns();
+    clearInterval(scTimer);
+    scTimer = setInterval(() => { if (document.visibilityState === 'visible') loadRuns(); }, 10000);
+  }
+  $('#dlgScripts').addEventListener('close', () => { clearInterval(scTimer); scTimer = null; });
+  $('#btnScripts').addEventListener('click', () => openScripts(null));
+  $('#scRunNet').addEventListener('change', () => loadScriptNodes(null));
+  $('#scNew').addEventListener('click', () => scForm(null));
+  $('#scSave').addEventListener('click', async () => {
+    const body = { name: $('#scName').value, description: $('#scDesc').value, body: $('#scBody').value, admin: $('#scAdmin').checked };
+    try {
+      if (scEditing) await api('PUT', `/api/admin/scripts/${scEditing}`, body);
+      else await api('POST', '/api/admin/scripts', body);
+      scForm(null);
+      showErr($('#scError'), null);
+      loadScripts();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); }
+  });
+  $('#scRows').addEventListener('click', async (ev) => {
+    const ed = ev.target.closest('[data-scedit]');
+    const dl = ev.target.closest('[data-scdel]');
+    try {
+      if (ed) { scForm(scList.find((x) => String(x.id) === ed.dataset.scedit)); $('#scEditBox').open = true; }
+      else if (dl) {
+        const x = scList.find((y) => String(y.id) === dl.dataset.scdel);
+        if (!confirm(`Apagar o script "${x.name}"? Pedidos que ainda não saíram não rodam mais.`)) return;
+        await api('DELETE', `/api/admin/scripts/${x.id}`);
+        loadScripts();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); }
+  });
+  $('#scRun').addEventListener('click', async () => {
+    const nodes = $$('#scRunNodes input:checked').map((i) => i.value);
+    const sc = scList.find((x) => String(x.id) === $('#scRunScript').value);
+    if (!sc || !nodes.length) { showErr($('#scError'), new Error('Escolha o script e pelo menos uma máquina.')); return; }
+    if (!confirm(`Rodar "${sc.name}" em ${nodes.length} máquina${nodes.length === 1 ? '' : 's'}?${sc.admin ? ' Precisa de administrador: alguém na loja aceita o aviso do Windows.' : ''}`)) return;
+    try {
+      const r = await api('POST', `/api/admin/scripts/${sc.id}/run`, { nodes });
+      showErr($('#scError'), r.skipped.length ? new Error(`Ficaram de fora: ${r.skipped.map((x) => `${x.name || x.nodeId} (${x.reason})`).join(', ')}`) : null);
+      loadRuns();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); }
+  });
+
   // ---------- periféricos do caixa ----------
   let periphNode = null;
   let periphTimer = null;
@@ -1291,6 +1386,8 @@
     if (evb) { openEvents(evb.dataset.events, evb.dataset.name); return; }
     const pfb = ev.target.closest('[data-periph]');
     if (pfb) { openPeriph(pfb.dataset.periph, pfb.dataset.name); return; }
+    const scb = ev.target.closest('[data-script]');
+    if (scb) { openScripts(scb.dataset.script); return; }
     const sh = ev.target.closest('[data-shot]');
     const qa = ev.target.closest('[data-qa]');
     const rb = ev.target.closest('[data-reboot]');

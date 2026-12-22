@@ -20,6 +20,7 @@ import { createTelegramCommands } from './telegram-commands.js';
 import { createChat, ChatError } from './chat.js';
 import { createWindowsEvents, EventsError } from './windows-events.js';
 import { createPeripherals, PeripheralError } from './peripherals.js';
+import { createScripts, ScriptError } from './scripts-lib.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createAlertPause, PauseError } from './alert-pause.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
@@ -116,6 +117,8 @@ export function createApp(opts = {}) {
   const winEvents = createWindowsEvents({ db, hs, alerts, now: opts.now });
   // periféricos do caixa: impressora, pinpad, balança (app 1.21+)
   const peripherals = createPeripherals({ db, hs, alerts, now: opts.now });
+  // scripts PowerShell aprovados pelo administrador (app 1.22+)
+  const scriptsLib = createScripts({ db, hs, now: opts.now });
   // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
@@ -204,7 +207,8 @@ export function createApp(opts = {}) {
   }
   // corpo JSON pequeno em tudo, menos no inventário do app (a lista de programas passa de 32 KB), que tem o próprio limite
   const smallJson = express.json({ limit: '32kb' });
-  app.use((req, res, next) => (req.path === '/api/app/inventory' || req.path === '/api/app/screenshot' || req.path === '/api/app/peripherals' ? next() : smallJson(req, res, next)));
+  const ownLimit = new Set(['/api/app/inventory', '/api/app/screenshot', '/api/app/peripherals', '/api/app/script']);
+  app.use((req, res, next) => (ownLimit.has(req.path) ? next() : smallJson(req, res, next)));
   app.use((req, res, next) => {
     res.set('Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -434,6 +438,8 @@ export function createApp(opts = {}) {
       chat: chat.pendingForIp(ip),
       // peripherals: 2 = mande a lista de periféricos agora, 1 = máquina com aparelho vigiado (a cada 2 minutos), 0 = normal
       peripherals: await peripherals.modeFor(ip),
+      // script: script aprovado para rodar nesta máquina (texto, SHA-256, administrador, autorização da loja), ou null
+      script: await scriptsLib.orderFor(ip),
     });
   }));
 
@@ -525,6 +531,13 @@ export function createApp(opts = {}) {
     if (!periphLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
     const { ip, devices } = req.body || {};
     await peripherals.report(ip, devices);
+    res.json({ ok: true });
+  }));
+
+  // Resultado de um script aprovado (app 1.22+): a saída vem do app (autodeclarada). Responde sempre igual.
+  app.post('/api/app/script', express.json({ limit: '200kb' }), wrap(async (req, res) => {
+    if (!periphLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
+    scriptsLib.report((req.body || {}).ip, req.body);
     res.json({ ok: true });
   }));
 
@@ -924,6 +937,39 @@ export function createApp(opts = {}) {
     log(req, 'pdv_programs_set', { network: req.params.id, programs: v });
     res.json({ programs: v });
   });
+  // scripts aprovados: só o administrador cadastra, muda e apaga; equipe roda (técnico numa máquina por vez); contas cliente não
+  const scriptErr = (e) => { if (e instanceof ScriptError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/scripts', (req, res) => res.json(scriptsLib.list()));
+  admin.post('/scripts', adminOnly, (req, res) => {
+    let r;
+    try { r = scriptsLib.create(req.body || {}, req.admin.username); } catch (e) { scriptErr(e); }
+    log(req, 'script_create', { id: r.id, name: r.name, version: r.version, admin: r.admin, sha256: r.sha256 });
+    res.status(201).json(r);
+  });
+  admin.put('/scripts/:id', adminOnly, (req, res) => {
+    let r;
+    try { r = scriptsLib.update(req.params.id, req.body || {}, req.admin.username); } catch (e) { scriptErr(e); }
+    log(req, 'script_update', { id: r.id, name: r.name, version: r.version, admin: r.admin, sha256: r.sha256 });
+    res.json(r);
+  });
+  admin.delete('/scripts/:id', adminOnly, (req, res) => {
+    let r;
+    try { r = scriptsLib.remove(req.params.id); } catch (e) { scriptErr(e); }
+    log(req, 'script_delete', r);
+    res.json(r);
+  });
+  admin.get('/scripts/:id/versions', adminOnly, (req, res) => {
+    try { res.json(scriptsLib.versions(req.params.id)); } catch (e) { scriptErr(e); }
+  });
+  admin.post('/scripts/:id/run', wrap(async (req, res) => {
+    const nodes = Array.isArray((req.body || {}).nodes) ? req.body.nodes : [];
+    if (req.admin.role !== 'admin' && nodes.length !== 1) throw new UserError('Técnico roda um script numa máquina por vez. Em várias de uma vez, só administradores.', 403);
+    let r;
+    try { r = await scriptsLib.run(req.params.id, nodes, req.admin.username); } catch (e) { scriptErr(e); }
+    log(req, 'script_run', { script: r.script.name, version: r.script.version, machines: r.created.map((x) => x.name), skipped: r.skipped.length });
+    res.status(201).json(r);
+  }));
+  admin.get('/script-runs', (req, res) => res.json(scriptsLib.runs({ scriptId: req.query.script, nodeId: req.query.node, limit: req.query.limit })));
   // periféricos do caixa: equipe vê e marca o que vigiar (contas cliente não)
   const periphErr = (e) => { if (e instanceof PeripheralError) throw new UserError(e.message, e.status); throw e; };
   admin.get('/members/:nodeId/peripherals', (req, res) => res.json(peripherals.forNode(String(req.params.nodeId))));
@@ -1463,12 +1509,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1503,6 +1549,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       publicIps.sweep().catch((e) => console.error(`Troca de internet: ${e.message}`));
       try { chat.sweep(); } catch (e) { console.error(`Conversas: ${e.message}`); }
       peripherals.sweep().catch((e) => console.error(`Periféricos: ${e.message}`));
+      try { scriptsLib.sweep(); } catch (e) { console.error(`Scripts: ${e.message}`); }
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });
