@@ -55,6 +55,9 @@ namespace RGConnectTray
         DateTime nextEventsUtc = DateTime.UtcNow.AddMinutes(3);   // erros do Windows: 3 minutos depois de abrir, depois a cada 15
         DateTime eventsSinceUtc = DateTime.UtcNow - WinEvents.FirstLookBack;
         int eventsReporting;
+        DateTime nextPeripheralsUtc = DateTime.UtcNow.AddMinutes(2);   // periféricos: a cada 30 min, ou 2 min se a máquina tem aparelho vigiado
+        bool peripheralsWatched;
+        int peripheralsReporting;
         FileReceiver receiver;                             // recebe arquivos do suporte (se ligado nas Configurações)
         string receiverIp = "";
         int sendingFiles;
@@ -227,6 +230,7 @@ namespace RGConnectTray
             MaybeReportInventory(st);
             MaybeReportMetrics(st);
             MaybeReportEvents(st);
+            MaybeReportPeripherals(st, false);
             MaybePollWake(st);
             MaybeClearExit(st);
             UpdateReceiver(st);
@@ -428,6 +432,22 @@ namespace RGConnectTray
             });
         }
 
+        /// <summary>Periféricos do caixa: manda a lista do que está ligado agora (só leitura, sem administrador).</summary>
+        void MaybeReportPeripherals(Status st, bool now)
+        {
+            if (!st.Connected || string.IsNullOrEmpty(st.SelfIPv4) || string.IsNullOrEmpty(cfg.PanelUrl)) return;
+            if (!now && DateTime.UtcNow < nextPeripheralsUtc) return;
+            if (Interlocked.Exchange(ref peripheralsReporting, 1) == 1) return;
+            nextPeripheralsUtc = peripheralsWatched ? DateTime.UtcNow.AddSeconds(Peripherals.WatchedSeconds) : DateTime.UtcNow.AddMinutes(Peripherals.DefaultMinutes);
+            var ip = st.SelfIPv4;
+            var url = cfg.PanelUrl;
+            Task.Run(() =>
+            {
+                try { PanelApi.ReportPeripherals(url, ip, Peripherals.Collect()); } catch (Exception) { }
+                ui.Post(_ => Interlocked.Exchange(ref peripheralsReporting, 0), null);
+            });
+        }
+
         // ---------- envio e recebimento de arquivos pela VPN ----------
 
         /// <summary>Liga o recebimento no IP da VPN quando está ligado nas Configurações e conectado; desliga quando não.</summary>
@@ -517,6 +537,7 @@ namespace RGConnectTray
                 ConsentOrder consent = null;
                 QuickOrder action = null;
                 int chatPending = 0;
+                int periph = 0;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
@@ -528,6 +549,7 @@ namespace RGConnectTray
                     consent = poll.Consent;
                     action = poll.Action;
                     chatPending = poll.Chat;
+                    periph = poll.Peripherals;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -575,6 +597,13 @@ namespace RGConnectTray
                     if (consent != null) AskConsent(consent, url, ip);
                     if (action != null) RunQuickAction(action, url, ip);
                     if (chatPending > 0) OpenChat(true);
+                    if (answered)
+                    {
+                        peripheralsWatched = periph == 1;
+                        if (periph == 2 || (peripheralsWatched && nextPeripheralsUtc > DateTime.UtcNow.AddSeconds(Peripherals.WatchedSeconds)))
+                            nextPeripheralsUtc = DateTime.UtcNow;
+                        if (periph == 2) MaybeReportPeripherals(current, true);
+                    }
                 }, null);
             });
         }

@@ -19,6 +19,7 @@ import { createHelpDesk, HelpError } from './help-desk.js';
 import { createTelegramCommands } from './telegram-commands.js';
 import { createChat, ChatError } from './chat.js';
 import { createWindowsEvents, EventsError } from './windows-events.js';
+import { createPeripherals, PeripheralError } from './peripherals.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createAlertPause, PauseError } from './alert-pause.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
@@ -113,6 +114,8 @@ export function createApp(opts = {}) {
   const chat = createChat({ db, hs, alerts, now: opts.now });
   // erros do Windows e do PDV pelo log de eventos (app 1.20+)
   const winEvents = createWindowsEvents({ db, hs, alerts, now: opts.now });
+  // periféricos do caixa: impressora, pinpad, balança (app 1.21+)
+  const peripherals = createPeripherals({ db, hs, alerts, now: opts.now });
   // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
@@ -189,6 +192,7 @@ export function createApp(opts = {}) {
   const chatLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 300 });   // mensagens da loja no chat, por endereço de origem
   const chatPollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // janela do chat aberta: uma consulta a cada 5 s por máquina
   const eventsLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 240 });  // erros do Windows: cada máquina manda a cada 15 minutos
+  const periphLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 600 });  // periféricos: máquina vigiada manda a cada 2 minutos
   const checksLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // resultado dos testes dos aparelhos, por endereço de origem   // pedidos de ajuda, por endereço de origem
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
@@ -200,7 +204,7 @@ export function createApp(opts = {}) {
   }
   // corpo JSON pequeno em tudo, menos no inventário do app (a lista de programas passa de 32 KB), que tem o próprio limite
   const smallJson = express.json({ limit: '32kb' });
-  app.use((req, res, next) => (req.path === '/api/app/inventory' || req.path === '/api/app/screenshot' ? next() : smallJson(req, res, next)));
+  app.use((req, res, next) => (req.path === '/api/app/inventory' || req.path === '/api/app/screenshot' || req.path === '/api/app/peripherals' ? next() : smallJson(req, res, next)));
   app.use((req, res, next) => {
     res.set('Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -428,6 +432,8 @@ export function createApp(opts = {}) {
       action: await quickActions.orderFor(ip),
       // chat: quantas respostas da equipe esta máquina ainda não viu (o app abre a janela da conversa)
       chat: chat.pendingForIp(ip),
+      // peripherals: 2 = mande a lista de periféricos agora, 1 = máquina com aparelho vigiado (a cada 2 minutos), 0 = normal
+      peripherals: await peripherals.modeFor(ip),
     });
   }));
 
@@ -511,6 +517,14 @@ export function createApp(opts = {}) {
     if (!eventsLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
     const { ip, events } = req.body || {};
     await winEvents.record(ip, events);
+    res.json({ ok: true });
+  }));
+
+  // Periféricos ligados na máquina (app 1.21+). Autodeclarado: só exibe e avisa. Responde sempre igual.
+  app.post('/api/app/peripherals', express.json({ limit: '64kb' }), wrap(async (req, res) => {
+    if (!periphLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitos envios. Aguarde um pouco.' });
+    const { ip, devices } = req.body || {};
+    await peripherals.report(ip, devices);
     res.json({ ok: true });
   }));
 
@@ -819,6 +833,7 @@ export function createApp(opts = {}) {
   admin.delete('/members/:nodeId', adminOnly, wrap(async (req, res) => {
     const m = await svc.removeMember(req.params.nodeId);
     notes.remove(req.params.nodeId);
+    peripherals.forget(req.params.nodeId);
     log(req, 'member_remove', { node: req.params.nodeId, name: m.name, network: m.network });
     res.json(m);
   }));
@@ -908,6 +923,22 @@ export function createApp(opts = {}) {
     try { v = winEvents.setPrograms(req.params.id, (req.body || {}).programs); } catch (e) { eventsErr(e); }
     log(req, 'pdv_programs_set', { network: req.params.id, programs: v });
     res.json({ programs: v });
+  });
+  // periféricos do caixa: equipe vê e marca o que vigiar (contas cliente não)
+  const periphErr = (e) => { if (e instanceof PeripheralError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/members/:nodeId/peripherals', (req, res) => res.json(peripherals.forNode(String(req.params.nodeId))));
+  admin.post('/members/:nodeId/peripherals/watch', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    let r;
+    try { r = peripherals.watch(String(node.id), (req.body || {}).key, req.admin.username); } catch (e) { periphErr(e); }
+    log(req, 'peripheral_watch', { node: String(node.id), name: node.givenName || node.name, device: r.name, kind: r.kind });
+    res.status(201).json(r);
+  }));
+  admin.delete('/members/:nodeId/peripherals/watch/:id', (req, res) => {
+    let r;
+    try { r = peripherals.unwatch(String(req.params.nodeId), req.params.id); } catch (e) { periphErr(e); }
+    log(req, 'peripheral_unwatch', { node: String(req.params.nodeId), device: r.name });
+    res.json(r);
   });
   // chat com a loja: equipe vê e responde (contas cliente não)
   const chatAdminErr = (e) => { if (e instanceof ChatError) throw new UserError(e.message, e.status); throw e; };
@@ -1153,7 +1184,7 @@ export function createApp(opts = {}) {
   admin.post('/networks/:id/stale/remove', adminOnly, wrap(async (req, res) => {
     const { days, ids } = req.body || {};
     const r = await svc.cleanupStale(Number(req.params.id), days, ids);
-    for (const m of r.removed) notes.remove(m.id);
+    for (const m of r.removed) { notes.remove(m.id); peripherals.forget(m.id); }
     log(req, 'stale_cleanup', { network: req.params.id, days, removed: r.removed.map((m) => m.name), skipped: r.skipped.length });
     res.json(r);
   }));
@@ -1432,12 +1463,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1471,6 +1502,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       try { quickActions.sweep(); consents.sweep(); } catch (e) { console.error(`Ações rápidas: ${e.message}`); }
       publicIps.sweep().catch((e) => console.error(`Troca de internet: ${e.message}`));
       try { chat.sweep(); } catch (e) { console.error(`Conversas: ${e.message}`); }
+      peripherals.sweep().catch((e) => console.error(`Periféricos: ${e.message}`));
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });
