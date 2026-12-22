@@ -464,7 +464,24 @@ export function openDb(dataDir) {
       label    TEXT NOT NULL,
       PRIMARY KEY (network, ikey)
     );
+
+    -- Horas de suporte lançadas à mão (telefone, visita, tela pelo navegador), veja support-hours.js. at = meio-dia (Brasília) do dia.
+    CREATE TABLE IF NOT EXISTS support_entries (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      network      TEXT NOT NULL,
+      at           TEXT NOT NULL,
+      minutes      INTEGER NOT NULL,
+      description  TEXT NOT NULL DEFAULT '',
+      created_by   TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS support_entries_at ON support_entries (at);
   `);
+  const grpCols = db.prepare('PRAGMA table_info(network_groups)').all().map((c) => c.name);
+  if (!grpCols.includes('hourly_rate_cents')) {
+    // valor por hora do suporte deste cliente, em centavos (0 = sem valor). Veja support-hours.js
+    db.exec('ALTER TABLE network_groups ADD COLUMN hourly_rate_cents INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
 }
 

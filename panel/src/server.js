@@ -34,6 +34,7 @@ import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
 import { createGroups, GroupError } from './groups.js';
+import { createSupportHours, supportHoursCsv, HoursError } from './support-hours.js';
 import { createAccessReasons, cleanReason, ReasonError } from './access-reasons.js';
 import { createMachineAlerts, diskProblems, healthProblems, certProblems } from './machine-alerts.js';
 import { guacConfig, remoteLink, RemoteError, GUAC_LINK_MS } from './remote-desktop.js';
@@ -85,6 +86,8 @@ export function createApp(opts = {}) {
   const notes = createNotes(db);
   // grupos de lojas (etiquetas por cliente): filtro, mensagem e pausa de avisos para o grupo
   const groups = createGroups(db);
+  // horas de suporte por cliente (conexões do PC de suporte + lançamentos manuais), para cobrança
+  const supportHours = createSupportHours(db, { groups, now: opts.now || Date.now });
   // motivo de cada acesso aberto pelo painel (registro e relatório mensal)
   const accessReasons = createAccessReasons(db, { now: opts.now || Date.now });
   // ver a tela pelo navegador (Guacamole no VPS): só com GUACAMOLE_JSON_KEY no .env
@@ -888,6 +891,42 @@ export function createApp(opts = {}) {
     try { g = groups.remove(req.params.id); } catch (e) { groupErr(e); }
     log(req, 'group_delete', g);
     res.json(g);
+  });
+  // horas de suporte por cliente: equipe vê e lança; valor por hora e total em reais só para o administrador
+  const hoursErr = (e) => {
+    if (e instanceof HoursError || e instanceof GroupError) throw new UserError(e.message, e.status);
+    if (e.status) throw new UserError(e.message, e.status);
+    throw e;
+  };
+  const hoursFor = (req) => {
+    const t = opts.now ? opts.now() : Date.now();
+    const month = req.query.month ? String(req.query.month).slice(0, 7) : currentMonth(t);
+    try { return supportHours.report({ month, showValues: req.admin.role === 'admin', groupId: req.query.group ? Number(req.query.group) : null }); } catch (e) { return hoursErr(e); }
+  };
+  admin.get('/support-hours', (req, res) => res.json({ ...hoursFor(req), months: monthOptions(opts.now ? opts.now() : Date.now()), values: req.admin.role === 'admin' }));
+  admin.get('/support-hours.csv', (req, res) => {
+    const r = hoursFor(req);
+    log(req, 'support_hours_export', { month: r.month, clients: r.clients.length });
+    res.type('text/csv; charset=utf-8').set('Content-Disposition', `attachment; filename="horas-de-suporte-${r.month}.csv"`)
+      .send(supportHoursCsv(r, { showValues: req.admin.role === 'admin' }));
+  });
+  admin.post('/support-hours/entries', (req, res) => {
+    let r;
+    try { r = supportHours.addEntry({ ...(req.body || {}), actor: req.admin.username }); } catch (e) { hoursErr(e); }
+    log(req, 'support_entry_add', r);
+    res.status(201).json(r);
+  });
+  admin.delete('/support-hours/entries/:id', (req, res) => {
+    let r;
+    try { r = supportHours.removeEntry(req.params.id, { actor: req.admin.username, isAdmin: req.admin.role === 'admin' }); } catch (e) { hoursErr(e); }
+    log(req, 'support_entry_delete', r);
+    res.json(r);
+  });
+  admin.put('/groups/:id/rate', adminOnly, (req, res) => {
+    let cents;
+    try { cents = supportHours.setRate(req.params.id, (req.body || {}).rate); } catch (e) { hoursErr(e); }
+    log(req, 'group_rate', { id: Number(req.params.id), cents });
+    res.json({ rateCents: cents });
   });
   admin.post('/groups/:id/message', adminOnly, wrap(async (req, res) => {
     let g;
