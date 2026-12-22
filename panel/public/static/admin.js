@@ -41,6 +41,7 @@
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     show($('#btnMsgAll'), false);
+    show($('#btnGroups'), false);
     $('#lUser').focus();
   }
 
@@ -112,12 +113,14 @@
     loadHelpCount();
     show($('#btnUsers'), me.role === 'admin');
     show($('#btnMsgAll'), me.role === 'admin');
+    show($('#btnGroups'), me.role === 'admin');
     show($('#loginView'), false);
     show($('#appView'), true);
     show($('#btnLogout'), true);
     show($('#btnAudit'), me.role === 'admin');
     show($('#btnMap'), me.role === 'admin');
     await loadRemoteStatus();
+    await loadGroups();
     await loadNetworks();
     try {
       const n = await api('GET', '/api/admin/notifications');
@@ -149,10 +152,13 @@
       return;
     }
     const ul = $('#netList');
-    ul.innerHTML = networks.map((n) => `
+    renderGroupFilter();
+    const gf = $('#groupFilter').value;
+    const visible = gf ? networks.filter((n) => (n.groups || []).includes(gf)) : networks;
+    ul.innerHTML = visible.map((n) => `
       <li data-id="${n.id}" class="${current && current.id === n.id ? 'active' : ''}">
         <span><b>${esc(n.displayName)}</b>${n.isSupport ? ' <span class="badge support">suporte</span>' : ''}${n.accessOpen === false ? ' <span class="badge warn" title="fora do horário de acesso">fechada</span>' : ''}<br>
-          <span class="muted small">${esc(n.name)}</span></span>
+          <span class="muted small">${esc(n.name)}</span>${(n.groups || []).map((g) => ` <span class="badge" title="grupo">${esc(g)}</span>`).join('')}</span>
         <span>${n.pendingCount ? `<span class="badge support" title="pedidos de entrada">${n.pendingCount} pedido(s)</span> ` : ''}<span class="badge" title="online / total">${n.onlineCount}/${n.memberCount}</span></span>
       </li>`).join('');
     show($('#noNets'), networks.length === 0);
@@ -622,20 +628,105 @@
     $('#msgText').focus();
     loadMsgHist();
   }
-  function openBulkMsg(scope) {
+  let msgGroup = null;
+  function openBulkMsg(scope, group) {
     if (scope === 'net' && !current) return;
     msgScope = scope;
     msgNode = null;
-    $('#msgName').textContent = scope === 'net' ? `todas as máquinas de ${current.displayName}` : 'todas as máquinas de todas as lojas';
+    msgGroup = group || null;
+    $('#msgName').textContent = scope === 'net' ? `todas as máquinas de ${current.displayName}`
+      : scope === 'group' ? `todas as máquinas do grupo ${group.name}` : 'todas as máquinas de todas as lojas';
     $('#msgText').value = '';
     $('#msgHist').innerHTML = `<p class="muted">${scope === 'net' ? 'Cada máquina desta rede recebe a mesma mensagem.'
-      : 'Cada máquina de todas as lojas recebe a mesma mensagem (a rede de suporte fica de fora).'} As que estão desligadas recebem ao ligar, em até 24 horas.</p>`;
+      : scope === 'group' ? `Cada máquina das ${group.networks.length} lojas do grupo recebe a mesma mensagem.`
+        : 'Cada máquina de todas as lojas recebe a mesma mensagem (a rede de suporte fica de fora).'} As que estão desligadas recebem ao ligar, em até 24 horas.</p>`;
     showErr($('#msgError'), null);
     $('#dlgMsg').showModal();
     $('#msgText').focus();
   }
   $('#btnMsgNet').addEventListener('click', () => openBulkMsg('net'));
   $('#btnMsgAll').addEventListener('click', () => openBulkMsg('all'));
+
+  // ---------- grupos de lojas ----------
+  let groupList = [];
+  let grpEditing = null;   // id do grupo em edição (null = novo)
+  async function loadGroups() {
+    if (!me || me.role === 'cliente') { groupList = []; return; }
+    try { groupList = await api('GET', '/api/admin/groups'); } catch { groupList = []; }
+  }
+  function renderGroupFilter() {
+    const sel = $('#groupFilter');
+    const was = sel.value;
+    const names = groupList.map((g) => g.name);
+    sel.innerHTML = '<option value="">Todos os grupos</option>' + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    sel.value = names.includes(was) ? was : '';
+    show(sel, names.length > 0);
+  }
+  $('#groupFilter').addEventListener('change', () => loadNetworks(true));
+  function grpForm(g) {
+    grpEditing = g ? g.id : null;
+    $('#grpFormTitle').textContent = g ? `Editar ${g.name}` : 'Novo grupo';
+    $('#grpName').value = g ? g.name : '';
+    $('#grpNets').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<label class="check"><input type="checkbox" value="${n.id}"
+      ${g && g.networks.includes(n.id) ? 'checked' : ''}> ${esc(n.displayName)}</label>`).join('') || '<span class="muted small">Nenhuma loja ainda.</span>';
+    show($('#grpNew'), !!g);
+    showErr($('#grpError'), null);
+  }
+  function renderGroups() {
+    $('#grpRows').innerHTML = groupList.map((g) => `<tr><td><b>${esc(g.name)}</b></td>
+      <td class="small">${esc(g.networkNames.map((nm) => (networks.find((n) => n.name === nm) || {}).displayName || nm).join(', ')) || '<span class="muted">nenhuma</span>'}</td>
+      <td><div class="actions" style="margin:0">
+        <button type="button" class="small secondary" data-gedit="${g.id}">Editar</button>
+        <button type="button" class="small secondary" data-gmsg="${g.id}">Mensagem</button>
+        <button type="button" class="small secondary" data-gpause="${g.id}">Pausar avisos</button>
+        <button type="button" class="small secondary" data-gresume="${g.id}">Retomar avisos</button>
+        <button type="button" class="small danger" data-gdel="${g.id}">Excluir</button></div></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhum grupo ainda. Crie o primeiro abaixo.</td></tr>';
+  }
+  $('#btnGroups').addEventListener('click', async () => {
+    await loadGroups();
+    renderGroups();
+    grpForm(null);
+    $('#dlgGroups').showModal();
+  });
+  $('#grpNew').addEventListener('click', () => grpForm(null));
+  $('#grpSave').addEventListener('click', async () => {
+    const body = { name: $('#grpName').value, networks: $$('#grpNets input:checked').map((i) => Number(i.value)) };
+    try {
+      if (grpEditing) await api('PUT', `/api/admin/groups/${grpEditing}`, body);
+      else await api('POST', '/api/admin/groups', body);
+      await loadGroups();
+      renderGroups();
+      grpForm(null);
+      loadNetworks(true);
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#grpError'), e); }
+  });
+  $('#grpRows').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const g = groupList.find((x) => String(x.id) === (b.dataset.gedit || b.dataset.gmsg || b.dataset.gpause || b.dataset.gresume || b.dataset.gdel));
+    if (!g) return;
+    try {
+      if (b.dataset.gedit) grpForm(g);
+      else if (b.dataset.gmsg) { $('#dlgGroups').close(); openBulkMsg('group', g); }
+      else if (b.dataset.gpause) {
+        const h = prompt(`Pausar os avisos das ${g.networks.length} lojas do grupo "${g.name}" por quantas horas? (1 a 168)\nPedidos de ajuda e de entrada continuam avisando.`, '24');
+        if (h === null) return;
+        await api('POST', `/api/admin/groups/${g.id}/pause`, { hours: Number(h) });
+        loadNetworks(true);
+      } else if (b.dataset.gresume) {
+        await api('DELETE', `/api/admin/groups/${g.id}/pause`);
+        loadNetworks(true);
+      } else if (b.dataset.gdel) {
+        if (!confirm(`Excluir o grupo "${g.name}"? As lojas continuam como estão.`)) return;
+        await api('DELETE', `/api/admin/groups/${g.id}`);
+        await loadGroups();
+        renderGroups();
+        grpForm(null);
+        loadNetworks(true);
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#grpError'), e); }
+  });
   async function loadMsgHist() {
     try {
       const list = await api('GET', `/api/admin/members/${encodeURIComponent(msgNode)}/messages`);
@@ -654,9 +745,12 @@
         return;
       }
       if (msgScope === 'all' && !confirm('Mandar esta mensagem para a tela de todas as máquinas de todas as lojas?')) return;
+      if (msgScope === 'group' && !confirm(`Mandar esta mensagem para a tela de todas as máquinas do grupo ${msgGroup.name}?`)) return;
       const r = msgScope === 'net'
         ? await api('POST', `/api/admin/networks/${current.id}/message`, { text: $('#msgText').value })
-        : await api('POST', '/api/admin/messages/all', { text: $('#msgText').value });
+        : msgScope === 'group'
+          ? await api('POST', `/api/admin/groups/${msgGroup.id}/message`, { text: $('#msgText').value })
+          : await api('POST', '/api/admin/messages/all', { text: $('#msgText').value });
       $('#msgText').value = '';
       showErr($('#msgError'), null);
       $('#msgHist').innerHTML = `<p>Enviada para ${Number(r.count)} máquina(s), ${Number(r.online)} ligada(s) agora. As outras recebem ao ligar, em até 24 horas.</p>`;

@@ -33,6 +33,7 @@ import { createQuickActions, QuickError } from './quick-actions.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
+import { createGroups, GroupError } from './groups.js';
 import { createAccessReasons, cleanReason, ReasonError } from './access-reasons.js';
 import { createMachineAlerts, diskProblems, healthProblems, certProblems } from './machine-alerts.js';
 import { guacConfig, remoteLink, RemoteError, GUAC_LINK_MS } from './remote-desktop.js';
@@ -82,6 +83,8 @@ export function createApp(opts = {}) {
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
   const notes = createNotes(db);
+  // grupos de lojas (etiquetas por cliente): filtro, mensagem e pausa de avisos para o grupo
+  const groups = createGroups(db);
   // motivo de cada acesso aberto pelo painel (registro e relatório mensal)
   const accessReasons = createAccessReasons(db, { now: opts.now || Date.now });
   // ver a tela pelo navegador (Guacamole no VPS): só com GUACAMOLE_JSON_KEY no .env
@@ -644,7 +647,13 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   });
 
-  admin.get('/networks', wrap(async (req, res) => res.json((await svc.overview()).filter((n) => inScope(req, n.id)))));
+  admin.get('/networks', wrap(async (req, res) => {
+    const list = (await svc.overview()).filter((n) => inScope(req, n.id));
+    // grupos de cada rede: só para a equipe (são da organização do suporte)
+    if (req.admin.role === 'cliente') return res.json(list);
+    const g = groups.byNetwork();
+    res.json(list.map((n) => ({ ...n, groups: g.get(n.id) || [] })));
+  }));
   admin.post('/networks', adminOnly, wrap(async (req, res) => {
     const n = await svc.createNetwork(req.body || {});
     log(req, 'network_create', { name: n.name, support: n.isSupport });
@@ -689,6 +698,7 @@ export function createApp(opts = {}) {
   admin.delete('/networks/:id', adminOnly, wrap(async (req, res) => {
     const r = await svc.deleteNetwork(Number(req.params.id));
     lanDevices.removeAllFor(Number(req.params.id));
+    groups.forgetNetwork(Number(req.params.id));
     log(req, 'network_delete', { id: req.params.id, ...r });
     res.json(r);
   }));
@@ -856,6 +866,63 @@ export function createApp(opts = {}) {
     try { r = helpDesk.sendBulk(nodes, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
     log(req, 'machine_message_bulk', { scope: 'todas', networks: lojas.size, machines: r.count, online: r.online, chars: [...r.text].length });
     res.json({ ...r, networks: lojas.size });
+  }));
+
+  // grupos de lojas: equipe vê; só o administrador cria, muda, apaga e manda mensagem ou pausa para o grupo inteiro
+  const groupErr = (e) => { if (e instanceof GroupError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/groups', (req, res) => res.json(groups.list()));
+  admin.post('/groups', adminOnly, (req, res) => {
+    let g;
+    try { g = groups.create(req.body || {}); } catch (e) { groupErr(e); }
+    log(req, 'group_create', { id: g.id, name: g.name, networks: g.networkNames });
+    res.status(201).json(g);
+  });
+  admin.put('/groups/:id', adminOnly, (req, res) => {
+    let g;
+    try { g = groups.update(req.params.id, req.body || {}); } catch (e) { groupErr(e); }
+    log(req, 'group_update', { id: g.id, name: g.name, networks: g.networkNames });
+    res.json(g);
+  });
+  admin.delete('/groups/:id', adminOnly, (req, res) => {
+    let g;
+    try { g = groups.remove(req.params.id); } catch (e) { groupErr(e); }
+    log(req, 'group_delete', g);
+    res.json(g);
+  });
+  admin.post('/groups/:id/message', adminOnly, wrap(async (req, res) => {
+    let g;
+    try { g = groups.get(req.params.id); } catch (e) { groupErr(e); }
+    if (!g.networks.length) throw new UserError('O grupo não tem lojas.');
+    bulkGuard(req);
+    const lojas = new Set(g.networkNames);
+    const nodes = (await hs.listNodes()).filter((x) => lojas.has(x.user?.name));
+    let r;
+    try { r = helpDesk.sendBulk(nodes, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'machine_message_bulk', { scope: 'grupo', group: g.name, networks: lojas.size, machines: r.count, online: r.online, chars: [...r.text].length });
+    res.json({ ...r, networks: lojas.size });
+  }));
+  admin.post('/groups/:id/pause', adminOnly, wrap(async (req, res) => {
+    let g;
+    try { g = groups.get(req.params.id); } catch (e) { groupErr(e); }
+    if (!g.networks.length) throw new UserError('O grupo não tem lojas.');
+    const done = [];
+    for (const id of g.networks) {
+      try { done.push(alertPause.pause(id, (req.body || {}).hours)); } catch (e) { pauseErr(e); }
+    }
+    log(req, 'alerts_pause', { group: g.name, networks: done.map((r) => r.name), hours: done[0].hours, until: done[0].until });
+    alerts.send(`🔕 <b>${escHtml(req.admin.username)}</b> pausou os avisos das ${done.length} lojas do grupo <b>${escHtml(g.name)}</b> até ${escHtml(done[0].untilText)} (Brasília). `
+      + 'Pedidos de ajuda e de entrada continuam avisando.', { kind: 'pausa_avisos' });
+    res.json({ networks: done.length, until: done[0].until });
+  }));
+  admin.delete('/groups/:id/pause', adminOnly, wrap(async (req, res) => {
+    let g;
+    try { g = groups.get(req.params.id); } catch (e) { groupErr(e); }
+    const resumed = [];
+    for (const id of g.networks) {
+      try { resumed.push((await alertPause.resume(id, req.admin.username)).name); } catch (e) { if (!(e instanceof PauseError)) throw e; }
+    }
+    log(req, 'alerts_resume', { group: g.name, networks: resumed });
+    res.json({ networks: resumed.length });
   }));
   // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
   admin.post('/members/:nodeId/temp/end', wrap(async (req, res) => {

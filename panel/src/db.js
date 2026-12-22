@@ -424,6 +424,17 @@ export function openDb(dataDir) {
   `);
 
   db.exec(`
+    -- Grupos de lojas (etiquetas por cliente, veja groups.js). Uma rede pode estar em vários grupos.
+    CREATE TABLE IF NOT EXISTS network_groups (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS network_group_members (
+      group_id    INTEGER NOT NULL,
+      network_id  INTEGER NOT NULL,
+      PRIMARY KEY (group_id, network_id)
+    );
     -- Troca de internet da loja (veja public-ip.js): a internet atual de cada máquina (IPv4 público ou prefixo /64 do IPv6, visto
     -- pelo painel na consulta de cada minuto), as trocas e o nome que a equipe deu a cada internet de uma rede ("Fibra", "4G").
     CREATE TABLE IF NOT EXISTS public_ips (
