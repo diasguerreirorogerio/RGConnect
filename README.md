@@ -1073,6 +1073,12 @@ npm test
 Os testes usam um Headscale simulado em memória e cobrem login, 2FA, criação de redes, entrada por senha
 e por convite, limite de membros, isolamento da política, remoção de máquinas e geração dos scripts.
 
+**Teste das telas no navegador.** `npm run test:ui` abre o painel no Chromium (Playwright) como administrador, técnico e
+cliente, em desktop e celular, claro e escuro, e abre cada diálogo do cabeçalho, da rede e de uma máquina. Falha com erro de
+JavaScript, resposta 5xx, rolagem lateral, diálogo maior que a tela ou conteúdo passando da largura do diálogo. As capturas
+ficam em `panel/test/ui/capturas/`. Precisa do pacote `playwright` e do Chromium (`npm i --no-save playwright@1.63.0 &&
+npx playwright install chromium`); o job `test` do CI instala os dois e guarda as capturas quando falha.
+
 **Testes de integração com o Headscale de verdade.** Como os testes acima usam um Headscale simulado, o workflow
 `.github/workflows/integration.yml` sobe o Headscale real (a versão de `HEADSCALE_VERSION` no `.env.example`, com a configuração de
 `headscale/config.yaml` e o sistema de arquivos somente leitura de produção) e roda o cliente e o serviço do painel contra ele:

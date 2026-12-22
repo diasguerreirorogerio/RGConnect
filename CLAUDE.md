@@ -19,6 +19,7 @@ Visão geral e uso: `README.md`. Rotina do administrador, emergências e restaur
 
 ```bash
 cd panel && npm test                              # testes do painel (precisa de Node >= 22.13)
+cd panel && npm run test:ui                       # telas no Chromium (Playwright): também roda no job test do CI
 ./windows-app/tests/run.sh                        # testes do núcleo do app (precisa de mono-devel)
 ./windows-app/build-linux.sh                      # compila o exe e copia para panel/clients/windows/
 sudo ./scripts/testes/dominio.test.sh             # testes dos scripts (também backup-externo, monitoramento e ensaio); exigem root
@@ -51,7 +52,7 @@ Os apps instalados se atualizam sozinhos quando a versão publicada é maior. Do
 - dado que vem do app Windows (versão, saúde da máquina) é **autodeclarado**: serve só para exibir, nunca para decidir acesso;
 - nada de segredo (chaves, tokens, `.env`) em código, logs, relatórios, PRs ou capturas.
 
-**Como testar.** Toda mudança de comportamento leva teste. O padrão do painel é o Headscale simulado + `startServer`. O `startServer` chama o `createApp` e não passa pela execução direta (`node src/server.js`): mudou o que roda na subida, o `test/subida.test.js` sobe o painel como o contêiner sobe e precisa continuar passando. Antes de confiar num teste novo, quebre a mudança de propósito (mutação) e veja o teste falhar. Para telas: rode no Chromium (Playwright) em desktop e celular, claro e escuro. Para o app: `windows-app/tests/UiSnapshot.cs` com Xvfb.
+**Como testar.** Toda mudança de comportamento leva teste. O padrão do painel é o Headscale simulado + `startServer`. O `startServer` chama o `createApp` e não passa pela execução direta (`node src/server.js`): mudou o que roda na subida, o `test/subida.test.js` sobe o painel como o contêiner sobe e precisa continuar passando. Antes de confiar num teste novo, quebre a mudança de propósito (mutação) e veja o teste falhar. Para telas: `npm run test:ui` abre cada diálogo no Chromium (desktop e celular, claro e escuro) e roda no CI; tela ou diálogo novo que ele não alcança (aberto por um botão sem `id` fora da lista de uma máquina) precisa ser acrescentado lá. Confira também as capturas. Para o app: `windows-app/tests/UiSnapshot.cs` com Xvfb.
 
 **Scripts de Bash.** Passam no `shellcheck -S warning`, são idempotentes, fazem cópia do que alteram e voltam atrás sozinhos se algo falhar. Testes com `docker`, `curl`, `caddy` e `systemctl` falsos no `PATH`.
 
