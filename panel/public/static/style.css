@@ -193,3 +193,4 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 .q-spark .pt.relay { fill: #ea580c; }
 .q-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #16a34a; vertical-align: middle; }
 .q-dot.relay { background: #ea580c; }
+.gv-screen { margin-top: 12px; overflow: hidden; background: #000; border-radius: 6px; min-height: 120px; }

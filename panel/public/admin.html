@@ -23,6 +23,7 @@
       <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
       <button id="btnMap" class="secondary small hidden admin-only" title="Quem alcança quem entre as redes">Mapa de acesso</button>
       <button id="btnAudit" class="secondary small hidden admin-only">Registro de atividades</button>
+      <button id="btnRecordings" class="secondary small hidden admin-only" title="Sessões da tela pelo navegador gravadas nos últimos dias">Gravações</button>
       <button id="btnInstall" class="secondary small hidden" title="Instalar o painel como aplicativo neste aparelho">Instalar app</button>
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
@@ -722,6 +723,17 @@
     <p id="avNote" class="small muted"></p>
     <div id="avNets"></div>
     <div id="avError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgRecordings" style="max-width:960px">
+    <h2>Gravações da tela pelo navegador</h2>
+    <p id="recInfo" class="muted small"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Máquina</th><th>Quem abriu</th><th>Motivo</th><th>Duração</th><th></th></tr></thead>
+      <tbody id="recRows"></tbody>
+    </table></div>
+    <div id="recError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

@@ -422,6 +422,21 @@ export function openDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS access_reasons_net ON access_reasons (network, at);
   `);
+
+  db.exec(`
+    -- Gravações da tela pelo navegador (veja recordings.js): o arquivo fica em DATA_DIR/gravacoes/<name>; deleted_at = apagado pelo prazo.
+    CREATE TABLE IF NOT EXISTS screen_recordings (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL UNIQUE,
+      actor       TEXT NOT NULL DEFAULT '',
+      node_id     TEXT NOT NULL DEFAULT '',
+      node_name   TEXT NOT NULL DEFAULT '',
+      network     TEXT NOT NULL DEFAULT '',
+      reason      TEXT NOT NULL DEFAULT '',
+      started_at  TEXT NOT NULL,
+      deleted_at  TEXT
+    );
+  `);
   return db;
 }
 

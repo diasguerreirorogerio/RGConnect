@@ -9,6 +9,7 @@
 // Só administradores e técnicos. Fica no registro quem abriu e qual máquina; a duração aparece no registro de sessões quando o
 // app da loja informa as conexões (1.5+), porque o Guacamole não avisa o painel quando a conexão termina.
 import crypto from 'node:crypto';
+import { GUACD_RECORDING_PATH } from './recordings.js';
 
 export const GUAC_LINK_MS = 60e3;
 
@@ -44,8 +45,17 @@ export function openGuacData(data, key) {
   return { ok, data: JSON.parse(json) };
 }
 
-/** Conexão RDP do Guacamole para uma máquina: sem usuário nem senha (o Guacamole pergunta na tela). */
-export function rdpConnection({ ip, name }) {
+/**
+ * Conexão RDP do Guacamole para uma máquina: sem usuário nem senha (o Guacamole pergunta na tela). Com `recordingName`, o guacd grava
+ * a sessão (tela e mouse, nunca as teclas: recording-include-keys fica desligado) em /recordings/<nome> (veja recordings.js).
+ */
+export function rdpConnection({ ip, name, recordingName = '' }) {
+  const recording = recordingName ? {
+    'recording-path': GUACD_RECORDING_PATH,
+    'recording-name': recordingName,
+    'create-recording-path': 'true',
+    'recording-include-keys': 'false',
+  } : {};
   return {
     protocol: 'rdp',
     parameters: {
@@ -62,15 +72,16 @@ export function rdpConnection({ ip, name }) {
       'disable-download': 'true',
       'enable-wallpaper': 'false',
       'disable-glyph-caching': 'false',
+      ...recording,
     },
     name,
   };
 }
 
 /** Monta o endereço que abre a tela: pacote para quem pediu, com uma conexão só, que vence em 1 minuto. */
-export function remoteLink(cfg, { actor, ip, name, nowMs = Date.now() }) {
+export function remoteLink(cfg, { actor, ip, name, recordingName = '', nowMs = Date.now() }) {
   if (!cfg.enabled) throw new RemoteError(cfg.problem || 'A tela pelo navegador não está configurada no VPS (falta GUACAMOLE_JSON_KEY no .env).', 503);
-  const conn = rdpConnection({ ip, name });
+  const conn = rdpConnection({ ip, name, recordingName });
   const label = String(name).replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 60) || 'maquina';
   const payload = {
     username: `rgconnect-${String(actor).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40)}`,

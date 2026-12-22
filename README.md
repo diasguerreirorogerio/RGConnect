@@ -509,6 +509,13 @@ Para ligar, no VPS:
 
 Sem `GUACAMOLE_JSON_KEY`, o botão não aparece e nada muda.
 
+**Gravação das sessões.** Com a tela pelo navegador ligada, cada sessão aberta pelo botão **Tela** é gravada pelo `guacd` (o que aparece
+na tela e o mouse; as teclas digitadas **não** são gravadas) em `data/panel/gravacoes` no VPS. O painel guarda quem abriu, a máquina, o
+motivo e quando, e apaga os arquivos com mais de `GUACAMOLE_GRAVACOES_DIAS` dias (padrão 7) desde a última escrita. Só administradores
+veem o botão **Gravações** e assistem no navegador (página `/gravacao`, com o tocador do próprio Guacamole dentro do painel); cada vez que
+alguém assiste vai para o registro de atividades. `GUACAMOLE_GRAVAR=0` desliga. Para ligar numa instalação que já tem a tela: atualize e
+rode `sudo docker compose up -d` (o `guacd` passa a montar a pasta). Uma hora de tela costuma gerar dezenas de MB, então de olho no disco.
+
 ### 9. Contas para a equipe e busca
 
 **Usuários** (botão no topo, só para administradores): cada técnico tem seu próprio login, e o registro de atividades

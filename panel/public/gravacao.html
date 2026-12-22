@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gravação da tela · RGConnect</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">RG<span>Connect</span> <span class="muted small">gravação da tela</span></div>
+    <div class="toolbar"><a class="small" href="/admin">Voltar ao painel</a></div>
+  </header>
+  <main>
+    <div class="card">
+      <h1 id="gvTitle" style="margin-bottom:2px">Gravação</h1>
+      <p id="gvInfo" class="muted small"></p>
+      <div id="gvError" class="error hidden"></div>
+      <div class="actions">
+        <button id="gvPlay" class="small" disabled>Tocar</button>
+        <input id="gvSeek" type="range" min="0" max="0" value="0" step="1000" style="flex:1 1 300px" disabled aria-label="posição">
+        <span id="gvTime" class="small muted">carregando...</span>
+      </div>
+      <div id="gvScreen" class="gv-screen"></div>
+      <p class="muted small">A gravação mostra a tela e o mouse; as teclas digitadas não são gravadas. Cada vez que alguém assiste vai para o registro de atividades.</p>
+    </div>
+  </main>
+  <script src="/static/common.js"></script>
+  <script src="/static/vendor/guacamole-common.js"></script>
+  <script src="/static/gravacao.js"></script>
+</body>
+</html>
