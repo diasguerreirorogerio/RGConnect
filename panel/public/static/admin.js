@@ -908,12 +908,14 @@
           ${m.expired ? '<br><span class="badge warn" title="A chave desta máquina foi revogada: ela não conecta mais até entrar de novo">chave revogada</span>' : ''}
           ${m.tempUntil ? `<br><span class="badge support" title="Entrou por um convite temporário e será removida sozinha">temporária até ${esc(fmtDate(m.tempUntil))}</span>` : ''}
           ${m.note ? `<div class="machine-note small" title="Anotação de ${esc(m.noteBy || 'alguém da equipe')}, ${esc(fmtAgo(m.noteAt))}">${esc(m.note)}</div>` : ''}
-          ${m.exitUntil ? `<br><span class="badge warn" title="Liberado por ${esc(m.exitBy || '')}. Desliga sozinho no fim.">🌐 suporte navega pela internet desta máquina até ${esc(fmtDate(m.exitUntil))}</span>` : ''}</td>
+          ${m.exitUntil ? `<br><span class="badge warn" title="Liberado por ${esc(m.exitBy || '')}. Desliga sozinho no fim.">🌐 suporte navega pela internet desta máquina até ${esc(fmtDate(m.exitUntil))}</span>` : ''}
+          <span data-evbadge="${esc(m.id)}"></span></td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
         <td><div class="row-actions">
           <button class="small secondary staff-only" data-chat="${esc(m.id)}" data-name="${esc(m.name)}" title="Conversa nos dois sentidos com quem está na máquina (app RGConnect 1.19 ou mais novo)">Conversa</button>
           ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
+          <button class="small secondary staff-only" data-events="${esc(m.id)}" data-name="${esc(m.name)}" title="Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)">Erros</button>
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
           ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
@@ -946,7 +948,41 @@
       ? `${sick.length} máquina(s) com problema informado pelo app: ${sick.map((m) => m.name).join(', ')}. Passe o mouse sobre o selo para ver o que fazer. Quem informa é a própria máquina: serve de pista, não de prova.`
       : '';
     show($('#healthNotice'), sick.length > 0);
+    if (me && me.role !== 'cliente') loadEventBadges(id);
   }
+  // selo de erros do Windows nas últimas 24 horas (app 1.20+)
+  async function loadEventBadges(id) {
+    let sum;
+    try { sum = await api('GET', `/api/admin/networks/${id}/events-summary`); } catch { return; }
+    if (!current || current.id !== id) return;
+    $$('[data-evbadge]').forEach((el) => {
+      const x = sum[el.dataset.evbadge];
+      el.innerHTML = x ? `<br><span class="badge ${x.serious || x.pdv ? 'warn' : ''}" title="Do log de eventos do Windows, informado pelo app. Clique em Erros para ver.">🧯 ${x.count} erro${x.count === 1 ? '' : 's'} do Windows em 24 h${x.pdv ? ` (${x.pdv} do PDV)` : ''}</span>` : '';
+    });
+  }
+  // ---------- erros do Windows de uma máquina ----------
+  async function openEvents(nodeId, name) {
+    $('#evName').textContent = name;
+    $('#evRows').innerHTML = '';
+    showErr($('#evError'), null);
+    $('#dlgEvents').showModal();
+    try {
+      const [list, pdv] = await Promise.all([
+        api('GET', `/api/admin/members/${encodeURIComponent(nodeId)}/events?days=30`),
+        api('GET', `/api/admin/networks/${current.id}/pdv-programs`),
+      ]);
+      $('#evPdv').value = pdv.programs || '';
+      $('#evRows').innerHTML = list.map((e) => `<tr><td class="small">${esc(fmtDate(e.at))}</td><td>${esc(e.label)}</td><td><b>${esc(e.app)}</b></td><td class="small">${esc(e.detail)}</td></tr>`).join('')
+        || '<tr><td colspan="4" class="muted">Nenhum erro nos últimos 30 dias (ou a máquina ainda não tem o app 1.20).</td></tr>';
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#evError'), e); }
+  }
+  $('#evPdvSave').addEventListener('click', async () => {
+    try {
+      const r = await api('PUT', `/api/admin/networks/${current.id}/pdv-programs`, { programs: $('#evPdv').value });
+      $('#evPdv').value = r.programs;
+      showErr($('#evError'), null);
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#evError'), e); }
+  });
 
   $('#btnRefresh').addEventListener('click', () => { loadNetworks(); loadMembers(); loadDevices(); });
 
@@ -1206,6 +1242,8 @@
     const mg = ev.target.closest('[data-msg]');
     const ct = ev.target.closest('[data-chat]');
     if (ct) { openChat(ct.dataset.chat, ct.dataset.name); return; }
+    const evb = ev.target.closest('[data-events]');
+    if (evb) { openEvents(evb.dataset.events, evb.dataset.name); return; }
     const sh = ev.target.closest('[data-shot]');
     const qa = ev.target.closest('[data-qa]');
     const rb = ev.target.closest('[data-reboot]');

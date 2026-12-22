@@ -736,6 +736,21 @@
     </form>
   </dialog>
 
+  <dialog id="dlgEvents" style="max-width:860px">
+    <h2>Erros do Windows: <span id="evName"></span></h2>
+    <p class="muted small">Do log de eventos do Windows, lidos pelo app 1.20 ou mais novo a cada 15 minutos (informado pela própria máquina). Avisam
+      (redes com "Avisar"): desligamento inesperado, tela azul e erro de disco sempre; programa travando só se for um dos programas do PDV abaixo.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>O quê</th><th>Programa</th><th>Detalhe</th></tr></thead>
+      <tbody id="evRows"></tbody>
+    </table></div>
+    <label for="evPdv" class="small">Programas do PDV desta rede (nome do arquivo, separados por vírgula): travar um deles avisa</label>
+    <input id="evPdv" placeholder="ex.: NCAPDV.exe, NCAADM.exe" maxlength="900" autocomplete="off" spellcheck="false">
+    <div class="actions"><button type="button" id="evPdvSave" class="small secondary admin-only">Salvar programas do PDV</button></div>
+    <div id="evError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
   <dialog id="dlgChats" style="max-width:760px">
     <h2>Conversas com as lojas</h2>
     <p class="muted small">A pessoa na loja escreve pela bandeja do RGConnect (Conversar com o suporte, app 1.19+). Clique numa conversa para responder;

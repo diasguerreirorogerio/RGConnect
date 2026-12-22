@@ -508,6 +508,36 @@ static class StatusTest
             Check(novas.Count == 1 && novas[0].Text == "pode reiniciar" && novas[0].Author == "tec", "resposta da equipe chega ao app");
         }
 
+        // ---------- erros do Windows pelo log de eventos (app 1.20) ----------
+        {
+            var evT0 = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+            var crash = WinEvents.Classify("Application", "Application Error", 1000, new[] { "NCAPDV.exe", "1.2.3.4", "5f000000", "C:\\Windows\\System32\\ntdll.dll", "10.0", "0", "c0000005", "0x1234" }, null, evT0);
+            Check(crash != null && crash.Kind == "travou" && crash.App == "NCAPDV.exe" && crash.Detail == "módulo ntdll.dll, código c0000005", "programa que travou: nome e código");
+            var hang = WinEvents.Classify("Application", "Application Hang", 1002, new[] { "C:\\NCA\\NCAADM.exe" }, null, evT0);
+            Check(hang != null && hang.Kind == "nao_responde" && hang.App == "NCAADM.exe", "programa que parou de responder");
+            var net = WinEvents.Classify("Application", ".NET Runtime", 1026, null, "Application: Caixa.exe\r\nFramework Version: v4.0\r\nException Info: System.IO.IOException\r\n   at x", evT0);
+            Check(net != null && net.Kind == "dotnet" && net.App == "Caixa.exe" && net.Detail == "System.IO.IOException", ".NET: programa e exceção");
+            var netPt = WinEvents.Classify("Application", ".NET Runtime", 1026, null, "Aplicativo: Balcao.exe\r\nInformações da Exceção: System.NullReferenceException", evT0);
+            Check(netPt != null && netPt.App == "Balcao.exe" && netPt.Detail == "System.NullReferenceException", ".NET com o Windows em português");
+            Check(WinEvents.Classify("System", "Microsoft-Windows-Kernel-Power", 41, null, null, evT0).Kind == "desligou", "desligamento inesperado (Kernel-Power 41)");
+            Check(WinEvents.Classify("System", "EventLog", 6008, null, null, evT0).Kind == "desligou", "desligamento inesperado (EventLog 6008)");
+            var bsod = WinEvents.Classify("System", "Microsoft-Windows-WER-SystemErrorReporting", 1001, new[] { "0x000000d1 (0x0, 0x2, 0x0, 0x0)" }, null, evT0);
+            Check(bsod.Kind == "tela_azul" && bsod.Detail.StartsWith("código 0x000000d1"), "tela azul com o código");
+            Check(WinEvents.Classify("System", "disk", 7, new[] { "\\Device\\Harddisk0\\DR0" }, null, evT0).Kind == "disco", "disco com setor defeituoso");
+            Check(WinEvents.Classify("System", "Ntfs", 55, null, null, evT0).Kind == "disco", "NTFS corrompido");
+            Check(WinEvents.Classify("Application", "Application Error", 1001, null, null, evT0) == null && WinEvents.Classify("System", "Service Control Manager", 7036, null, null, evT0) == null
+                && WinEvents.Classify("Security", "Application Error", 1000, null, null, evT0) == null, "o resto não interessa");
+            Check(WinEvents.Classify("Application", "Application Error", 1000, new[] { new string('a', 300) + ".exe" }, null, evT0).App.Length == 80, "nome cortado");
+            var evRep = new List<WinEvent>();
+            for (int i = 0; i < 70; i++) evRep.Add(new WinEvent { AtUtc = evT0.AddMinutes(i), Kind = "travou", App = "x.exe" });
+            evRep.Add(new WinEvent { AtUtc = evT0.AddSeconds(30), Kind = "travou", App = "X.EXE" });
+            var dd = WinEvents.Dedupe(evRep);
+            Check(dd.Count == WinEvents.MaxPerReport && dd[dd.Count - 1].AtUtc == evT0.AddMinutes(69) && dd[0].AtUtc < dd[1].AtUtc, "sem repetidos no mesmo minuto, os 50 mais novos, em ordem");
+            Check(WinEvents.Read(DateTime.UtcNow.AddMinutes(-5)).Count >= 0, "ler o log fora do Windows não quebra");
+            var pay = crash.ToPayload();
+            Check((string)pay["at"] == "2026-12-24T12:00:00Z" && (string)pay["kind"] == "travou", "formato enviado ao painel");
+        }
+
         // ---------- vigiar aparelhos da rede local ----------
         {
             var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"
