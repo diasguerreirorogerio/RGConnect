@@ -17,6 +17,7 @@ import { createService, UserError, normalizeHostname, cleanHealth } from './serv
 import { createExitNodes, EXIT_DEFAULT_HOURS, EXIT_MAX_HOURS } from './exit-nodes.js';
 import { createHelpDesk, HelpError } from './help-desk.js';
 import { createTelegramCommands } from './telegram-commands.js';
+import { createChat, ChatError } from './chat.js';
 import { createLanDevices, LanDeviceError } from './lan-devices.js';
 import { createAlertPause, PauseError } from './alert-pause.js';
 import { createSessionTracker, recordPeerSessions, listSessions } from './sessions-log.js';
@@ -96,6 +97,8 @@ export function createApp(opts = {}) {
   // pedido de ajuda pelo app e mensagem do suporte para a tela da loja
   const helpDesk = createHelpDesk({ db, hs, alerts, now: opts.now });
   const telegramCommands = createTelegramCommands({ db, hs, helpDesk, now: opts.now });
+  // chat nos dois sentidos com a pessoa na máquina da loja (app 1.19+)
+  const chat = createChat({ db, hs, alerts, now: opts.now });
   // aparelhos da rede local que o app da loja vigia (impressora fiscal, servidor do ERP, câmeras)
   const lanDevices = createLanDevices({ db, hs, alerts, now: opts.now });
   // pausar os avisos de uma loja por algumas horas (feriado, manutenção)
@@ -167,6 +170,8 @@ export function createApp(opts = {}) {
   // cada app consulta a cada minuto; uma loja inteira pode sair pelo mesmo IP público
   const wakePollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });
   const helpLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 30 });
+  const chatLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 300 });   // mensagens da loja no chat, por endereço de origem
+  const chatPollLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // janela do chat aberta: uma consulta a cada 5 s por máquina
   const checksLimiter = createRateLimiter({ windowMs: 60e3, max: 240 });     // resultado dos testes dos aparelhos, por endereço de origem   // pedidos de ajuda, por endereço de origem
   const totpSetupLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });   // ativação do 2FA pela própria pessoa, por conta
 
@@ -396,6 +401,8 @@ export function createApp(opts = {}) {
       consent: await consents.orderFor(ip),
       // action: ação rápida (limpar a fila de impressão ou reiniciar um serviço cadastrado), ou null
       action: await quickActions.orderFor(ip),
+      // chat: quantas respostas da equipe esta máquina ainda não viu (o app abre a janela da conversa)
+      chat: chat.pendingForIp(ip),
     });
   }));
 
@@ -461,6 +468,19 @@ export function createApp(opts = {}) {
   }));
 
   // A loja pede ajuda pelo app. Informado pelo app: só avisa a equipe (Telegram, WhatsApp e o painel), nunca decide nada.
+  // chat com a loja: a máquina escreve e, com a janela aberta, busca a conversa a cada 5 segundos. Autodeclarado (IP da VPN que o app informa).
+  const chatErr = (res, e) => { if (!(e instanceof ChatError)) throw e; res.status(e.status).json({ error: e.message }); };
+  app.post('/api/app/chat', wrap(async (req, res) => {
+    if (!chatLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitas mensagens. Aguarde um pouco.' });
+    const { ip, text, user } = req.body || {};
+    try { res.json(await chat.storeSays(ip, text, user)); } catch (e) { chatErr(res, e); }
+  }));
+  app.post('/api/app/chat/poll', wrap(async (req, res) => {
+    if (!chatPollLimiter(req.ip).allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
+    const { ip, after } = req.body || {};
+    res.json({ ok: true, messages: await chat.forApp(ip, after) });
+  }));
+
   app.post('/api/app/help', wrap(async (req, res) => {
     const lim = helpLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitos pedidos. Aguarde um pouco.' });
@@ -829,6 +849,19 @@ export function createApp(opts = {}) {
     try { r = helpDesk.sendMessage(node, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
     log(req, 'machine_message', { node: String(node.id), name: node.givenName || node.name, network: net.name, chars: [...r.text].length });
     res.json(r);
+  }));
+  // chat com a loja: equipe vê e responde (contas cliente não)
+  const chatAdminErr = (e) => { if (e instanceof ChatError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/chats', (req, res) => res.json({ unread: chat.unreadCount(), conversations: chat.conversations() }));
+  admin.get('/members/:nodeId/chat', wrap(async (req, res) => {
+    res.json(chat.history(String(req.params.nodeId), { markRead: req.query.read === '1' }));
+  }));
+  admin.post('/members/:nodeId/chat', wrap(async (req, res) => {
+    const node = await svc.findNode(req.params.nodeId);
+    let m;
+    try { m = chat.staffSays(node, (req.body || {}).text, req.admin.username); } catch (e) { chatAdminErr(e); }
+    log(req, 'chat_reply', { node: String(node.id), name: node.givenName || node.name, network: node.user?.name || '', chars: [...m.text].length });
+    res.status(201).json(m);
   }));
   // a mesma mensagem para várias máquinas: uma loja inteira (equipe) ou todas as lojas (só administrador; a rede de suporte fica de fora)
   const bulkLimiter = createRateLimiter({ windowMs: 15 * 60e3, max: 10 });
@@ -1223,12 +1256,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, chat, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, chat, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1260,6 +1293,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       try { reboots.sweep(); } catch (e) { console.error(`Reinícios: ${e.message}`); }
       try { screenshots.sweep(); } catch (e) { console.error(`Prints: ${e.message}`); }
       try { quickActions.sweep(); consents.sweep(); } catch (e) { console.error(`Ações rápidas: ${e.message}`); }
+      try { chat.sweep(); } catch (e) { console.error(`Conversas: ${e.message}`); }
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });

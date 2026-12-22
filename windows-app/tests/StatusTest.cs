@@ -456,6 +456,58 @@ static class StatusTest
             http.Stop();
         }
 
+        // ---------- chat com o suporte (app 1.19) ----------
+        {
+            var linhas = Chat.Parse(Json.Parse("{\"ok\":true,\"messages\":[{\"id\":5,\"from\":\"loja\",\"author\":\"\",\"text\":\"impressora parou\",\"at\":\"2026-12-24T12:00:00Z\"},"
+                + "{\"id\":6,\"from\":\"suporte\",\"author\":\"rogerio\",\"text\":\"vou olhar\\u0007 agora\",\"at\":\"2026-12-24T12:01:00Z\"},{\"id\":0,\"text\":\"x\"},{\"id\":7,\"text\":\" \"},\"lixo\"]}"));
+            Check(linhas.Count == 2 && linhas[0].FromStore && !linhas[1].FromStore && linhas[1].Author == "rogerio" && linhas[1].Text == "vou olhar agora", "conversa lida do painel: só linhas válidas, texto limpo");
+            Check(Chat.Parse(Json.Parse("{\"ok\":true}")).Count == 0 && Chat.Parse(null).Count == 0, "painel antigo: conversa vazia");
+            Check(Chat.Pending(Json.Parse("{\"chat\":2}")) == 2 && Chat.Pending(Json.Parse("{\"ok\":true}")) == 0 && Chat.Pending(Json.Parse("{\"chat\":-1}")) == 0, "aviso de resposta na consulta de cada minuto");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true,\"chat\":1}")).Chat == 1, "a consulta de cada minuto traz o chat");
+            var mostradas = new List<ChatLine>();
+            var ultimo = Chat.Merge(mostradas, linhas);
+            ultimo = Chat.Merge(mostradas, new[] { linhas[1], new ChatLine { Id = 9, Text = "ok" } });
+            Check(ultimo == 9 && mostradas.Count == 3 && mostradas[2].Id == 9, "junta sem repetir e guarda o último id");
+            var texto = Chat.Render(linhas);
+            Check(texto.StartsWith("Você ") && texto.Contains("rogerio (suporte)") && texto.Contains("vou olhar agora"), "texto da janela: quem e quando");
+            Check(Chat.Render(new List<ChatLine>()).Contains("Escreva abaixo"), "conversa vazia explica");
+            Check(Chat.Validate("  ") != null && Chat.Validate("oi") == null, "mensagem vazia não vai");
+
+            var http = new System.Net.HttpListener();
+            int porta = 0;
+            for (int i = 0; i < 20 && !http.IsListening; i++)
+            {
+                porta = new Random().Next(20000, 60000);
+                http.Prefixes.Clear();
+                http.Prefixes.Add("http://127.0.0.1:" + porta + "/");
+                try { http.Start(); } catch { }
+            }
+            var chatRecebidos = new List<string>();
+            var t = new Thread(() =>
+            {
+                for (int k = 0; k < 2; k++)
+                {
+                    var c = http.GetContext();
+                    using (var sr = new StreamReader(c.Request.InputStream, System.Text.Encoding.UTF8)) lock (chatRecebidos) chatRecebidos.Add(c.Request.Url.AbsolutePath + " " + sr.ReadToEnd());
+                    var resp = c.Request.Url.AbsolutePath == "/api/app/chat/poll"
+                        ? "{\"ok\":true,\"messages\":[{\"id\":11,\"from\":\"suporte\",\"author\":\"tec\",\"text\":\"pode reiniciar\",\"at\":\"2026-12-24T12:05:00Z\"}]}"
+                        : "{\"ok\":true}";
+                    var b = System.Text.Encoding.UTF8.GetBytes(resp);
+                    c.Response.ContentType = "application/json";
+                    c.Response.OutputStream.Write(b, 0, b.Length);
+                    c.Response.Close();
+                }
+            });
+            t.Start();
+            PanelApi.ChatSend("http://127.0.0.1:" + porta, "100.64.0.5", "  caixa\u0007 travou ", "LOJA\\caixa");
+            var novas = PanelApi.ChatPoll("http://127.0.0.1:" + porta + "/", "100.64.0.5", 10);
+            t.Join(2000);
+            http.Stop();
+            Check(chatRecebidos.Count == 2 && chatRecebidos[0].StartsWith("/api/app/chat ") && chatRecebidos[0].Contains("\"text\":\"caixa travou\"") && chatRecebidos[0].Contains("\"user\":\"LOJA\\\\caixa\""), "mensagem chega limpa, com o usuário do Windows: " + (chatRecebidos.Count > 0 ? chatRecebidos[0] : ""));
+            Check(chatRecebidos.Count == 2 && chatRecebidos[1].StartsWith("/api/app/chat/poll ") && chatRecebidos[1].Contains("\"after\":10"), "busca o que veio depois do último id");
+            Check(novas.Count == 1 && novas[0].Text == "pode reiniciar" && novas[0].Author == "tec", "resposta da equipe chega ao app");
+        }
+
         // ---------- vigiar aparelhos da rede local ----------
         {
             var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"

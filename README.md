@@ -638,6 +638,14 @@ desligadas recebem quando ligarem, dentro de 24 horas. O painel diz para quantas
 envio e 10 envios a cada 15 minutos por pessoa. O registro de atividades guarda quem mandou, para onde, para quantas máquinas e o tamanho do
 texto, nunca o texto.
 
+### Conversa com a loja (app 1.19)
+
+Na bandeja do app, **Conversar com o suporte...** abre uma janela de conversa. A equipe responde pelo painel: botão **Conversa** na
+máquina, ou **Conversas** no topo (com o número de conversas que têm mensagem nova da loja). Enquanto a janela está aberta, o app busca
+a conversa a cada 5 segundos; fechada, a resposta da equipe abre a janela em até 1 minuto, com um aviso na bandeja. A primeira mensagem da
+loja depois de 15 minutos sem conversa avisa a equipe (Telegram, WhatsApp e e-mail). O histórico fica 180 dias. Contas cliente não veem.
+A máquina é identificada pelo IP da VPN que o app informa (como o pedido de ajuda): serve para conversar, nunca decide acesso.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais

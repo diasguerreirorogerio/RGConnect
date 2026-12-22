@@ -27,6 +27,7 @@
       <button id="btnSessions" class="secondary small hidden" title="Quem conectou, em qual máquina, quando e por quanto tempo">Sessões</button>
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
       <button id="btnMsgAll" class="secondary small hidden admin-only" title="A mesma mensagem na tela de todas as máquinas de todas as lojas">Mensagem para todas</button>
+      <button id="btnChats" class="secondary small hidden" title="Conversas com as lojas pelo app RGConnect (1.19 ou mais novo)">Conversas <span id="chatCount" class="badge warn hidden"></span></button>
       <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
       <button id="btnRecovery" class="secondary small hidden" title="Códigos para entrar se você perder o celular do 2FA">Códigos de recuperação</button>
@@ -692,6 +693,28 @@
       <div class="actions">
         <button type="submit" value="ok">Vigiar</button>
         <button type="button" class="secondary" data-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgChats" style="max-width:760px">
+    <h2>Conversas com as lojas</h2>
+    <p class="muted small">A pessoa na loja escreve pela bandeja do RGConnect (Conversar com o suporte, app 1.19+). Clique numa conversa para responder;
+      para começar uma, use o botão Conversa da máquina. A máquina é identificada pelo IP da VPN que o app informa.</p>
+    <div id="chatList"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgChat" style="max-width:640px">
+    <form id="chatForm" method="dialog">
+      <h2>Conversa com <span id="chatName"></span></h2>
+      <div id="chatHist" class="chat-hist"></div>
+      <label for="chatText" class="small">Sua mensagem (aparece na janela de conversa do app na loja; com a janela fechada, ela abre em até 1 minuto)</label>
+      <textarea id="chatText" rows="2" maxlength="500"></textarea>
+      <div id="chatError" class="error hidden"></div>
+      <div class="actions">
+        <button type="submit" value="ok">Enviar</button>
+        <button type="button" class="secondary" data-close>Fechar</button>
       </div>
     </form>
   </dialog>

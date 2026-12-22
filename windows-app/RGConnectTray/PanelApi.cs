@@ -153,7 +153,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; public QuickOrder Action; }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; public QuickOrder Action; public int Chat; }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -166,13 +166,32 @@ namespace RGConnectTray
         /// <summary>Lê a resposta da consulta de cada minuto (separado para os testes).</summary>
         public static AppOrders ParseOrders(Dictionary<string, object> d)
         {
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d), Action = QuickActions.Parse(d) };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d), Action = QuickActions.Parse(d), Chat = RGConnectTray.Chat.Pending(d) };
         }
 
         /// <summary>
         /// Pede ajuda ao suporte: o painel avisa no Telegram e no WhatsApp com o nome desta máquina.
         /// Erro do painel (por exemplo, pedido repetido em menos de 5 minutos) vem como PanelException com a explicação.
         /// </summary>
+        /// <summary>Manda uma linha do chat com o suporte (com o usuário do Windows de quem escreveu).</summary>
+        public static void ChatSend(string panelUrl, string ip, string text, string user)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["text"] = HelpDesk.Clean(text, Chat.MaxChars);
+            body["user"] = user ?? "";
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/chat", body);
+        }
+
+        /// <summary>Conversa desta máquina depois do id `after` (0 = as últimas 50).</summary>
+        public static List<ChatLine> ChatPoll(string panelUrl, string ip, long after)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["after"] = after;
+            return Chat.Parse(Call("POST", panelUrl.TrimEnd('/') + "/api/app/chat/poll", body));
+        }
+
         public static void RequestHelp(string panelUrl, string ip, string text)
         {
             var body = new Dictionary<string, object>();

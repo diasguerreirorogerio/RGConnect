@@ -59,6 +59,7 @@ namespace RGConnectTray
         readonly HashSet<long> wakeDone = new HashSet<long>();   // pedidos de ligar já atendidos por esta máquina
         readonly HashSet<long> messagesShown = new HashSet<long>();   // mensagens do suporte já mostradas
         int helpSending;
+        ChatForm chatForm;                                 // janela da conversa com o suporte (uma só)
         int pinging;
         int sessionsReporting;
         int reconnecting;
@@ -115,6 +116,7 @@ namespace RGConnectTray
             menu.Items.Add(new ToolStripMenuItem("Entrar em uma rede...", null, (s, e) => Join(null)));
             menu.Items.Add(new ToolStripMenuItem("Abrir painel web", null, (s, e) => OpenPanel()));
             menu.Items.Add(new ToolStripMenuItem("Pedir ajuda ao suporte...", null, (s, e) => AskHelp()));
+            menu.Items.Add(new ToolStripMenuItem("Conversar com o suporte...", null, (s, e) => OpenChat(false)));
             menu.Items.Add(new ToolStripMenuItem("Verificar esta máquina...", null, (s, e) => ShowDiagnostics()));
             menu.Items.Add(miUpdate);
             miUpdate.Click += (s, e) => ApplyUpdate();
@@ -484,6 +486,7 @@ namespace RGConnectTray
                 ScreenshotOrder shot = null;
                 ConsentOrder consent = null;
                 QuickOrder action = null;
+                int chatPending = 0;
                 try
                 {
                     var poll = PanelApi.PollWake(url, ip);
@@ -494,6 +497,7 @@ namespace RGConnectTray
                     shot = poll.Screenshot;
                     consent = poll.Consent;
                     action = poll.Action;
+                    chatPending = poll.Chat;
                     var orders = poll.Wake.Where(o => !done.Contains(o.Id)).ToList();
                     var lans = (orders.Count > 0 || poll.Checks.Count > 0) ? LocalLan.Detect().Select(l => l.Cidr).ToList() : new List<string>();
                     if (orders.Count > 0)
@@ -540,6 +544,7 @@ namespace RGConnectTray
                     if (shot != null) AskScreenshot(shot, url, ip);
                     if (consent != null) AskConsent(consent, url, ip);
                     if (action != null) RunQuickAction(action, url, ip);
+                    if (chatPending > 0) OpenChat(true);
                 }, null);
             });
         }
@@ -655,6 +660,43 @@ namespace RGConnectTray
             f.FormClosed += (s, e) => f.Dispose();
             f.Show();
             f.Activate();
+        }
+
+        /// <summary>
+        /// Abre (ou traz para a frente) a conversa com o suporte. fromSupport: a equipe respondeu e a janela abre sozinha, por cima das
+        /// outras, com um aviso na bandeja.
+        /// </summary>
+        void OpenChat(bool fromSupport)
+        {
+            if (!current.Connected || string.IsNullOrEmpty(current.SelfIPv4))
+            {
+                if (!fromSupport) Error("Ligue a VPN antes de conversar com o suporte. Sem a VPN a mensagem não chega.\n\nSe a VPN não liga, avise o suporte por telefone.");
+                return;
+            }
+            if (string.IsNullOrEmpty(cfg.PanelUrl)) { if (!fromSupport) Error("Falta o endereço do painel nas Configurações."); return; }
+            if (chatForm != null && !chatForm.IsDisposed)
+            {
+                if (chatForm.WindowState == FormWindowState.Minimized) chatForm.WindowState = FormWindowState.Normal;
+                chatForm.Poll();
+                chatForm.Activate();
+                return;
+            }
+            var url = cfg.PanelUrl;
+            var ip = current.SelfIPv4;
+            var user = Environment.UserDomainName + "\\" + Environment.UserName;
+            var f = new ChatForm(string.IsNullOrEmpty(current.SelfName) ? Environment.MachineName : current.SelfName,
+                after => PanelApi.ChatPoll(url, ip, after), text => PanelApi.ChatSend(url, ip, text, user));
+            chatForm = f;
+            f.FormClosed += (s, e) => { if (chatForm == f) chatForm = null; f.Dispose(); };
+            if (fromSupport) f.TopMost = true;
+            f.Show();
+            f.Activate();
+            if (fromSupport)
+            {
+                f.TopMost = false;
+                balloonIsUpdate = false; balloonIsDiag = false; balloonAction = () => OpenChat(false);
+                tray.ShowBalloonTip(6000, "RGConnect", "O suporte respondeu na conversa.", ToolTipIcon.Info);
+            }
         }
 
         /// <summary>Pedir ajuda: a pessoa escreve uma frase e o painel avisa o suporte no Telegram e no WhatsApp.</summary>
