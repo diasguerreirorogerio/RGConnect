@@ -8,6 +8,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Um push novo no mesmo PR cancela a rodada anterior, que já não vale (economiza a fila do CI).
+# Na main nada é cancelado: cada merge tem o seu resultado.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: windows-latest

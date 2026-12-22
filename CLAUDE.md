@@ -22,6 +22,7 @@ cd panel && npm test                              # testes do painel (precisa de
 ./windows-app/tests/run.sh                        # testes do núcleo do app (precisa de mono-devel)
 ./windows-app/build-linux.sh                      # compila o exe e copia para panel/clients/windows/
 sudo ./scripts/testes/dominio.test.sh             # testes dos scripts (também backup-externo, monitoramento e ensaio); exigem root
+./scripts/testes/atualizar.test.sh                # atualizar.sh: confere a saúde e volta à versão anterior (sem root)
 shellcheck -S warning scripts/*.sh scripts/testes/*.sh
 ```
 

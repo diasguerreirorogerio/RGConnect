@@ -8,6 +8,8 @@ export function openDb(dataDir) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
+    -- espera até 5 s quando outro processo (o backup, o ensaio, um sqlite3 aberto) segura a escrita, em vez de errar na hora
+    PRAGMA busy_timeout = 5000;
 
     CREATE TABLE IF NOT EXISTS networks (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,

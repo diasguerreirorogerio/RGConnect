@@ -15,6 +15,10 @@ export const HELP_COOLDOWN_MS = 5 * 60e3;
 export const MESSAGE_TTL_MS = 24 * 3600e3;
 // uma mensagem para várias máquinas: no máximo tantas por envio
 export const BULK_MAX = 500;
+// Por quanto tempo guardar. Os pedidos ficam mais de um ano por causa do relatório mensal; as mensagens, 180 dias como as
+// sessões; a espera de 5 minutos entre pedidos não precisa ficar (sem limpar, crescia uma linha por IP informado, para sempre).
+export const HELP_KEEP_DAYS = 400;
+export const MESSAGE_KEEP_DAYS = 180;
 
 export class HelpError extends Error {
   constructor(message, status = 400, extra = {}) { super(message); this.status = status; Object.assign(this, extra); }
@@ -138,5 +142,13 @@ export function createHelpDesk({ db, hs, alerts, now = () => Date.now(), log = c
     }));
   }
 
-  return { request, list, openCount, markDone, sendMessage, sendBulk, takeMessages, messagesFor };
+  /** Na varredura de cada minuto: apaga o que passou do prazo. */
+  function sweep() {
+    const t = now();
+    db.prepare('DELETE FROM help_cooldown WHERE at < ?').run(sqlTime(t - HELP_COOLDOWN_MS - 3600e3));
+    db.prepare('DELETE FROM help_requests WHERE created_at < ?').run(sqlTime(t - HELP_KEEP_DAYS * 86400e3));
+    db.prepare('DELETE FROM machine_messages WHERE created_at < ?').run(sqlTime(t - MESSAGE_KEEP_DAYS * 86400e3));
+  }
+
+  return { request, list, openCount, markDone, sendMessage, sendBulk, takeMessages, messagesFor, sweep };
 }
