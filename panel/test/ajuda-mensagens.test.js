@@ -178,7 +178,7 @@ test('tela: pedido e mensagem são escapados, botão Mensagem só para a equipe,
   assert.doesNotMatch(ajuda, /\$\{h\.(name|network|ip|text|handledBy)\}/, 'nada sem esc');
   const hist = js.slice(js.indexOf('async function loadMsgHist()'), js.indexOf('async function loadMsgHist()') + 600);
   assert.ok(hist.includes('esc(m.text)') && hist.includes('esc(m.by)'));
-  assert.match(js, /staff-only" data-msg="\$\{esc\(m\.id\)\}"/);
+  assert.match(js, /b\('staff', `data-msg="\$\{esc\(m\.id\)\}"/, 'botão Mensagem só para a equipe');
   assert.match(html, /id="msgText"[^>]*maxlength="300"/);
   assert.match(html, /senha/i);
   for (const id of ['dlgHelp', 'dlgMsg']) {

@@ -233,7 +233,8 @@ test('página: botão só para administrador e fora da rede de suporte, nomes es
   assert.match(html, /id="dlgExit"/);
   assert.match(html, /sai com o endereço da loja/);
   assert.ok(!/<script>[^<]/.test(html));
-  assert.match(js, /class="small secondary admin-only" data-exit="\$\{esc\(m\.id\)\}" data-name="\$\{esc\(m\.name\)\}"/);
+  assert.match(js, /b\('admin', `data-exit="\$\{esc\(m\.id\)\}" \$\{id\}`/);
+  assert.match(js, /const id = `data-name="\$\{esc\(m\.name\)\}"`/, 'nome da máquina escapado');
   assert.match(js, /current\.isSupport \? '' : m\.exitUntil/);
   assert.match(js, /\$\{esc\(fmtDate\(m\.exitUntil\)\)\}/);
 });
