@@ -174,4 +174,6 @@ test('implantação: guacd grava em data/panel/gravacoes e o painel recebe as va
   assert.match(compose, /GUACAMOLE_GRAVACOES_DIAS: \$\{GUACAMOLE_GRAVACOES_DIAS:-7\}/);
   const env = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
   for (const v of ['GUACAMOLE_GRAVAR', 'GUACAMOLE_GRAVACOES_DIAS']) assert.match(env, new RegExp(`^${v}=`, 'm'));
+  // as gravações não vão para o backup do VPS (nem para a cópia externa)
+  assert.match(fs.readFileSync(path.join(root, 'scripts', 'backup.sh'), 'utf8'), /tar -czf "\$file" --exclude=data\/panel\/gravacoes /);
 });
