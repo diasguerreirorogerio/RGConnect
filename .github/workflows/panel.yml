@@ -30,3 +30,16 @@ jobs:
       - run: npm ci
       - name: Testes (Headscale simulado em memória)
         run: npm test
+      # Teste das telas no navegador: dentro deste mesmo job, para a lista de checks obrigatórios continuar com cinco nomes.
+      # A versão do Playwright é fixa (a mesma do ambiente de desenvolvimento); --no-save não mexe no package-lock.
+      - name: Navegador para o teste das telas (Playwright e Chromium)
+        run: npm i --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps chromium
+      - name: Telas no Chromium (administrador, técnico e cliente; desktop e celular; claro e escuro)
+        run: npm run test:ui
+      - name: Capturas das telas (só quando o teste falha)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capturas-das-telas
+          path: panel/test/ui/capturas
+          retention-days: 7

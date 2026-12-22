@@ -9,3 +9,5 @@ windows-app/bin/
 windows-app/RGConnectTray/bin/
 windows-app/RGConnectTray/obj/
 __pycache__/
+# capturas do teste das telas (npm run test:ui)
+panel/test/ui/capturas/
