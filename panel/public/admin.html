@@ -28,6 +28,7 @@
       <button id="btnAvail" class="secondary small hidden" title="Quanto do mês cada máquina ficou online e quantas vezes caiu">Disponibilidade</button>
       <button id="btnMsgAll" class="secondary small hidden admin-only" title="A mesma mensagem na tela de todas as máquinas de todas as lojas">Mensagem para todas</button>
       <button id="btnScripts" class="secondary small hidden" title="Scripts PowerShell aprovados pelo administrador, para rodar numa máquina ou em várias (app 1.22+)">Scripts</button>
+      <button id="btnInstall" class="secondary small hidden" title="Instalar um programa cadastrado pelo administrador numa máquina ou em várias (app 1.23+)">Instalar</button>
       <button id="btnChats" class="secondary small hidden" title="Conversas com as lojas pelo app RGConnect (1.19 ou mais novo)">Conversas <span id="chatCount" class="badge warn hidden"></span></button>
       <button id="btnHelp" class="secondary small hidden" title="Pedidos de ajuda que as lojas fizeram pelo app RGConnect">Pedidos de ajuda <span id="helpCount" class="badge warn hidden"></span></button>
       <button id="btnMy2fa" class="secondary small hidden" title="Ativar ou trocar o código do aplicativo autenticador da sua conta">Meu 2FA</button>
@@ -744,6 +745,43 @@
       <tbody id="scRuns"></tbody>
     </table></div>
     <div id="scError" class="error hidden"></div>
+    <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgInstall" style="max-width:1000px">
+    <h2>Instalar programas</h2>
+    <p class="muted small">Só o administrador cadastra os instaladores (.msi ou .exe, até 300 MB) com os parâmetros da instalação silenciosa. O app
+      1.23+ baixa o arquivo, confere o SHA-256, pergunta na tela da loja e instala com o aviso de administrador do Windows (UAC): alguém na loja
+      precisa aceitar. Técnico manda para máquinas de uma loja por vez; para várias lojas, só o administrador. Os instaladores não entram no
+      backup do VPS.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Instalador</th><th>Arquivo</th><th></th></tr></thead>
+      <tbody id="inRows"></tbody>
+    </table></div>
+    <details id="inUploadBox" class="admin-only">
+      <summary>Cadastrar instalador</summary>
+      <label for="inName">Nome</label><input id="inName" maxlength="60" autocomplete="off" placeholder="ex.: Leitor de PDF 24.1">
+      <label for="inFile">Arquivo (.msi ou .exe, até 300 MB)</label><input id="inFile" type="file" accept=".msi,.exe">
+      <label for="inArgs">Parâmetros da instalação silenciosa</label>
+      <input id="inArgs" maxlength="300" autocomplete="off" spellcheck="false" placeholder="ex.: /S   ou   /quiet /norestart">
+      <p class="muted small">Para .msi o app já usa <code>msiexec /i arquivo /qn /norestart</code>; aqui vão só parâmetros a mais (por exemplo
+        <code>ALLUSERS=1</code>). Para .exe, os parâmetros silenciosos do fabricante (sem eles, a instalação abre janelas na loja).</p>
+      <div class="actions"><button type="button" id="inUpload" class="small">Enviar e cadastrar</button><span id="inProgress" class="small muted"></span></div>
+    </details>
+    <h3>Instalar</h3>
+    <div class="row" style="align-items:flex-end">
+      <div><label for="inRunInst">Instalador</label><select id="inRunInst"></select></div>
+      <div><label for="inRunNet">Rede</label><select id="inRunNet"></select></div>
+    </div>
+    <div id="inRunNodes" class="actions" style="max-height:180px;overflow:auto"></div>
+    <p id="inPicked" class="small muted"></p>
+    <div class="actions"><button type="button" id="inRun" class="small">Instalar nas máquinas marcadas</button></div>
+    <h3>Instalações</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Quando</th><th>Programa</th><th>Máquina</th><th>Quem</th><th>Situação</th></tr></thead>
+      <tbody id="inRuns"></tbody>
+    </table></div>
+    <div id="inError" class="error hidden"></div>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 

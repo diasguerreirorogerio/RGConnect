@@ -11,7 +11,8 @@ file="backups/rgconnect-$(date +%Y%m%d-%H%M%S).tar.gz"
 
 docker compose stop panel headscale >/dev/null
 trap 'docker compose start headscale panel >/dev/null' EXIT
-tar -czf "$file" .env data/headscale data/panel
+# fora do backup: gravações da tela (7 dias, telas das lojas) e instaladores cadastrados (grandes, o administrador tem a origem)
+tar -czf "$file" --exclude=data/panel/gravacoes --exclude=data/panel/instaladores .env data/headscale data/panel
 docker compose start headscale panel >/dev/null
 trap - EXIT
 
