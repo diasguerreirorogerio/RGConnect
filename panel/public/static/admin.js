@@ -888,6 +888,55 @@
     catch (e) { if (!(await handleAuthError(e))) showErr($('#helpError'), e); }
   });
 
+  // Botões de uma máquina: os de todo dia ficam à vista; o resto, num "Mais ▾" que abre ali mesmo (em grupos).
+  // Cada botão diz quem pode usá-lo (all, staff ou admin) e só entra para quem pode: um grupo vazio não aparece.
+  function memberActions(m) {
+    const role = me ? me.role : 'cliente';
+    const can = (who) => who === 'all' || (who === 'staff' && role !== 'cliente') || (who === 'admin' && role === 'admin');
+    const b = (who, attrs, label, title = '', cls = 'secondary') => (can(who)
+      ? `<button class="small ${cls}${who === 'staff' ? ' staff-only' : who === 'admin' ? ' admin-only' : ''}" ${attrs}${title ? ` title="${esc(title)}"` : ''}>${label}</button>` : '');
+    const id = `data-name="${esc(m.name)}"`;
+    const on = m.online;
+    const main = [
+      b('all', `data-rdp="${esc(m.id)}" ${id}`, 'RDP', 'Pede o motivo do acesso e baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)', ''),
+      on && remoteOn ? b('staff', `data-remote="${esc(m.id)}" ${id}`, 'Tela', 'Abre a Área de Trabalho Remota numa aba do navegador, pelo VPS, sem baixar arquivo (pede o usuário e a senha do Windows)') : '',
+      b('staff', `data-chat="${esc(m.id)}" ${id}`, 'Conversa', 'Conversa nos dois sentidos com quem está na máquina (app RGConnect 1.19 ou mais novo)'),
+      on ? b('staff', `data-shot="${esc(m.id)}" ${id}`, 'Print', 'Pede uma imagem da tela; a loja precisa aceitar (app 1.16+)') : '',
+    ].join('');
+    const groups = [
+      ['Na máquina', [
+        on ? b('staff', `data-msg="${esc(m.id)}" ${id}`, 'Mensagem', 'Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)') : '',
+        on ? b('staff', `data-qa="${esc(m.id)}" ${id}`, 'Ações', 'Limpar a fila de impressão ou reiniciar um serviço cadastrado na rede (app 1.18+)') : '',
+        on ? b('staff', `data-script="${esc(m.id)}"`, 'Script', 'Rodar um script aprovado pelo administrador nesta máquina (app 1.22+)') : '',
+        b('staff', `data-install="${esc(m.id)}"`, 'Instalar', 'Instalar nesta máquina um programa cadastrado pelo administrador (app 1.23+)'),
+        b('staff', `data-pgbackup="${esc(m.id)}" ${id}`, 'Backup do banco', 'Backup do banco PostgreSQL desta máquina no VPS, pela VPN (app 1.24+)'),
+        m.reboot ? b('staff', `data-reboot-cancel="${esc(m.reboot.id)}" ${id}`, 'Cancelar reinício')
+          : b('staff', `data-reboot="${esc(m.id)}" ${id}`, 'Reiniciar', 'Reinicia o Windows desta máquina agora ou num horário marcado, com aviso de 5 minutos na tela (app 1.15+)'),
+        !m.online && m.inventory && m.inventory.hasMac ? b('staff', `data-wake="${esc(m.id)}" ${id}`, 'Ligar', 'Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local') : '',
+      ]],
+      ['Informações', [
+        b('all', `data-sessions="${esc(m.id)}" ${id}`, 'Sessões', 'Quando esteve online e quem conectou nela'),
+        b('staff', `data-events="${esc(m.id)}" ${id}`, 'Erros', 'Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)'),
+        b('staff', `data-periph="${esc(m.id)}" ${id}`, 'Periféricos', 'Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados; marque o que vigiar (app 1.21+)'),
+        m.inventory ? b('staff', `data-inventory="${esc(m.id)}" ${id}`, 'Inventário', 'Sistema, memória, discos e programas instalados (informado pelo app)') : '',
+        b('staff', `data-note="${esc(m.id)}" ${id}`, m.note ? 'Editar anotação' : 'Anotação', 'Anotação da equipe sobre esta máquina (aparece na busca)'),
+      ]],
+      ['Administração', [
+        m.tempUntil ? b('staff', `data-temp-end="${esc(m.id)}" ${id}`, 'Encerrar acesso') : '',
+        m.tempUntil ? b('admin', `data-temp-extend="${esc(m.id)}" ${id}`, 'Estender') : '',
+        current.isSupport ? '' : m.exitUntil ? b('admin', `data-exit-off="${esc(m.id)}" ${id}`, 'Desligar internet')
+          : b('admin', `data-exit="${esc(m.id)}" ${id}`, 'Navegar pela internet', 'Deixa a rede de suporte acessar sites pela internet desta máquina, por algumas horas'),
+        b('admin', `data-routes="${esc(m.id)}" ${id}`, `Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}`),
+        b('admin', `data-rename="${esc(m.id)}" ${id}`, 'Renomear'),
+        m.expired ? '' : b('admin', `data-revoke="${esc(m.id)}" ${id}`, 'Revogar chave', 'Computador perdido ou roubado: só esta máquina para de conectar'),
+        b('admin', `data-remove="${esc(m.id)}" ${id}`, 'Remover', '', 'danger'),
+      ]],
+    ].map(([title, items]) => [title, items.filter(Boolean)]).filter(([, items]) => items.length);
+    const more = groups.length ? `<button class="small secondary more-toggle" data-more aria-expanded="false" title="Mais ações desta máquina">Mais ▾</button><div class="more-menu" hidden>${groups.map(([title, items]) =>
+      `<div class="more-group"><div class="more-title">${esc(title)}</div><div class="more-items">${items.join('')}</div></div>`).join('')}</div>` : '';
+    return `<div class="row-actions">${main}${more}</div>`;
+  }
+
   async function loadMembers() {
     if (!current) return;
     const id = current.id;
@@ -918,34 +967,7 @@
           <span data-evbadge="${esc(m.id)}"></span></td>
         <td><code>${esc(m.ipv4)}</code> <button class="small secondary" data-copy="${esc(m.ipv4)}">Copiar</button></td>
         <td class="small">${m.online ? 'online agora' : esc(fmtAgo(m.lastSeen))}</td>
-        <td><div class="row-actions">
-          <button class="small secondary staff-only" data-chat="${esc(m.id)}" data-name="${esc(m.name)}" title="Conversa nos dois sentidos com quem está na máquina (app RGConnect 1.19 ou mais novo)">Conversa</button>
-          ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
-          <button class="small secondary staff-only" data-events="${esc(m.id)}" data-name="${esc(m.name)}" title="Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)">Erros</button>
-          ${m.online ? `<button class="small secondary staff-only" data-script="${esc(m.id)}" title="Rodar um script aprovado pelo administrador nesta máquina (app 1.22+)">Script</button>` : ''}
-          <button class="small secondary staff-only" data-pgbackup="${esc(m.id)}" data-name="${esc(m.name)}" title="Backup do banco PostgreSQL desta máquina no VPS, pela VPN (app 1.24+)">Backup do banco</button>
-          <button class="small secondary staff-only" data-install="${esc(m.id)}" title="Instalar nesta máquina um programa cadastrado pelo administrador (app 1.23+)">Instalar</button>
-          <button class="small secondary staff-only" data-periph="${esc(m.id)}" data-name="${esc(m.name)}" title="Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados; marque o que vigiar (app 1.21+)">Periféricos</button>
-          <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
-          ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
-          ${!m.online && m.inventory && m.inventory.hasMac ? `<button class="small secondary staff-only" data-wake="${esc(m.id)}" data-name="${esc(m.name)}" title="Wake-on-LAN: pede a outra máquina ligada desta rede que acorde esta pela rede local">Ligar</button>` : ''}
-          ${m.online ? `<button class="small secondary staff-only" data-qa="${esc(m.id)}" data-name="${esc(m.name)}" title="Limpar a fila de impressão ou reiniciar um serviço cadastrado na rede (app 1.18+)">Ações</button>` : ''}
-          ${m.online ? `<button class="small secondary staff-only" data-shot="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede uma imagem da tela; a loja precisa aceitar (app 1.16+)">Print</button>` : ''}
-          ${m.reboot ? `<button class="small secondary staff-only" data-reboot-cancel="${esc(m.reboot.id)}" data-name="${esc(m.name)}">Cancelar reinício</button>`
-            : `<button class="small secondary staff-only" data-reboot="${esc(m.id)}" data-name="${esc(m.name)}" title="Reinicia o Windows desta máquina agora ou num horário marcado, com aviso de 5 minutos na tela (app 1.15+)">Reiniciar</button>`}
-          ${m.online && remoteOn ? `<button class="small secondary staff-only" data-remote="${esc(m.id)}" data-name="${esc(m.name)}" title="Abre a Área de Trabalho Remota numa aba do navegador, pelo VPS, sem baixar arquivo (pede o usuário e a senha do Windows)">Tela</button>` : ''}
-          <button class="small secondary" data-sessions="${esc(m.id)}" data-name="${esc(m.name)}" title="Quando esteve online e quem conectou nela">Sessões</button>
-          ${m.tempUntil ? `<button class="small secondary staff-only" data-temp-end="${esc(m.id)}" data-name="${esc(m.name)}">Encerrar acesso</button>
-          <button class="small secondary admin-only" data-temp-extend="${esc(m.id)}" data-name="${esc(m.name)}">Estender</button>` : ''}
-          ${m.expired ? '' : `<button class="small secondary admin-only" data-revoke="${esc(m.id)}" data-name="${esc(m.name)}" title="Computador perdido ou roubado: só esta máquina para de conectar">Revogar chave</button>`}
-          <button class="small secondary" data-rdp="${esc(m.id)}" data-name="${esc(m.name)}" title="Pede o motivo do acesso e baixa um arquivo .rdp para abrir a Área de Trabalho Remota (precisa estar na rede de suporte)">RDP</button>
-          ${current.isSupport ? '' : m.exitUntil
-            ? `<button class="small secondary admin-only" data-exit-off="${esc(m.id)}" data-name="${esc(m.name)}">Desligar internet</button>`
-            : `<button class="small secondary admin-only" data-exit="${esc(m.id)}" data-name="${esc(m.name)}" title="Deixa a rede de suporte acessar sites pela internet desta máquina, por algumas horas">Navegar pela internet</button>`}
-          <button class="small secondary admin-only" data-routes="${esc(m.id)}" data-name="${esc(m.name)}">Sub-redes${m.routes.length ? ` (${m.routes.length})` : ''}</button>
-          <button class="small secondary admin-only" data-rename="${esc(m.id)}" data-name="${esc(m.name)}">Renomear</button>
-          <button class="small danger admin-only" data-remove="${esc(m.id)}" data-name="${esc(m.name)}">Remover</button>
-        </div></td>
+        <td>${memberActions(m)}</td>
       </tr>`).join('');
     show($('#noMembers'), list.length === 0);
     const old = list.filter((m) => m.appOutdated);
@@ -1548,6 +1570,22 @@
   }
 
   $('#memberRows').addEventListener('click', async (ev) => {
+    const tog = ev.target.closest('[data-more]');
+    if (tog) {
+      const menu = tog.nextElementSibling;
+      const open = menu.hidden;
+      menu.hidden = !open;
+      tog.setAttribute('aria-expanded', String(open));
+      tog.textContent = open ? 'Mais ▴' : 'Mais ▾';
+      return;
+    }
+    const menu = ev.target.closest('.more-menu');
+    if (menu && ev.target.closest('button')) { // escolheu uma ação: fecha o "Mais"
+      menu.hidden = true;
+      const t = menu.previousElementSibling;
+      t.setAttribute('aria-expanded', 'false');
+      t.textContent = 'Mais ▾';
+    }
     const r = ev.target.closest('[data-rename]');
     const d = ev.target.closest('[data-remove]');
     const rt = ev.target.closest('[data-routes]');

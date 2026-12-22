@@ -250,8 +250,8 @@ test('página: botões de inventário e de ligar só para a equipe, e a tela do 
   const here = path.dirname(new URL(import.meta.url).pathname);
   const js = fs.readFileSync(path.join(here, '..', 'public', 'static', 'admin.js'), 'utf8');
   const html = fs.readFileSync(path.join(here, '..', 'public', 'admin.html'), 'utf8');
-  assert.match(js, /class="small secondary staff-only" data-inventory=/);
-  assert.match(js, /class="small secondary staff-only" data-wake=/);
+  assert.match(js, /b\('staff', `data-inventory=/);
+  assert.match(js, /b\('staff', `data-wake=/);
   assert.match(js, /!m\.online && m\.inventory && m\.inventory\.hasMac/, 'Ligar só aparece para máquina offline com MAC conhecido');
   assert.match(html, /<dialog id="dlgInventory"/);
   for (const id of ['invName', 'invInfo', 'invDisks', 'invNics', 'invProgs', 'invFilter', 'invProgCount', 'invWifiOnly', 'invWhen']) {

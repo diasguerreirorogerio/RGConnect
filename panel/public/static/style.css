@@ -200,3 +200,10 @@ body[data-role="cliente"] .admin-only, body[data-role="cliente"] .staff-only { d
 .chat-msg { margin: 6px 0; padding: 6px 8px; border-radius: 6px; max-width: 85%; }
 .chat-msg.loja { background: rgba(127, 127, 127, 0.12); }
 .chat-msg.suporte { background: rgba(31, 111, 235, 0.12); margin-left: auto; }
+
+/* "Mais ▾" das máquinas: abre ali mesmo, numa linha embaixo dos botões principais (sem janela flutuante, que a tabela cortaria) */
+.more-menu { flex-basis: 100%; display: grid; gap: 6px; margin-top: 2px; padding: 8px; text-align: left;
+  border: 1px solid var(--border, #d0d7de); border-radius: 6px; }
+.more-menu[hidden] { display: none; }
+.more-title { font-size: 12px; opacity: .75; margin-bottom: 3px; }
+.more-items { display: flex; flex-wrap: wrap; gap: 4px; }

@@ -157,5 +157,5 @@ test('tela: a anotação é escapada ao desenhar (lista e busca) e o diálogo av
   for (const d of desenhos) assert.match(d, /^esc\(m\.note\)$/);
   assert.match(html, /id="ntText"[^>]*maxlength="500"/);
   assert.match(html, /Não guarde senhas aqui/);
-  assert.match(js, /data-note="\$\{esc\(m\.id\)\}"[^>]*staff-only|staff-only[^>]*data-note/);
+  assert.match(js, /b\('staff', `data-note="\$\{esc\(m\.id\)\}"/, 'anotação só para a equipe');
 });

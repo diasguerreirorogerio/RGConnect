@@ -30,7 +30,7 @@ const VIEWS = [
 
 // Botões que não abrem diálogo ou que alteram algo de verdade: não são clicados.
 const SKIP_IDS = new Set(['btnLogout', 'btnInstall', 'btnTestNotify', 'btnBackNets', 'btnDelNet', 'btnRefresh', 'btnClearSearch']);
-const SKIP_ROW = /^(Remover|Revogar chave|Encerrar acesso|RDP|Copiar|Reiniciar|Ver a tela)$/;
+const SKIP_ROW = /^(Remover|Revogar chave|Encerrar acesso|RDP|Copiar|Reiniciar|Ver a tela|Mais [▾▴])$/;
 
 /** Dados de exemplo: duas redes (nomes compridos), máquinas (uma temporária), ligação, convite, técnico e cliente. */
 async function seed(s) {
@@ -121,11 +121,25 @@ async function sweep(browser, base, view, who) {
     }
 
     // botões da primeira máquina da lista
+    // (os do "Mais ▾" também: abre o menu antes, e confere a tela com ele aberto)
     const row = p.locator('#memberRows tr').first();
-    const labels = (await row.locator('button:visible').allTextContents()).map((t) => t.trim()).filter((t) => t && !SKIP_ROW.test(t));
+    // fechado, a linha mostra só os botões de todo dia; quem não pode usar um botão nem o recebe na página
+    const shown = (await row.locator('td:last-child button:visible').allTextContents()).map((t) => t.trim());
+    if (shown.length > 6) problems.push(`${tag}: a máquina mostra ${shown.length} botões sem abrir o "Mais": ${shown.join(', ')}`);
+    const forbidden = who.role === 'cliente' ? '.staff-only, .admin-only' : who.role === 'tecnico' ? '.admin-only' : null;
+    if (forbidden && await row.locator(forbidden).count()) problems.push(`${tag}: a linha da máquina tem botões que este perfil não pode usar`);
+    if (await row.locator('[data-more]').count()) {
+      await row.locator('[data-more]').click();
+      await overflow('"Mais" aberto');
+      await shot('mais-aberto');
+      await row.locator('[data-more]').click();
+    }
+    const labels = (await row.locator('button').allTextContents()).map((t) => t.trim()).filter((t) => t && !SKIP_ROW.test(t));
     for (const label of [...new Set(labels)]) {
       try {
-        await row.locator('button:visible', { hasText: label }).first().click({ timeout: 2000 });
+        const btn = row.locator('button', { hasText: label }).first();
+        if (!(await btn.isVisible())) await row.locator('[data-more]').click();
+        await btn.click({ timeout: 2000 });
         if (!(await openedDialog(`máquina: ${label}`))) await overflow(`depois de "${label}"`);
       } catch (e) { problems.push(`${tag}: máquina "${label}": ${e.message.split('\n')[0]}`); }
     }
@@ -143,9 +157,9 @@ test('telas do painel no Chromium: sem erro, sem rolagem lateral e sem botão co
   try {
     await seed(s);
     const people = [
-      { user: 'admin', pass: 'senha-muito-forte' },
-      { user: 'tecnico1', pass: SENHA },
-      { user: 'cliente1', pass: SENHA },
+      { user: 'admin', pass: 'senha-muito-forte', role: 'admin' },
+      { user: 'tecnico1', pass: SENHA, role: 'tecnico' },
+      { user: 'cliente1', pass: SENHA, role: 'cliente' },
     ];
     const problems = [];
     for (const who of people) {
