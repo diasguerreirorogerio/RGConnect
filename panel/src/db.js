@@ -422,6 +422,20 @@ export function openDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS access_reasons_net ON access_reasons (network, at);
   `);
+
+  db.exec(`
+    -- Grupos de lojas (etiquetas por cliente, veja groups.js). Uma rede pode estar em vários grupos.
+    CREATE TABLE IF NOT EXISTS network_groups (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS network_group_members (
+      group_id    INTEGER NOT NULL,
+      network_id  INTEGER NOT NULL,
+      PRIMARY KEY (group_id, network_id)
+    );
+  `);
   return db;
 }
 

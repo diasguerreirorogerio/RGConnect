@@ -362,6 +362,14 @@ Depois rode `sudo docker compose up -d panel` e use **Testar aviso**. O painel s
 e confere o certificado do servidor; com `SMTP_SEGURANCA=nenhuma`, usuário e senha são recusados. Os envios aparecem em **Avisos enviados**
 com `[E-mail]` na frente, inclusive as falhas com a resposta do servidor; a senha nunca é gravada.
 
+### Grupos de lojas por cliente
+
+O botão **Grupos** (administrador) junta as lojas de um mesmo cliente. Uma loja pode estar em mais de um grupo; a rede de suporte não
+entra. Com pelo menos um grupo, aparece um filtro **Todos os grupos** embaixo da busca, e cada loja mostra os grupos dela na lista. Para
+cada grupo dá para mandar a mesma **Mensagem** para a tela de todas as máquinas das lojas do grupo (app 1.9+) e **Pausar avisos** ou
+**Retomar avisos** de todas as lojas de uma vez (sai um aviso só para o grupo). Técnicos veem os grupos e filtram; criar, mudar, apagar,
+mandar mensagem e pausar o grupo é só do administrador. Contas cliente não veem os grupos.
+
 ### Pausar avisos de uma loja
 
 Num feriado, numa reforma ou numa manutenção, **Pausar avisos** (ao lado de "avisa quando fica offline", no topo da rede) silencia os
