@@ -27,6 +27,7 @@ import { monthlyReport } from './monthly-report.js';
 import { createMetrics } from './metrics.js';
 import { qualityReport } from './conn-quality.js';
 import { createSpeedTests, SpeedError } from './speed-test.js';
+import { createPublicIps, InternetError } from './public-ip.js';
 import { createReboots, RebootError } from './reboots.js';
 import { createScreenshots, ShotError } from './screenshots.js';
 import { createConsents, ConsentError, CONSENT_KINDS } from './consents.js';
@@ -34,9 +35,12 @@ import { createQuickActions, QuickError } from './quick-actions.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
 import { createNotes } from './notes.js';
+import { createGroups, GroupError } from './groups.js';
+import { createSupportHours, supportHoursCsv, HoursError } from './support-hours.js';
 import { createAccessReasons, cleanReason, ReasonError } from './access-reasons.js';
 import { createMachineAlerts, diskProblems, healthProblems, certProblems } from './machine-alerts.js';
 import { guacConfig, remoteLink, RemoteError, GUAC_LINK_MS } from './remote-desktop.js';
+import { recordingConfig, createRecordings, RecordingError } from './recordings.js';
 import {
   createSessionStore, parseCookies, COOKIE_NAME, createRateLimiter,
 } from './auth.js';
@@ -83,12 +87,19 @@ export function createApp(opts = {}) {
   // inventário das máquinas (informado pelo app) e Wake-on-LAN
   const inventory = createInventory({ db, hs });
   const notes = createNotes(db);
+  // grupos de lojas (etiquetas por cliente): filtro, mensagem e pausa de avisos para o grupo
+  const groups = createGroups(db);
+  // horas de suporte por cliente (conexões do PC de suporte + lançamentos manuais), para cobrança
+  const supportHours = createSupportHours(db, { groups, now: opts.now || Date.now });
   // motivo de cada acesso aberto pelo painel (registro e relatório mensal)
   const accessReasons = createAccessReasons(db, { now: opts.now || Date.now });
   // ver a tela pelo navegador (Guacamole no VPS): só com GUACAMOLE_JSON_KEY no .env
   const guac = guacConfig(env);
   const remoteLinks = new Map();   // link de uso único -> { url do Guacamole, quem pediu, validade }
   if (guac.problem && !opts.quiet) console.error(`Tela pelo navegador desligada: ${guac.problem}.`);
+  // gravação das sessões da tela pelo navegador (ligada por padrão quando a tela está configurada; GUACAMOLE_GRAVAR=0 desliga)
+  const recCfg = recordingConfig(env, opts.dataDir || env.DATA_DIR || './data');
+  const recordings = createRecordings({ db, cfg: { ...recCfg, enabled: recCfg.enabled && guac.enabled }, now: opts.now });
   // CPU, memória e tempo ligado (app 1.7.0+)
   const metrics = createMetrics({ db, hs, now: opts.now });
   // avisos de disco quase cheio e de problemas que o app encontrou (redes com "Avisar")
@@ -108,6 +119,8 @@ export function createApp(opts = {}) {
   const alertPause = createAlertPause({ db, hs, alerts, now: opts.now });
   // teste de velocidade da internet da loja, de madrugada (uma máquina por loja, app 1.14+)
   const speedTests = createSpeedTests({ db, hs, alerts, now: opts.now });
+  // troca de internet da loja: o IP público de onde o app consulta o painel (só com TRUST_PROXY, atrás do Caddy)
+  const publicIps = createPublicIps({ db, hs, alerts, now: opts.now });
   const reportEmail = createReportEmail({ db, svc, hs, email, publicUrl, now: opts.now || Date.now });
   // reiniciar uma máquina pelo painel (agora ou marcado), com aviso de 5 minutos na tela da loja (app 1.15+)
   const reboots = createReboots({ db, hs, alerts, now: opts.now });
@@ -206,6 +219,12 @@ export function createApp(opts = {}) {
   app.get('/admin', page('admin.html'));
   app.get('/celular', page('celular.html'));
   app.get('/relatorio', page('relatorio.html'));
+  // tocador das gravações da tela: o guacamole-common-js desenha imagens a partir de blobs
+  app.get('/gravacao', (req, res, next) => {
+    res.set('Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    next();
+  }, page('gravacao.html'));
   // Painel instalável (PWA): manifesto, service worker (só página "sem conexão") e a própria página offline.
   app.get('/manifest.webmanifest', (req, res) => res.type('application/manifest+json').sendFile(path.join(ROOT, 'public', 'manifest.webmanifest')));
   app.get('/sw.js', (req, res) => res.set({ 'Service-Worker-Allowed': '/' }).type('text/javascript').sendFile(path.join(ROOT, 'public', 'sw.js')));
@@ -389,6 +408,8 @@ export function createApp(opts = {}) {
     const lim = wakePollLimiter(req.ip);
     if (!lim.allowed) return res.status(429).json({ error: 'Muitas consultas. Aguarde um pouco.' });
     const ip = (req.body || {}).ip;
+    // de onde a consulta veio (IP público da loja): só atrás do proxy; nunca atrapalha a resposta
+    if (env.TRUST_PROXY) await publicIps.seen(ip, req.ip);
     // exitUntil: até quando o suporte pode usar a internet desta máquina (o app anuncia a saída e mostra na bandeja)
     // messages: mensagens do suporte para a tela desta máquina (entregues uma vez)
     // checks: aparelhos da rede local que esta máquina deve testar (só a máquina escolhida da loja recebe)
@@ -671,7 +692,13 @@ export function createApp(opts = {}) {
     res.json({ ok: true });
   });
 
-  admin.get('/networks', wrap(async (req, res) => res.json((await svc.overview()).filter((n) => inScope(req, n.id)))));
+  admin.get('/networks', wrap(async (req, res) => {
+    const list = (await svc.overview()).filter((n) => inScope(req, n.id));
+    // grupos de cada rede: só para a equipe (são da organização do suporte)
+    if (req.admin.role === 'cliente') return res.json(list);
+    const g = groups.byNetwork();
+    res.json(list.map((n) => ({ ...n, groups: g.get(n.id) || [] })));
+  }));
   admin.post('/networks', adminOnly, wrap(async (req, res) => {
     const n = await svc.createNetwork(req.body || {});
     log(req, 'network_create', { name: n.name, support: n.isSupport });
@@ -716,6 +743,7 @@ export function createApp(opts = {}) {
   admin.delete('/networks/:id', adminOnly, wrap(async (req, res) => {
     const r = await svc.deleteNetwork(Number(req.params.id));
     lanDevices.removeAllFor(Number(req.params.id));
+    groups.forgetNetwork(Number(req.params.id));
     log(req, 'network_delete', { id: req.params.id, ...r });
     res.json(r);
   }));
@@ -916,6 +944,99 @@ export function createApp(opts = {}) {
     log(req, 'machine_message_bulk', { scope: 'todas', networks: lojas.size, machines: r.count, online: r.online, chars: [...r.text].length });
     res.json({ ...r, networks: lojas.size });
   }));
+
+  // grupos de lojas: equipe vê; só o administrador cria, muda, apaga e manda mensagem ou pausa para o grupo inteiro
+  const groupErr = (e) => { if (e instanceof GroupError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/groups', (req, res) => res.json(groups.list()));
+  admin.post('/groups', adminOnly, (req, res) => {
+    let g;
+    try { g = groups.create(req.body || {}); } catch (e) { groupErr(e); }
+    log(req, 'group_create', { id: g.id, name: g.name, networks: g.networkNames });
+    res.status(201).json(g);
+  });
+  admin.put('/groups/:id', adminOnly, (req, res) => {
+    let g;
+    try { g = groups.update(req.params.id, req.body || {}); } catch (e) { groupErr(e); }
+    log(req, 'group_update', { id: g.id, name: g.name, networks: g.networkNames });
+    res.json(g);
+  });
+  admin.delete('/groups/:id', adminOnly, (req, res) => {
+    let g;
+    try { g = groups.remove(req.params.id); } catch (e) { groupErr(e); }
+    log(req, 'group_delete', g);
+    res.json(g);
+  });
+  // horas de suporte por cliente: equipe vê e lança; valor por hora e total em reais só para o administrador
+  const hoursErr = (e) => {
+    if (e instanceof HoursError || e instanceof GroupError) throw new UserError(e.message, e.status);
+    if (e.status) throw new UserError(e.message, e.status);
+    throw e;
+  };
+  const hoursFor = (req) => {
+    const t = opts.now ? opts.now() : Date.now();
+    const month = req.query.month ? String(req.query.month).slice(0, 7) : currentMonth(t);
+    try { return supportHours.report({ month, showValues: req.admin.role === 'admin', groupId: req.query.group ? Number(req.query.group) : null }); } catch (e) { return hoursErr(e); }
+  };
+  admin.get('/support-hours', (req, res) => res.json({ ...hoursFor(req), months: monthOptions(opts.now ? opts.now() : Date.now()), values: req.admin.role === 'admin' }));
+  admin.get('/support-hours.csv', (req, res) => {
+    const r = hoursFor(req);
+    log(req, 'support_hours_export', { month: r.month, clients: r.clients.length });
+    res.type('text/csv; charset=utf-8').set('Content-Disposition', `attachment; filename="horas-de-suporte-${r.month}.csv"`)
+      .send(supportHoursCsv(r, { showValues: req.admin.role === 'admin' }));
+  });
+  admin.post('/support-hours/entries', (req, res) => {
+    let r;
+    try { r = supportHours.addEntry({ ...(req.body || {}), actor: req.admin.username }); } catch (e) { hoursErr(e); }
+    log(req, 'support_entry_add', r);
+    res.status(201).json(r);
+  });
+  admin.delete('/support-hours/entries/:id', (req, res) => {
+    let r;
+    try { r = supportHours.removeEntry(req.params.id, { actor: req.admin.username, isAdmin: req.admin.role === 'admin' }); } catch (e) { hoursErr(e); }
+    log(req, 'support_entry_delete', r);
+    res.json(r);
+  });
+  admin.put('/groups/:id/rate', adminOnly, (req, res) => {
+    let cents;
+    try { cents = supportHours.setRate(req.params.id, (req.body || {}).rate); } catch (e) { hoursErr(e); }
+    log(req, 'group_rate', { id: Number(req.params.id), cents });
+    res.json({ rateCents: cents });
+  });
+  admin.post('/groups/:id/message', adminOnly, wrap(async (req, res) => {
+    let g;
+    try { g = groups.get(req.params.id); } catch (e) { groupErr(e); }
+    if (!g.networks.length) throw new UserError('O grupo não tem lojas.');
+    bulkGuard(req);
+    const lojas = new Set(g.networkNames);
+    const nodes = (await hs.listNodes()).filter((x) => lojas.has(x.user?.name));
+    let r;
+    try { r = helpDesk.sendBulk(nodes, (req.body || {}).text, req.admin.username); } catch (e) { helpErr(e); }
+    log(req, 'machine_message_bulk', { scope: 'grupo', group: g.name, networks: lojas.size, machines: r.count, online: r.online, chars: [...r.text].length });
+    res.json({ ...r, networks: lojas.size });
+  }));
+  admin.post('/groups/:id/pause', adminOnly, wrap(async (req, res) => {
+    let g;
+    try { g = groups.get(req.params.id); } catch (e) { groupErr(e); }
+    if (!g.networks.length) throw new UserError('O grupo não tem lojas.');
+    const done = [];
+    for (const id of g.networks) {
+      try { done.push(alertPause.pause(id, (req.body || {}).hours)); } catch (e) { pauseErr(e); }
+    }
+    log(req, 'alerts_pause', { group: g.name, networks: done.map((r) => r.name), hours: done[0].hours, until: done[0].until });
+    alerts.send(`🔕 <b>${escHtml(req.admin.username)}</b> pausou os avisos das ${done.length} lojas do grupo <b>${escHtml(g.name)}</b> até ${escHtml(done[0].untilText)} (Brasília). `
+      + 'Pedidos de ajuda e de entrada continuam avisando.', { kind: 'pausa_avisos' });
+    res.json({ networks: done.length, until: done[0].until });
+  }));
+  admin.delete('/groups/:id/pause', adminOnly, wrap(async (req, res) => {
+    let g;
+    try { g = groups.get(req.params.id); } catch (e) { groupErr(e); }
+    const resumed = [];
+    for (const id of g.networks) {
+      try { resumed.push((await alertPause.resume(id, req.admin.username)).name); } catch (e) { if (!(e instanceof PauseError)) throw e; }
+    }
+    log(req, 'alerts_resume', { group: g.name, networks: resumed });
+    res.json({ networks: resumed.length });
+  }));
   // acesso temporário: encerrar agora (quem pode criar convites pode encerrar) ou mudar o fim (só administrador)
   admin.post('/members/:nodeId/temp/end', wrap(async (req, res) => {
     const m = await svc.endTempAccess(req.params.nodeId, req.admin.username);
@@ -977,7 +1098,19 @@ export function createApp(opts = {}) {
     const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
     if (!net) throw new UserError('Rede não encontrada.', 404);
     const r = qualityReport(db, { network: net, nodes: await hs.listNodes(), days: req.query.days, nowMs: opts.now ? opts.now() : Date.now() });
-    res.json({ ...r, speedTest: !!net.speedTest, speed: speedTests.history(net.name, r.days) });
+    res.json({ ...r, speedTest: !!net.speedTest, speed: speedTests.history(net.name, r.days), internet: publicIps.report(net.name, { days: r.days }) });
+  }));
+  // nome de uma internet da loja ("Fibra", "4G"), para os avisos de troca: equipe (não cliente)
+  admin.put('/networks/:id/internet-label', wrap(async (req, res) => {
+    const net = (await svc.overview()).find((n) => n.id === Number(req.params.id));
+    if (!net) throw new UserError('Rede não encontrada.', 404);
+    let label;
+    try { label = publicIps.setLabel(net.name, (req.body || {}).key, (req.body || {}).label); } catch (e) {
+      if (e instanceof InternetError) throw new UserError(e.message, e.status);
+      throw e;
+    }
+    log(req, 'internet_label', { network: net.name, key: String((req.body || {}).key || '').slice(0, 60), label });
+    res.json({ ok: true, label });
   }));
   // pede um teste de velocidade agora (a máquina escolhida da loja recebe na próxima consulta, até 1 minuto)
   admin.post('/networks/:id/speed-test', wrap(async (req, res) => {
@@ -1130,7 +1263,17 @@ export function createApp(opts = {}) {
     res.json(r);
   }));
   // Ver a tela pelo navegador: administrador e técnico. Devolve o endereço do Guacamole com um pacote de uso único que vale 1 minuto.
-  admin.get('/remote-desktop', (req, res) => res.json({ enabled: guac.enabled && req.admin.role !== 'cliente', problem: guac.problem || null }));
+  admin.get('/remote-desktop', (req, res) => res.json({ enabled: guac.enabled && req.admin.role !== 'cliente', problem: guac.problem || null,
+    recording: recordings.enabled, recordingDays: recordings.days }));
+  // gravações da tela pelo navegador: só administradores veem a lista e assistem (cada vez vai para o registro)
+  const recErr = (e) => { if (e instanceof RecordingError) throw new UserError(e.message, e.status); throw e; };
+  admin.get('/recordings', adminOnly, (req, res) => res.json({ enabled: recordings.enabled, days: recordings.days, rows: recordings.list({ limit: req.query.limit }) }));
+  admin.get('/recordings/:id/file', adminOnly, (req, res) => {
+    let f;
+    try { f = recordings.file(req.params.id); } catch (e) { recErr(e); }
+    log(req, 'recording_view', { id: f.row.id, name: f.row.name, network: f.row.network, by: f.row.actor });
+    res.type('application/octet-stream').sendFile(path.resolve(f.path), { dotfiles: 'deny' });
+  });
   admin.post('/members/:nodeId/remote', wrap(async (req, res) => {
     const b = req.body || {};
     const reason = reasonFrom(b.motivo);
@@ -1141,8 +1284,9 @@ export function createApp(opts = {}) {
     if (!ip) throw new UserError('A máquina não tem IP na rede.', 404);
     if (!node.online) throw new UserError('A máquina está offline: ligue-a (ou use Ligar) e tente de novo.', 409);
     const t = opts.now ? opts.now() : Date.now();
+    const recordingName = recordings.enabled ? recordings.newName() : '';
     let r;
-    try { r = remoteLink(guac, { actor: req.admin.username, ip, name, nowMs: t }); } catch (e) {
+    try { r = remoteLink(guac, { actor: req.admin.username, ip, name, recordingName, nowMs: t }); } catch (e) {
       if (e instanceof RemoteError) throw new UserError(e.message, e.status);
       throw e;
     }
@@ -1150,13 +1294,14 @@ export function createApp(opts = {}) {
     const consent = consents.requiredFor(network)
       ? useConsent(b.consent, { nodeId: req.params.nodeId, kind: 'tela', actor: req.admin.username }) : null;
     accessReasons.record({ actor: req.admin.username, kind: 'tela', nodeId: req.params.nodeId, nodeName: name, network, reason });
+    const recordingId = recordingName ? recordings.record({ name: recordingName, actor: req.admin.username, nodeId: req.params.nodeId, nodeName: name, network, reason }) : null;
     // O Guacamole aceita o mesmo pacote mais de uma vez enquanto ele vale (1 minuto): por isso o painel entrega um link próprio, de
     // uso único e só para quem pediu, que redireciona para o Guacamole.
     for (const [k, v] of remoteLinks) if (v.exp < t) remoteLinks.delete(k);
     const nonce = crypto.randomBytes(18).toString('base64url');
     remoteLinks.set(nonce, { url: r.url, actor: req.admin.username, exp: t + GUAC_LINK_MS });
-    log(req, 'remote_open', { node: req.params.nodeId, name, network, motivo: reason, ...consentLog(consent) });
-    res.json({ url: `/api/admin/remote/${nonce}`, expires: r.expires });
+    log(req, 'remote_open', { node: req.params.nodeId, name, network, motivo: reason, ...consentLog(consent), ...(recordingId ? { gravacao: recordingId } : {}) });
+    res.json({ url: `/api/admin/remote/${nonce}`, expires: r.expires, recorded: !!recordingId });
   }));
   admin.get('/remote/:nonce', (req, res) => {
     const v = remoteLinks.get(String(req.params.nonce));
@@ -1287,12 +1432,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, chat, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, chat, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1324,12 +1469,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       try { reboots.sweep(); } catch (e) { console.error(`Reinícios: ${e.message}`); }
       try { screenshots.sweep(); } catch (e) { console.error(`Prints: ${e.message}`); }
       try { quickActions.sweep(); consents.sweep(); } catch (e) { console.error(`Ações rápidas: ${e.message}`); }
+      publicIps.sweep().catch((e) => console.error(`Troca de internet: ${e.message}`));
       try { chat.sweep(); } catch (e) { console.error(`Conversas: ${e.message}`); }
       return sweepSchedule().catch((e) => console.error(`Horário de acesso: ${e.message}`))
         .finally(() => sweepExit().catch((e) => console.error(`Saída para a internet: ${e.message}`)));
     });
     setTimeout(sweep, first(15e3)).unref();
     setInterval(sweep, 60e3).unref();
+    if (recordings.enabled) {
+      console.log(`Gravação da tela pelo navegador ligada (guarda ${recordings.days} dias).`);
+      const recSweep = guarded('Gravações', () => recordings.sweep());
+      setTimeout(recSweep, first(120e3)).unref();
+      setInterval(recSweep, 3600e3).unref();
+    }
     if (alerts.enabled) monitor.start(60000);
     if (alerts.enabled && weekly.schedule) {
       console.log(`Resumo semanal ativado: ${weekly.describe()} (horário de Brasília).`);
