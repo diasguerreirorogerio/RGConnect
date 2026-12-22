@@ -438,6 +438,26 @@
       : 'O teste diário está desligado nesta rede (ligue em Configurar). Dá para testar agora mesmo assim.';
     $('#qSpeed').innerHTML = [...r.speed].reverse().map((x) => `<tr><td class="small">${esc(fmtDate(x.at))}</td><td>${esc(num(x.down))}</td><td>${esc(num(x.up))}</td><td class="small">${esc(x.name)}</td></tr>`).join('')
       || '<tr><td colspan="4" class="muted">Nenhum teste no período.</td></tr>';
+    renderInternet(r.internet || { machines: [], changes: [], internets: [] });
+  }
+  // internet da loja: endereço público atual de cada máquina, trocas do período e o nome de cada internet
+  const netName = (key, label) => (label ? `<b>${esc(label)}</b> <span class="muted small">${esc(key)}</span>` : `<code>${esc(key)}</code>`);
+  function renderInternet(it) {
+    $('#qNet').innerHTML = it.machines.map((m) => `<tr><td>${esc(m.name)}</td><td>${netName(m.key, m.label)}</td><td class="small">${esc(fmtDate(m.since))}</td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhuma máquina consultou o painel ainda (precisa de TRUST_PROXY no painel, atrás do Caddy).</td></tr>';
+    $('#qNetChanges').innerHTML = it.changes.map((c) => `<tr><td class="small">${esc(fmtDate(c.at))}</td><td>${esc(c.name)}</td><td>${netName(c.from, c.fromLabel)}</td><td>${netName(c.to, c.toLabel)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">Nenhuma troca de internet no período.</td></tr>';
+    $('#qLabels').innerHTML = it.internets.length ? `<p class="small" style="margin-bottom:4px"><b>Nomes das internets</b></p>${it.internets.map((x, i) => `<div class="row" style="align-items:center;margin-bottom:4px">
+      <code style="flex:1 1 220px">${esc(x.key)}</code>
+      <input data-ilabel="${i}" value="${esc(x.label)}" maxlength="30" placeholder="ex.: Fibra, 4G" style="flex:1 1 140px">
+      <button type="button" class="small secondary" data-isave="${i}" style="flex:0 0 auto">Salvar</button></div>`).join('')}` : '';
+    $('#qLabels').querySelectorAll('[data-isave]').forEach((b) => b.addEventListener('click', async () => {
+      const i = Number(b.dataset.isave);
+      try {
+        await api('PUT', `/api/admin/networks/${current.id}/internet-label`, { key: it.internets[i].key, label: $(`[data-ilabel="${i}"]`).value });
+        loadQuality();
+      } catch (e) { if (!(await handleAuthError(e))) showErr($('#qError'), e); }
+    }));
   }
   $('#btnSpeedNow').addEventListener('click', async () => {
     try {

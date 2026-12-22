@@ -435,6 +435,35 @@ export function openDb(dataDir) {
       network_id  INTEGER NOT NULL,
       PRIMARY KEY (group_id, network_id)
     );
+    -- Troca de internet da loja (veja public-ip.js): a internet atual de cada máquina (IPv4 público ou prefixo /64 do IPv6, visto
+    -- pelo painel na consulta de cada minuto), as trocas e o nome que a equipe deu a cada internet de uma rede ("Fibra", "4G").
+    CREATE TABLE IF NOT EXISTS public_ips (
+      node_id     TEXT PRIMARY KEY,
+      node_name   TEXT NOT NULL DEFAULT '',
+      network     TEXT NOT NULL DEFAULT '',
+      ikey        TEXT NOT NULL,
+      since       TEXT NOT NULL,
+      last_seen   TEXT NOT NULL,
+      cand_key    TEXT NOT NULL DEFAULT '',
+      cand_count  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS public_ip_changes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id    TEXT NOT NULL,
+      node_name  TEXT NOT NULL DEFAULT '',
+      network    TEXT NOT NULL DEFAULT '',
+      old_key    TEXT NOT NULL,
+      new_key    TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      notified   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS public_ip_changes_net ON public_ip_changes (network, at);
+    CREATE TABLE IF NOT EXISTS internet_labels (
+      network  TEXT NOT NULL,
+      ikey     TEXT NOT NULL,
+      label    TEXT NOT NULL,
+      PRIMARY KEY (network, ikey)
+    );
 
     -- Horas de suporte lançadas à mão (telefone, visita, tela pelo navegador), veja support-hours.js. at = meio-dia (Brasília) do dia.
     CREATE TABLE IF NOT EXISTS support_entries (

@@ -588,6 +588,18 @@
         <tbody id="qSpeed"></tbody>
       </table></div>
       <div class="actions"><button type="button" id="btnSpeedNow" class="small secondary staff-only">Testar velocidade agora</button></div>
+      <h3>Internet da loja</h3>
+      <p class="muted small">O endereço público de onde cada máquina fala com o painel (o IPv4, ou o começo do IPv6). Quando ele muda, por exemplo
+        quando a loja cai para o 4G de reserva, sai um aviso (redes com "Avisar"). Dê um nome a cada internet para o aviso ficar mais claro.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Máquina</th><th>Internet agora</th><th>Desde</th></tr></thead>
+        <tbody id="qNet"></tbody>
+      </table></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quando</th><th>Máquina</th><th>Trocou de</th><th>Para</th></tr></thead>
+        <tbody id="qNetChanges"></tbody>
+      </table></div>
+      <div id="qLabels" class="staff-only"></div>
       <div id="qError" class="error hidden"></div>
       <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
     </form>
