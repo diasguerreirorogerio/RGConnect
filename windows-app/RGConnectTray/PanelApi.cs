@@ -154,7 +154,7 @@ namespace RGConnectTray
         public class WakeOrder { public long Id; public List<string> Macs = new List<string>(); }
 
         /// <summary>Resposta da consulta de cada minuto: máquinas para ligar e até quando o suporte pode usar a internet desta.</summary>
-        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; public QuickOrder Action; public int Chat; public int Peripherals; public ScriptOrder Script; }
+        public class AppOrders { public List<WakeOrder> Wake = new List<WakeOrder>(); public DateTime? ExitUntil; public List<SupportMessage> Messages = new List<SupportMessage>(); public List<LanCheckItem> Checks = new List<LanCheckItem>(); public bool SpeedTest; public RebootOrder Reboot; public ScreenshotOrder Screenshot; public ConsentOrder Consent; public QuickOrder Action; public int Chat; public int Peripherals; public ScriptOrder Script; public InstallOrder Install; }
 
         /// <summary>Pergunta ao painel se há alguma máquina desta rede para ligar e se a saída para a internet está liberada.</summary>
         public static AppOrders PollWake(string panelUrl, string ip)
@@ -167,7 +167,7 @@ namespace RGConnectTray
         /// <summary>Lê a resposta da consulta de cada minuto (separado para os testes).</summary>
         public static AppOrders ParseOrders(Dictionary<string, object> d)
         {
-            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d), Action = QuickActions.Parse(d), Chat = RGConnectTray.Chat.Pending(d), Peripherals = RGConnectTray.Peripherals.Mode(d), Script = ScriptRunner.Parse(d) };
+            return new AppOrders { Wake = ParseWake(d), ExitUntil = ExitNode.ParseUntil(d), Messages = HelpDesk.ParseMessages(d), Checks = LanCheck.Parse(d), SpeedTest = Json.Bool(d, "speedTest"), Reboot = RGConnectTray.Reboot.Parse(d), Screenshot = RGConnectTray.Screenshot.Parse(d), Consent = RGConnectTray.Consent.Parse(d), Action = QuickActions.Parse(d), Chat = RGConnectTray.Chat.Pending(d), Peripherals = RGConnectTray.Peripherals.Mode(d), Script = ScriptRunner.Parse(d), Install = Installer.Parse(d) };
         }
 
         /// <summary>
@@ -185,6 +185,19 @@ namespace RGConnectTray
             body["output"] = ScriptRunner.Cut(r.Output);
             body["user"] = user ?? "";
             Call("POST", panelUrl.TrimEnd('/') + "/api/app/script", body);
+        }
+
+        /// <summary>Resultado de uma instalação (app 1.23): situação, código de saída, detalhe e o usuário do Windows.</summary>
+        public static void ReportInstall(string panelUrl, string ip, long id, InstallResult r, string user)
+        {
+            var body = new Dictionary<string, object>();
+            body["ip"] = ip;
+            body["id"] = id;
+            body["status"] = r.Status;
+            if (r.ExitCode.HasValue) body["exitCode"] = r.ExitCode.Value;
+            body["detail"] = r.Detail ?? "";
+            body["user"] = user ?? "";
+            Call("POST", panelUrl.TrimEnd('/') + "/api/app/install", body);
         }
 
         /// <summary>Periféricos ligados agora (impressoras, portas COM, USB), app 1.21. Quem chama ignora os erros.</summary>

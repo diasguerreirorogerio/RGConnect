@@ -41,6 +41,7 @@
     show($('#btnHelp'), false);
     show($('#btnChats'), false);
     show($('#btnScripts'), false);
+    show($('#btnInstall'), false);
     show($('#btnMy2fa'), false);
     show($('#btnUsers'), false);
     show($('#btnMsgAll'), false);
@@ -118,6 +119,7 @@
     loadHelpCount();
     show($('#btnChats'), me.role !== 'cliente');
     show($('#btnScripts'), me.role !== 'cliente');
+    show($('#btnInstall'), me.role !== 'cliente');
     loadChatCount();
     show($('#btnUsers'), me.role === 'admin');
     show($('#btnMsgAll'), me.role === 'admin');
@@ -919,6 +921,7 @@
           ${m.online ? `<button class="small secondary staff-only" data-msg="${esc(m.id)}" data-name="${esc(m.name)}" title="Aviso que aparece na tela desta máquina (app RGConnect 1.9 ou mais novo)">Mensagem</button>` : ''}
           <button class="small secondary staff-only" data-events="${esc(m.id)}" data-name="${esc(m.name)}" title="Programas que travaram, desligamentos inesperados, tela azul e erros de disco do log de eventos do Windows (app 1.20+)">Erros</button>
           ${m.online ? `<button class="small secondary staff-only" data-script="${esc(m.id)}" title="Rodar um script aprovado pelo administrador nesta máquina (app 1.22+)">Script</button>` : ''}
+          <button class="small secondary staff-only" data-install="${esc(m.id)}" title="Instalar nesta máquina um programa cadastrado pelo administrador (app 1.23+)">Instalar</button>
           <button class="small secondary staff-only" data-periph="${esc(m.id)}" data-name="${esc(m.name)}" title="Impressoras, portas COM (pinpad, balança) e aparelhos USB ligados; marque o que vigiar (app 1.21+)">Periféricos</button>
           <button class="small secondary staff-only" data-note="${esc(m.id)}" data-name="${esc(m.name)}" title="Anotação da equipe sobre esta máquina (aparece na busca)">${m.note ? 'Editar anotação' : 'Anotação'}</button>
           ${m.inventory ? `<button class="small secondary staff-only" data-inventory="${esc(m.id)}" data-name="${esc(m.name)}" title="Sistema, memória, discos e programas instalados (informado pelo app)">Inventário</button>` : ''}
@@ -1054,6 +1057,131 @@
       showErr($('#scError'), r.skipped.length ? new Error(`Ficaram de fora: ${r.skipped.map((x) => `${x.name || x.nodeId} (${x.reason})`).join(', ')}`) : null);
       loadRuns();
     } catch (e) { if (!(await handleAuthError(e))) showErr($('#scError'), e); }
+  });
+
+  // ---------- instalar programas ----------
+  let inList = [];
+  let inTimer = null;
+  const inPicked = new Map();  // id da máquina -> "máquina (loja)"; continua marcado ao trocar de rede (administrador manda para várias lojas)
+  const fmtMB = (b) => `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB`;
+  async function loadInstallers() {
+    try { inList = await api('GET', '/api/admin/installers'); } catch (e) { if (!(await handleAuthError(e))) showErr($('#inError'), e); return; }
+    $('#inRows').innerHTML = inList.map((x) => `<tr><td><b>${esc(x.name)}</b><br><span class="small muted">parâmetros: <code>${esc(x.args || '(nenhum)')}</code></span></td>
+      <td class="small">${esc(x.fileName)} · ${esc(fmtMB(x.bytes))}<br><code title="SHA-256 conferido pelo app antes de instalar">${esc(x.sha256.slice(0, 16))}…</code> · ${esc(x.uploadedBy)}, ${esc(fmtAgo(x.uploadedAt))}</td>
+      <td><div class="actions" style="margin:0"><button type="button" class="small secondary admin-only" data-inargs="${x.id}">Parâmetros</button>
+        <button type="button" class="small danger admin-only" data-indel="${x.id}">Apagar</button></div></td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">Nenhum instalador ainda. O administrador cadastra abaixo.</td></tr>';
+    const was = $('#inRunInst').value;
+    $('#inRunInst').innerHTML = inList.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    if (inList.some((x) => String(x.id) === was)) $('#inRunInst').value = was;
+  }
+  function inPickedText() {
+    $('#inPicked').textContent = inPicked.size ? `${inPicked.size} máquina${inPicked.size === 1 ? '' : 's'} marcada${inPicked.size === 1 ? '' : 's'}: ${[...inPicked.values()].join(', ')}` : '';
+  }
+  async function loadInstallNodes() {
+    const nid = Number($('#inRunNet').value);
+    if (!nid) { $('#inRunNodes').innerHTML = ''; return; }
+    let list;
+    try { list = await api('GET', `/api/admin/networks/${nid}/members`); } catch { list = []; }
+    const net = networks.find((n) => n.id === nid);
+    $('#inRunNodes').innerHTML = list.map((m) => `<label class="check" title="${m.online ? 'online agora' : 'offline: o pedido espera 1 hora a máquina ligar'}"><input type="checkbox" value="${esc(m.id)}"
+      data-label="${esc(`${m.name} (${net ? net.displayName : ''})`)}" ${inPicked.has(String(m.id)) ? 'checked' : ''}> <span class="dot ${m.online ? 'on' : ''}"></span>${esc(m.name)}</label>`).join('')
+      || '<span class="muted small">Nenhuma máquina nesta rede.</span>';
+    inPickedText();
+  }
+  async function loadInstallRuns() {
+    let r;
+    try { r = await api('GET', '/api/admin/install-runs?limit=50'); } catch { return; }
+    $('#inRuns').innerHTML = r.map((x) => `<tr><td class="small">${esc(fmtDate(x.createdAt))}</td><td>${esc(x.installer)}</td>
+      <td>${esc(x.name)}<br><span class="muted small">${esc(x.network)}</span></td><td class="small">${esc(x.by)}</td>
+      <td class="small"><span class="badge ${['feito', 'reiniciar', 'pendente', 'entregue'].includes(x.status) ? '' : 'warn'}">${esc(x.statusText)}</span>${x.exitCode !== null && x.exitCode !== undefined ? ` código ${esc(x.exitCode)}` : ''}
+        ${x.detail ? `<br><span class="muted">${esc(x.detail)}</span>` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="muted">Nenhuma instalação ainda.</td></tr>';
+  }
+  async function openInstall(nodeId) {
+    showErr($('#inError'), null);
+    inPicked.clear();
+    $('#inProgress').textContent = '';
+    $('#dlgInstall').showModal();
+    $('#inRunNet').innerHTML = networks.filter((n) => !n.isSupport).map((n) => `<option value="${n.id}">${esc(n.displayName)}</option>`).join('');
+    if (nodeId && current) {
+      $('#inRunNet').value = String(current.id);
+      const m = (lastMembers || []).find((x) => String(x.id) === String(nodeId));
+      if (m) inPicked.set(String(m.id), `${m.name} (${current.displayName})`);
+    }
+    await loadInstallers();
+    await loadInstallNodes();
+    loadInstallRuns();
+    clearInterval(inTimer);
+    inTimer = setInterval(() => { if (document.visibilityState === 'visible') loadInstallRuns(); }, 10000);
+  }
+  $('#dlgInstall').addEventListener('close', () => { clearInterval(inTimer); inTimer = null; });
+  $('#btnInstall').addEventListener('click', () => openInstall(null));
+  $('#inRunNet').addEventListener('change', () => {
+    // técnico manda para uma loja por vez: trocar de rede desmarca as outras
+    if (me.role !== 'admin') inPicked.clear();
+    loadInstallNodes();
+  });
+  $('#inRunNodes').addEventListener('change', (ev) => {
+    const i = ev.target.closest('input[type=checkbox]');
+    if (!i) return;
+    if (i.checked) inPicked.set(i.value, i.dataset.label); else inPicked.delete(i.value);
+    inPickedText();
+  });
+  $('#inUpload').addEventListener('click', async () => {
+    const f = $('#inFile').files[0];
+    const name = $('#inName').value.trim();
+    if (!f || !name) { showErr($('#inError'), new Error('Dê um nome e escolha o arquivo.')); return; }
+    if (f.size > 300 * 1048576) { showErr($('#inError'), new Error('O arquivo passa de 300 MB.')); return; }
+    const q = new URLSearchParams({ name, file: f.name, args: $('#inArgs').value });
+    $('#inUpload').disabled = true;
+    $('#inProgress').textContent = `Enviando ${fmtMB(f.size)}...`;
+    try {
+      const res = await fetch(`/api/admin/installers?${q}`, {
+        method: 'POST', body: f, credentials: 'same-origin', headers: { 'X-RGConnect': '1', 'Content-Type': 'application/octet-stream' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { const e = new Error(data.error || `Erro ${res.status}`); e.status = res.status; throw e; }
+      $('#inName').value = ''; $('#inArgs').value = ''; $('#inFile').value = '';
+      $('#inProgress').textContent = `Cadastrado: ${data.name}.`;
+      showErr($('#inError'), null);
+      loadInstallers();
+    } catch (e) {
+      $('#inProgress').textContent = '';
+      if (!(await handleAuthError(e))) showErr($('#inError'), e);
+    } finally { $('#inUpload').disabled = false; }
+  });
+  $('#inRows').addEventListener('click', async (ev) => {
+    const ar = ev.target.closest('[data-inargs]');
+    const dl = ev.target.closest('[data-indel]');
+    try {
+      if (ar) {
+        const x = inList.find((y) => String(y.id) === ar.dataset.inargs);
+        const v = prompt(`Parâmetros da instalação silenciosa de "${x.name}":`, x.args);
+        if (v === null) return;
+        await api('PUT', `/api/admin/installers/${x.id}`, { args: v });
+        loadInstallers();
+      } else if (dl) {
+        const x = inList.find((y) => String(y.id) === dl.dataset.indel);
+        if (!confirm(`Apagar o instalador "${x.name}"? O arquivo sai do VPS e as instalações que ainda não começaram não acontecem mais.`)) return;
+        await api('DELETE', `/api/admin/installers/${x.id}`);
+        loadInstallers();
+        loadInstallRuns();
+      }
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#inError'), e); }
+  });
+  $('#inRun').addEventListener('click', async () => {
+    const nodes = [...inPicked.keys()];
+    const x = inList.find((y) => String(y.id) === $('#inRunInst').value);
+    if (!x || !nodes.length) { showErr($('#inError'), new Error('Escolha o instalador e pelo menos uma máquina.')); return; }
+    if (!confirm(`Instalar "${x.name}" em ${nodes.length} máquina${nodes.length === 1 ? '' : 's'}? Em cada uma, alguém na loja precisa aceitar o aviso do Windows.`)) return;
+    try {
+      const r = await api('POST', `/api/admin/installers/${x.id}/install`, { nodes });
+      showErr($('#inError'), r.skipped.length ? new Error(`Ficaram de fora: ${r.skipped.map((y) => `${y.name || y.nodeId} (${y.reason})`).join(', ')}`) : null);
+      inPicked.clear();
+      loadInstallNodes();
+      loadInstallRuns();
+    } catch (e) { if (!(await handleAuthError(e))) showErr($('#inError'), e); }
   });
 
   // ---------- periféricos do caixa ----------
@@ -1388,6 +1516,8 @@
     if (pfb) { openPeriph(pfb.dataset.periph, pfb.dataset.name); return; }
     const scb = ev.target.closest('[data-script]');
     if (scb) { openScripts(scb.dataset.script); return; }
+    const inb = ev.target.closest('[data-install]');
+    if (inb) { openInstall(inb.dataset.install); return; }
     const sh = ev.target.closest('[data-shot]');
     const qa = ev.target.closest('[data-qa]');
     const rb = ev.target.closest('[data-reboot]');

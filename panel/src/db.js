@@ -583,6 +583,41 @@ export function openDb(dataDir) {
       win_user        TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS script_runs_ip ON script_runs (ip, status);
+
+    -- Instaladores cadastrados pelo administrador e cada pedido de instalação (veja installers.js). O arquivo fica em
+    -- DATA_DIR/instaladores (fora do backup do VPS).
+    CREATE TABLE IF NOT EXISTS installers (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      name           TEXT NOT NULL,
+      file           TEXT NOT NULL,
+      original_name  TEXT NOT NULL DEFAULT '',
+      kind           TEXT NOT NULL,
+      args           TEXT NOT NULL DEFAULT '',
+      size           INTEGER NOT NULL DEFAULT 0,
+      sha256         TEXT NOT NULL,
+      uploaded_by    TEXT NOT NULL DEFAULT '',
+      uploaded_at    TEXT NOT NULL,
+      deleted        INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS install_runs (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      installer_id    INTEGER NOT NULL,
+      installer_name  TEXT NOT NULL DEFAULT '',
+      node_id         TEXT NOT NULL,
+      node_name       TEXT NOT NULL DEFAULT '',
+      network         TEXT NOT NULL DEFAULT '',
+      ip              TEXT NOT NULL DEFAULT '',
+      requested_by    TEXT NOT NULL DEFAULT '',
+      created_at      TEXT NOT NULL,
+      delivered_at    TEXT,
+      finished_at     TEXT,
+      status          TEXT NOT NULL,
+      token_hash      TEXT NOT NULL DEFAULT '',
+      exit_code       INTEGER,
+      detail          TEXT NOT NULL DEFAULT '',
+      win_user        TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS install_runs_ip ON install_runs (ip, status);
   `);
   const pdvCols = db.prepare('PRAGMA table_info(networks)').all().map((c) => c.name);
   if (!pdvCols.includes('pdv_programs')) {

@@ -585,6 +585,54 @@ static class StatusTest
             Check(sc_vazio != null && sc_vazio.Problem != null, "script sc_vazio não roda");
         }
 
+        // ---------- instalar programas (app 1.23) ----------
+        {
+            var in_sha = new string('a', 64);
+            Func<string, string> in_pedido = (extra) => "{\"install\":{\"id\":9,\"name\":\"Leitor PDF\",\"kind\":\"msi\",\"args\":\"ALLUSERS=1\",\"fileName\":\"leitor.msi\",\"bytes\":5000,\"sha256\":\"" + in_sha.ToUpperInvariant() + "\",\"url\":\"https://vpn.loja.com/api/app/installer/9?t=abc\",\"by\":\"tec\",\"timeoutSec\":1800" + extra + "}}";
+            var in_o = Installer.Parse(Json.Parse(in_pedido("")));
+            Check(in_o != null && in_o.Id == 9 && in_o.Kind == "msi" && in_o.Args == "ALLUSERS=1" && in_o.Bytes == 5000 && in_o.Sha256 == in_sha && in_o.Problem == null && in_o.TimeoutSec == 1800 && in_o.By == "tec", "pedido de instalação lido");
+            Check(PanelApi.ParseOrders(Json.Parse("{\"ok\":true," + in_pedido("").Substring(1))).Install.Id == 9, "a consulta de cada minuto traz a instalação");
+            Check(Installer.Parse(Json.Parse("{\"install\":null}")) == null && Installer.Parse(Json.Parse("{}")) == null && Installer.Parse(Json.Parse("{\"install\":{\"id\":0}}")) == null, "sem pedido de instalação");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("\"msi\"", "\"ps1\""))).Problem != null, "tipo desconhecido não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", "/S & calc"))).Problem != null, "parâmetro com & não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", "/S | x"))).Problem != null, "parâmetro com | não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace(in_sha.ToUpperInvariant(), "123"))).Problem != null, "sem SHA-256 não instala");
+            Check(Installer.Parse(Json.Parse(in_pedido("").Replace("\"bytes\":5000", "\"bytes\":400000000"))).Problem != null, "maior que 300 MB não instala");
+            var in_semProb = Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", "/S & calc")));
+            Check(Installer.Run(in_semProb, "https://vpn.loja.com").Status == "falhou", "pedido com problema: falhou sem baixar");
+
+            Check(Installer.UrlFromPanel("https://vpn.loja.com/api/app/installer/9?t=x", "https://vpn.loja.com/"), "link do próprio painel");
+            Check(Installer.UrlFromPanel("https://vpn.loja.com/rg/api/app/installer/9?t=x", "https://vpn.loja.com/rg"), "painel numa subpasta");
+            Check(!Installer.UrlFromPanel("https://outro.com/api/app/installer/9?t=x", "https://vpn.loja.com"), "outro servidor não");
+            Check(!Installer.UrlFromPanel("http://vpn.loja.com/api/app/installer/9?t=x", "https://vpn.loja.com"), "sem https quando o painel é https não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com:8443/api/app/installer/9", "https://vpn.loja.com"), "outra porta não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com.mal.io/api/app/installer/9", "https://vpn.loja.com"), "domínio parecido não");
+            Check(!Installer.UrlFromPanel("https://a@vpn.loja.com/api/app/installer/9", "https://vpn.loja.com"), "com usuário no link não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com/download/RGConnect.exe", "https://vpn.loja.com"), "outro caminho não");
+            Check(!Installer.UrlFromPanel("https://vpn.loja.com/api/app/installer/../../download/x.exe", "https://vpn.loja.com"), "caminho com .. não");
+            Check(Installer.Run(Installer.Parse(Json.Parse(in_pedido(""))), "https://outro.com").Detail.Contains("não é do painel"), "link de fora: nem baixa");
+
+            var in_msi = Installer.Command(in_o, "C:\\Temp\\RGConnect\\i.msi");
+            Check(in_msi.Key.EndsWith("msiexec.exe") && in_msi.Value == "/i \"C:\\Temp\\RGConnect\\i.msi\" /qn /norestart ALLUSERS=1", "msi pelo msiexec, silencioso e sem reiniciar: " + in_msi.Value);
+            var in_exeO = Installer.Parse(Json.Parse(in_pedido("").Replace("\"msi\"", "\"exe\"").Replace("ALLUSERS=1", "/S")));
+            var in_exe = Installer.Command(in_exeO, "C:\\Temp\\i.exe");
+            Check(in_exe.Key == "C:\\Temp\\i.exe" && in_exe.Value == "/S", "exe com os parâmetros cadastrados");
+            Check(Installer.Command(Installer.Parse(Json.Parse(in_pedido("").Replace("ALLUSERS=1", ""))), "x.msi").Value == "/i \"x.msi\" /qn /norestart", "msi sem parâmetros a mais");
+
+            Check(Installer.FromExitCode(0).Status == "feito" && Installer.FromExitCode(3010).Status == "reiniciar" && Installer.FromExitCode(1641).Status == "reiniciar", "códigos de sucesso");
+            Check(Installer.FromExitCode(1603).Status == "falhou" && Installer.FromExitCode(1618).Detail.Contains("outra instalação") && Installer.FromExitCode(77).Detail.Contains("77"), "códigos de erro");
+
+            var in_dados = new byte[200000];
+            new Random(3).NextBytes(in_dados);
+            string in_hash;
+            using (var h = System.Security.Cryptography.SHA256.Create()) in_hash = string.Concat(h.ComputeHash(in_dados).Select(b => b.ToString("x2")));
+            using (var dst = new System.IO.MemoryStream())
+                Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados), dst, in_dados.Length, in_hash) == null && dst.ToArray().SequenceEqual(in_dados), "download conferido pelo SHA-256");
+            Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados), new System.IO.MemoryStream(), in_dados.Length, new string('0', 64)).Contains("SHA-256"), "SHA-256 diferente: não instala");
+            Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados), new System.IO.MemoryStream(), in_dados.Length - 1, in_hash).Contains("maior"), "maior que o cadastrado: para");
+            Check(Installer.CopyChecked(new System.IO.MemoryStream(in_dados, 0, 1000), new System.IO.MemoryStream(), in_dados.Length, in_hash).Contains("incompleto"), "download incompleto: não instala");
+        }
+
         // ---------- vigiar aparelhos da rede local ----------
         {
             var itens = LanCheck.Parse(Json.Parse("{\"checks\":[{\"id\":1,\"ip\":\"192.168.0.50\",\"port\":9100},{\"id\":2,\"ip\":\"8.8.8.8\",\"port\":53},"

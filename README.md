@@ -703,6 +703,18 @@ autorização da loja, aparece antes na máquina "O suporte quer rodar ... Permi
 saída (até 64 KB) e o código de saída ficam guardados 90 dias. Administrador e técnico rodam numa máquina (botão **Script** da máquina);
 em várias de uma vez, só o administrador. Se o script mudar antes de a máquina buscar o pedido, ele não roda. Contas cliente não veem.
 
+### Instalar programas (app 1.23)
+
+O botão **Instalar** (no topo, ou na máquina) abre os instaladores cadastrados. Só o administrador cadastra: envia o arquivo `.msi` ou
+`.exe` (até 300 MB) e informa os parâmetros da instalação silenciosa (para `.msi` o app já usa `msiexec /i arquivo /qn /norestart`;
+para `.exe`, os parâmetros do fabricante, como `/S`). O painel confere pelo começo do arquivo que ele é mesmo um `.msi` ou `.exe`,
+calcula o SHA-256 e guarda em `data/panel/instaladores` no VPS (fora do backup: guarde a origem). Administrador e técnico mandam
+instalar em máquinas de uma loja; para várias lojas de uma vez, só o administrador. Na máquina, o app pergunta "O suporte quer instalar
+... Permitir?" (5 minutos), baixa o arquivo **só do próprio painel**, por um link que vale para aquele pedido (45 minutos), confere o
+tamanho e o SHA-256 e instala com o aviso de administrador do Windows (UAC), que alguém na loja aceita. Uma instalação por vez por
+máquina; o pedido espera até 1 hora a máquina ligar. O resultado (instalado, pede para reiniciar, falhou com o código, a loja negou)
+aparece em **Instalações**. Apagar um instalador tira o arquivo do VPS e cancela o que ainda não começou. Contas cliente não veem.
+
 ### Vigiar aparelhos da rede local
 
 No topo de cada rede, o cartão **Aparelhos da rede local** mostra a impressora fiscal, o servidor do ERP, as câmeras ou o que mais
