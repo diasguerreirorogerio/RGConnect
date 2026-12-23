@@ -46,6 +46,7 @@
         <button class="secondary small menu-toggle" aria-haspopup="true" aria-expanded="false" title="Administração"><span class="lbl-wide">Administração</span><span class="lbl-narrow">Admin</span> ▾</button>
         <div class="menu-panel" hidden>
           <button id="btnUsers" class="secondary small hidden admin-only">Usuários</button>
+          <button id="btnHealth" class="secondary small hidden admin-only" title="Backup, monitoramento, disco, Headscale, certificados e versões do servidor">Saúde do servidor</button>
           <button id="btnMap" class="secondary small hidden admin-only" title="Quem alcança quem entre as redes">Mapa de acesso</button>
           <button id="btnTestNotify" class="secondary small hidden admin-only" title="Enviar mensagem de teste pelo Telegram e pelo WhatsApp">Testar aviso</button>
         </div>
@@ -1046,6 +1047,16 @@
     <p class="small muted">As máquinas ligadas passam a <b>aparecer</b> umas para as outras (nome e IP), mesmo quando só um lado pode iniciar a conexão: é como o Tailscale funciona.
       Para esconder uma máquina (a VPS, por exemplo), faça a ligação só com as máquinas que precisam falar com a outra rede.</p>
     <div class="actions"><button type="button" class="secondary" data-close>Fechar</button></div>
+  </dialog>
+
+  <dialog id="dlgHealth" style="max-width:760px">
+    <h2>Saúde do servidor</h2>
+    <p class="small muted">O que o painel consegue ver de dentro do servidor. Backup e monitoramento chegam pelos scripts do VPS
+      (<code>backup.sh</code> e <code>heartbeat.sh</code>): se eles não rodam, aparece aqui.</p>
+    <div class="table-wrap"><table><thead><tr><th>Item</th><th>Situação</th></tr></thead><tbody id="healthRows"></tbody></table></div>
+    <p id="healthWhen" class="small muted"></p>
+    <p id="healthError" class="error hidden"></p>
+    <div class="actions"><button type="button" class="secondary" id="healthReload">Conferir de novo</button><button type="button" class="secondary" data-close>Fechar</button></div>
   </dialog>
 
   <dialog id="dlgRecovery">

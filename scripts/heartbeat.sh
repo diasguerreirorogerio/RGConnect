@@ -12,6 +12,7 @@
 #   HEARTBEAT_CHECK_PUBLIC=1               0 desliga a conferência pelo endereço público (ex.: VPS que não alcança o próprio IP)
 #   HEARTBEAT_DISK_MAX_PERCENT=90          falha se o disco passar desse uso
 # Agendamento (a cada 5 minutos):  */5 * * * * root /opt/rgconnect/scripts/heartbeat.sh
+# O resultado também vai para data/panel/heartbeat-status.json (tela "Saúde do servidor" do painel).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=scripts/lib-ping.sh
@@ -40,6 +41,21 @@ use="$(df --output=pcent . 2>/dev/null | tail -n1 | tr -dc '0-9')"
 max="${HEARTBEAT_DISK_MAX_PERCENT:-90}"
 if [[ -n "$use" && "$use" -gt "$max" ]]; then problems+=("disco com ${use}% de uso (limite ${max}%)"); say "FAIL disco com ${use}% de uso"
 else say "ok   disco com ${use:-?}% de uso"; fi
+
+# Conta ao painel como foi (ele não enxerga o cron do VPS): a tela "Saúde do servidor" mostra a última conferência.
+# Sem segredo nenhum no arquivo (nem o endereço do aviso); uma falha aqui não atrapalha o heartbeat.
+grava_estado() {
+  local tmp lista="" p esc
+  [[ -d data/panel ]] || return 0
+  for p in "${problems[@]}"; do
+    esc="${p//\\/\\\\}"; esc="${esc//\"/\\\"}"; esc="$(printf '%s' "$esc" | tr -d '\000-\037')"
+    lista+="${lista:+,}\"${esc}\""
+  done
+  tmp="$(mktemp data/panel/.heartbeat-status.XXXXXX)" || return 0
+  printf '{"em":%s,"ok":%s,"problemas":[%s]}\n' "$(date +%s)" "$([[ ${#problems[@]} -eq 0 ]] && echo true || echo false)" "$lista" > "$tmp" \
+    && chmod 644 "$tmp" && mv -f "$tmp" data/panel/heartbeat-status.json || rm -f "$tmp"
+}
+grava_estado || true
 
 if [[ ${#problems[@]} -eq 0 ]]; then
   ping_url "$HEARTBEAT_URL" || exit 1

@@ -1025,6 +1025,23 @@ No serviço, crie **dois checks** e copie o endereço de aviso (ping) de cada um
 - O endereço de aviso costuma carregar um token: os scripts nunca o mostram na saída nem nos erros. Trate-o como senha.
 - Se o VPS não alcança o próprio endereço público (alguns provedores bloqueiam), ponha `HEARTBEAT_CHECK_PUBLIC=0` no `.env`.
 
+### Saúde do servidor no painel
+
+**Administração > Saúde do servidor** (só administradores) mostra, sem ninguém entrar no VPS:
+
+- **Headscale:** no ar e a versão.
+- **Backup:** quando foi o último e se a cópia externa saiu. Fica vermelho se o backup diário parou (mais de 30 horas) ou se o envio
+  externo falhou, e amarelo sem cópia fora do VPS.
+- **Monitoramento:** a última conferência do `heartbeat.sh` e o que falhou. Fica vermelho se ele parou de rodar (mais de 20 minutos).
+- **Disco:** uso da pasta de dados (amarelo a partir de 80%, vermelho a partir de 90%).
+- **Certificados** dos endereços HTTPS do painel e do servidor de controle: vermelho com menos de 7 dias ou se o navegador não confia,
+  amarelo com menos de 20. Se o VPS não alcança o próprio endereço, aparece "não deu para conferir daqui", sem alarme.
+- **Banco do painel** e **versões** (painel, Node e o app Windows publicado).
+
+O painel não enxerga o cron do VPS: o backup e o monitoramento chegam pelos arquivos `backup-status.json` e `heartbeat-status.json`
+que o `backup.sh` e o `heartbeat.sh` gravam em `data/panel/` (sem segredo nenhum). Quando algo está vermelho, o menu **Administração**
+fica vermelho assim que o administrador entra.
+
 ### Trocar a versão do Headscale
 
 Edite `HEADSCALE_VERSION` no `.env`, leia as [notas de versão](https://github.com/juanfont/headscale/releases)

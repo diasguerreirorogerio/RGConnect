@@ -90,6 +90,19 @@ reset_log; setenv HEARTBEAT_DISK_MAX_PERCENT -1; ./scripts/heartbeat.sh >/dev/nu
 setenv HEARTBEAT_DISK_MAX_PERCENT 100
 check "$([[ $rc -eq 1 && "$(pings "$PING")" == "0" ]] && echo 0 || echo 1)" "disco acima do limite: não avisa"
 
+# o resultado vai para o painel (tela "Saúde do servidor"): JSON válido, sem o endereço do aviso
+check "$([[ -e data/panel/heartbeat-status.json ]] && echo 1 || echo 0)" "sem a pasta do painel: não cria nada"
+mkdir -p data/panel
+./scripts/heartbeat.sh >/dev/null 2>&1
+st="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["ok"], len(d["problemas"]), d["em"] > 0)' data/panel/heartbeat-status.json 2>&1)"
+check "$([[ "$st" == "True 0 True" ]] && echo 0 || echo 1)" "grava para o painel: tudo certo ($st)"
+FAKE_PANEL='tru"e \ starting' ./scripts/heartbeat.sh >/dev/null 2>&1
+st="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["ok"], d["problemas"][0])' data/panel/heartbeat-status.json 2>&1)"
+check "$([[ "$st" == 'False rgconnect-panel: tru"e \ starting' ]] && echo 0 || echo 1)" "grava a falha com aspas e barra num JSON válido ($st)"
+check "$(grep -q 'segredo-do-ping' data/panel/heartbeat-status.json && echo 1 || echo 0)" "o arquivo do painel não tem o endereço do aviso"
+check "$(compgen -G "data/panel/.heartbeat-status.*" >/dev/null && echo 1 || echo 0)" "não deixa arquivo temporário"
+rm -rf data/panel
+
 setenv HEARTBEAT_FAIL_URL "$FAILPING"
 reset_log; FAKE_PANEL="ausente" ./scripts/heartbeat.sh >/dev/null 2>&1
 check "$([[ "$(pings "$FAILPING")" == "1" && "$(pings "$PING")" == "0" ]] && echo 0 || echo 1)" "com HEARTBEAT_FAIL_URL: avisa a falha"

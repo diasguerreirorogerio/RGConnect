@@ -222,3 +222,8 @@ header.top { position: relative; }
 /* rótulos mais curtos no celular, para o cabeçalho caber em duas linhas */
 .lbl-narrow { display: none; }
 @media (max-width: 420px) { .lbl-wide { display: none; } .lbl-narrow { display: inline; } }
+
+/* menu do cabeçalho com algo para resolver (ex.: saúde do servidor) */
+.menu-toggle.alert { border-color: var(--danger); color: var(--danger); }
+/* saúde do servidor: no celular a célula vira um bloco só (selo, valor e explicação), alinhado à esquerda */
+.health-cell { text-align: left; flex: 1; min-width: 0; }

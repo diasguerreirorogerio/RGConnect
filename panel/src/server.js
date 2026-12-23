@@ -38,6 +38,7 @@ import { createConsents, ConsentError, CONSENT_KINDS } from './consents.js';
 import { createQuickActions, QuickError } from './quick-actions.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
+import { createServerHealth } from './server-health.js';
 import { createNotes } from './notes.js';
 import { createGroups, GroupError } from './groups.js';
 import { createSupportHours, supportHoursCsv, HoursError } from './support-hours.js';
@@ -141,6 +142,10 @@ export function createApp(opts = {}) {
   const screenshots = createScreenshots({ db, hs, now: opts.now });
   const consents = createConsents({ db, hs, now: opts.now });
   const quickActions = createQuickActions({ db, hs, now: opts.now });
+  const serverHealth = createServerHealth({
+    dataDir: opts.dataDir || env.DATA_DIR || './data', hs, env, now: opts.now, certProbe: opts.certProbe,
+    appVersion: () => { try { return fs.readFileSync(path.join(ROOT, 'clients', 'windows', 'RGConnect.version'), 'utf8').trim(); } catch { return ''; } },
+  });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -835,6 +840,7 @@ export function createApp(opts = {}) {
 
   // ligações entre redes (quem inicia conexões para quem)
   admin.get('/access-map', adminOnly, wrap(async (req, res) => res.json(await svc.accessMap())));
+  admin.get('/server-health', adminOnly, wrap(async (req, res) => res.json(await serverHealth.collect())));
   admin.get('/links', adminOnly, wrap(async (req, res) => res.json(await svc.listLinks())));
   admin.post('/links', adminOnly, wrap(async (req, res) => {
     const r = await svc.createLinks(req.body || {}, req.admin.username);

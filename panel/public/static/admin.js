@@ -56,6 +56,7 @@
     show($('#btnLogout'), false);
     show($('#btnAudit'), false);
     show($('#btnMap'), false);
+    show($('#btnHealth'), false);
     show($('#btnTestNotify'), false);
     show($('#btnNotices'), false);
     show($('#loginView'), true);
@@ -165,6 +166,8 @@
     show($('#btnLogout'), true);
     show($('#btnAudit'), me.role === 'admin');
     show($('#btnMap'), me.role === 'admin');
+    show($('#btnHealth'), me.role === 'admin');
+    if (me.role === 'admin') loadHealth(false);
     await loadRemoteStatus();
     await loadGroups();
     await loadNetworks();
@@ -2553,6 +2556,37 @@
     $('#mapHead').innerHTML = `<th>Inicia conexões ↓ / para →</th>${nets.map((n) => `<th>${esc(n.displayName)}</th>`).join('')}`;
     $('#mapBody').innerHTML = nets.map((a) => `<tr><td><b>${esc(a.displayName)}</b>${a.isSupport ? ' <span class="badge support">suporte</span>' : ''}<br><span class="muted small">${a.machineCount} máquina(s)</span></td>${nets.map((b) => cell(a, b)).join('')}</tr>`).join('');
   }
+  // ---------- saúde do servidor ----------
+  // Ao entrar, o administrador já vê ⚠ no menu Administração se algo pede atenção (sem abrir a tela).
+  const HEALTH_LABEL = { ok: 'ok', warn: 'atenção', bad: 'resolver', info: '' };
+  async function loadHealth(draw = true) {
+    let r;
+    try { r = await api('GET', '/api/admin/server-health'); } catch (e) {
+      if (draw && !(await handleAuthError(e))) showErr($('#healthError'), e);
+      return;
+    }
+    const alert = r.worst === 'bad' ? ' ⚠' : r.worst === 'warn' ? ' •' : '';
+    $('#btnHealth').textContent = `Saúde do servidor${alert}`;
+    const tog = $('#btnHealth').closest('.menu').querySelector('.menu-toggle');
+    tog.classList.toggle('alert', r.worst === 'bad');
+    tog.title = r.worst === 'bad' ? 'Administração: a saúde do servidor pede atenção' : 'Administração';
+    if (!draw) return;
+    showErr($('#healthError'), null);
+    $('#healthRows').innerHTML = r.items.map((i) => `<tr>
+        <td><b>${esc(i.label)}</b></td>
+        <td data-label=""><div class="health-cell">${HEALTH_LABEL[i.level] ? `<span class="badge ${i.level === 'warn' ? 'warn' : i.level}">${esc(HEALTH_LABEL[i.level])}</span> ` : ''}${esc(i.value)}
+          ${i.detail ? `<div class="small muted">${esc(i.detail)}</div>` : ''}</div></td>
+      </tr>`).join('');
+    $('#healthWhen').textContent = `Conferido ${fmtDate(r.checkedAt)}.`;
+  }
+  $('#btnHealth').addEventListener('click', () => {
+    $('#healthRows').innerHTML = '<tr><td colspan="2" class="muted">Conferindo...</td></tr>';
+    $('#healthWhen').textContent = '';
+    $('#dlgHealth').showModal();
+    loadHealth();
+  });
+  $('#healthReload').addEventListener('click', () => loadHealth());
+
   $('#btnMap').addEventListener('click', async () => {
     $('#mapSentences').innerHTML = '<li class="muted">Carregando...</li>';
     $('#mapBody').innerHTML = '';
