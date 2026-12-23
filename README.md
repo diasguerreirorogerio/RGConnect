@@ -111,7 +111,7 @@ sudo docker compose up -d panel
 
 Cadastre o segredo no Google Authenticator, Microsoft Authenticator ou similar. A partir daí o login pede o código.
 
-**Depois de ativar o 2FA, gere os códigos de recuperação** (botão **Códigos de recuperação** no topo do painel): são 10 códigos de uso único para entrar se você perder
+**Depois de ativar o 2FA, gere os códigos de recuperação** (menu com o seu usuário, no topo do painel, > **Códigos de recuperação**): são 10 códigos de uso único para entrar se você perder
 o celular. Guarde-os impressos ou num gerenciador de senhas, fora do VPS. Cada uso vai para o registro de atividades e para o Telegram.
 
 Esse comando é para a conta do **dono** (a do `.env`), que só se configura pelo terminal (com `qrencode` instalado ele também desenha o QR code ali).
@@ -274,7 +274,7 @@ Para ativar:
 3. Abra `https://api.telegram.org/bot<TOKEN>/getUpdates` no navegador e copie o número de `"chat":{"id":...}`.
 4. No VPS, preencha `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` no `.env` (e, se quiser, `OFFLINE_ALERT_MINUTES`)
    e rode `sudo docker compose up -d panel`.
-5. No painel, use o botão **Testar aviso** no topo.
+5. No painel, use **Administração > Testar aviso**, no topo.
 
 **Histórico dos avisos.** O botão **Avisos enviados** (só administradores) mostra os últimos avisos enviados e os que **falharam, com o motivo**
 (por exemplo `HTTP 401: Unauthorized` quando o token foi revogado). Se a última tentativa falhou, o botão ganha um ⚠ e o diálogo mostra um aviso.
@@ -331,7 +331,7 @@ WHATSAPP_AVISOS=                     # vazio = offline, volta, disco, problemas 
 ```
 
 Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou WhatsApp)..."** nas redes que devem avisar e use
-**Testar aviso** no topo do painel: ele diz se o Telegram e o WhatsApp aceitaram a mensagem. Os avisos do WhatsApp aparecem em
+**Administração > Testar aviso** no topo do painel: ele diz se o Telegram e o WhatsApp aceitaram a mensagem. Os avisos do WhatsApp aparecem em
 **Avisos enviados** com `[WhatsApp]` na frente, inclusive as falhas com o motivo. A chave nunca é gravada no histórico.
 Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostico.sh` diz o que falta.
 
@@ -541,7 +541,7 @@ rode `sudo docker compose up -d` (o `guacd` passa a montar a pasta). Uma hora de
 
 ### 9. Contas para a equipe e busca
 
-**Usuários** (botão no topo, só para administradores): cada técnico tem seu próprio login, e o registro de atividades
+**Usuários** (**Administração > Usuários**, no topo, só para administradores): cada técnico tem seu próprio login, e o registro de atividades
 mostra quem fez cada ação. Os papéis são:
 
 | Papel | Pode |
@@ -705,7 +705,7 @@ em várias de uma vez, só o administrador. Se o script mudar antes de a máquin
 
 ### Instalar programas (app 1.23)
 
-O botão **Instalar** (no topo, ou na máquina) abre os instaladores cadastrados. Só o administrador cadastra: envia o arquivo `.msi` ou
+O botão **Instalar** (em **Lojas > Instalar programas**, no topo, ou no **Mais** da máquina) abre os instaladores cadastrados. Só o administrador cadastra: envia o arquivo `.msi` ou
 `.exe` (até 300 MB) e informa os parâmetros da instalação silenciosa (para `.msi` o app já usa `msiexec /i arquivo /qn /norestart`;
 para `.exe`, os parâmetros do fabricante, como `/S`). O painel confere pelo começo do arquivo que ele é mesmo um `.msi` ou `.exe`,
 calcula o SHA-256 e guarda em `data/panel/instaladores` no VPS (fora do backup: guarde a origem). Administrador e técnico mandam
@@ -733,7 +733,7 @@ Para ligar:
 
 A política da VPN ganha uma regra só para isso: a máquina ligada alcança apenas o IP do VPS, apenas na porta TCP 41680. Uma falha
 (senha não digitada, `pg_dump` não encontrado, erro do `pg_dump`, servidor sem resposta) ou **26 horas sem backup** geram aviso no
-Telegram, WhatsApp e e-mail. O botão **Backups do banco** no topo mostra todas as máquinas e o último resultado.
+Telegram, WhatsApp e e-mail. **Lojas > Backups do banco**, no topo, mostra todas as máquinas e o último resultado.
 
 ### Vigiar aparelhos da rede local
 

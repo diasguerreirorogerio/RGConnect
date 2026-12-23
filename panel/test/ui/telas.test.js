@@ -109,11 +109,44 @@ async function sweep(browser, base, view, who) {
     await overflow('página da rede');
     await shot('rede');
 
-    // botões do cabeçalho e da rede
-    const ids = await p.evaluate(() => [...document.querySelectorAll('button[id^=btn]')].filter((b) => b.offsetParent && !b.disabled).map((b) => b.id));
+    // cabeçalho: fechado, mostra poucos botões; cada menu abre sem passar da tela
+    const head = await p.evaluate(() => ({
+      n: [...document.querySelectorAll('header.top button')].filter((b) => b.offsetParent).length,
+      h: Math.round(document.querySelector('header.top').getBoundingClientRect().height),
+    }));
+    if (head.n > 7) problems.push(`${tag}: o cabeçalho mostra ${head.n} botões com os menus fechados`);
+    if (view.viewport.width < 500 && head.h > 160) problems.push(`${tag}: o cabeçalho ocupa ${head.h}px de altura no celular`);
+    for (const tog of await p.locator('header .menu:not(.hidden) .menu-toggle').all()) {
+      await tog.click();
+      const r = await p.evaluate(() => {
+        const panel = document.querySelector('.menu-panel:not([hidden])');
+        if (!panel) return null;
+        const b = panel.getBoundingClientRect();
+        return { left: b.left, right: b.right, vw: window.innerWidth, items: [...panel.children].filter((x) => x.offsetParent).length };
+      });
+      const label = (await tog.textContent()).trim();
+      if (!r) problems.push(`${tag}: o menu "${label}" não abriu`);
+      else {
+        if (r.left < 0 || r.right > r.vw) problems.push(`${tag}: o menu "${label}" passa da tela`);
+        if (!r.items) problems.push(`${tag}: o menu "${label}" abriu vazio`);
+      }
+      await shot(`menu-${label.replace(/\W+/g, '-')}`);
+      await p.keyboard.press('Escape');
+    }
+    if (await p.locator('.menu-panel:not([hidden])').count()) problems.push(`${tag}: Esc não fechou o menu do cabeçalho`);
+
+    // botões do cabeçalho (dentro dos menus também) e da rede
+    const ids = await p.evaluate(() => [...document.querySelectorAll('button[id^=btn]')].filter((b) => !b.closest('.hidden') && !b.disabled).map((b) => b.id));
+    const all = await p.evaluate(() => [...document.querySelectorAll('[id]')].map((e) => e.id));
+    const dup = [...new Set(all.filter((x, i) => all.indexOf(x) !== i))];
+    if (dup.length) problems.push(`${tag}: id repetido na página: ${dup.join(', ')}`);
     for (const id of ids) {
       if (SKIP_IDS.has(id)) continue;
       try {
+        if (!(await p.isVisible('#' + id))) {
+          const tog = p.locator(`.menu:has(#${id}) .menu-toggle`);
+          if (await tog.count()) await tog.click();
+        }
         if (!(await p.isVisible('#' + id))) continue;
         await p.click('#' + id, { timeout: 2000 });
         if (!(await openedDialog(id))) await overflow(`depois de ${id}`);
@@ -144,6 +177,9 @@ async function sweep(browser, base, view, who) {
       } catch (e) { problems.push(`${tag}: máquina "${label}": ${e.message.split('\n')[0]}`); }
     }
     await overflow('fim');
+  } catch (e) {
+    // a tela travou (ex.: o JavaScript quebrou e o login nem apareceu): registra e segue, para a lista mostrar o erro de JavaScript junto
+    problems.push(`${tag}: parou: ${e.message.split('\n')[0]}`);
   } finally { await ctx.close(); }
   return problems;
 }
