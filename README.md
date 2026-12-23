@@ -327,7 +327,7 @@ WHATSAPP_PHONE=5562999998888         # quem recebe: DDI + DDD + número, só nú
 WHATSAPP_API_KEY=...                 # apikey da CallMeBot ou da Evolution API
 WHATSAPP_API_URL=                    # só evolution
 WHATSAPP_INSTANCE=                   # só evolution
-WHATSAPP_AVISOS=                     # vazio = offline, volta, disco, problemas e resumo semanal; "todos" = os mesmos avisos do Telegram
+WHATSAPP_AVISOS=                     # vazio = offline, volta, disco, problemas, saúde do servidor e resumo semanal; "todos" = os mesmos avisos do Telegram
 ```
 
 Depois rode `sudo docker compose up -d panel`, marque **"Avisar (Telegram ou WhatsApp)..."** nas redes que devem avisar e use
@@ -338,7 +338,7 @@ Se o `.env` estiver pela metade, o painel desliga só o WhatsApp e o `diagnostic
 ### Avisos e relatório mensal por e-mail (opcional)
 
 O e-mail é um terceiro canal, com dois usos que funcionam juntos ou separados:
-- **avisos** para a equipe (`EMAIL_TO`): por padrão os mesmos do WhatsApp (offline, volta, disco, problemas, pedidos de ajuda, resumo semanal);
+- **avisos** para a equipe (`EMAIL_TO`): por padrão os mesmos do WhatsApp (offline, volta, disco, problemas, pedidos de ajuda, saúde do servidor, resumo semanal);
   com `EMAIL_AVISOS=todos`, os mesmos do Telegram;
 - **relatório do mês para o cliente**: no relatório da loja (Disponibilidade > Relatório do mês), um administrador cadastra até 20 e-mails.
   Todo dia 1º, a partir das 8h (Brasília), o relatório do mês anterior vai sozinho para eles; se o painel estava fora do ar, sai até o dia 3.
@@ -1041,6 +1041,12 @@ No serviço, crie **dois checks** e copie o endereço de aviso (ping) de cada um
 O painel não enxerga o cron do VPS: o backup e o monitoramento chegam pelos arquivos `backup-status.json` e `heartbeat-status.json`
 que o `backup.sh` e o `heartbeat.sh` gravam em `data/panel/` (sem segredo nenhum). Quando algo está vermelho, o menu **Administração**
 fica vermelho assim que o administrador entra.
+
+**Aviso sem abrir o painel.** Com o Telegram, o WhatsApp ou o e-mail ligado, o painel confere tudo isso sozinho a cada 15 minutos e
+avisa quando um item fica vermelho (e quando um certificado fica amarelo: o Caddy já devia ter renovado). Para não avisar de um tropeço,
+como o Headscale reiniciando durante o `atualizar.sh`, o problema precisa aparecer em duas conferências seguidas (15 a 30 minutos).
+Enquanto continuar, lembra uma vez por dia; quando resolver, manda "voltou ao normal". O WhatsApp e o e-mail recebem esse aviso por
+padrão. Ele não substitui o heartbeat: se o VPS inteiro cair, o painel cai junto e quem avisa é o serviço de monitoramento externo.
 
 ### Trocar a versão do Headscale
 

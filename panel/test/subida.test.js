@@ -105,6 +105,7 @@ test('o painel sobe com Telegram, WhatsApp e e-mail configurados', { timeout: 30
     assert.match(out, /Avisos pelo WhatsApp ativados/);
     assert.match(out, /Avisos pelo Telegram ativados/);
     assert.match(out, /Resumo semanal ativado/);
+    assert.match(out, /Avisos da saúde do servidor ativados/);
     assert.match(out, /E-mail ativado \(avisos para 1 endereço/);
   } finally { await p.stop(); }
 });

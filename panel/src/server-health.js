@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import { readBackupStatus } from './weekly-summary.js';
+import { escHtml } from './notifier.js';
 
 const HOUR = 3600e3;
 const BACKUP_MAX_HOURS = 30; // o backup roda uma vez por dia
@@ -158,4 +159,55 @@ export function createServerHealth({ dataDir, hs, env = {}, now = () => Date.now
   }
 
   return { collect };
+}
+
+// ---------- avisos (Telegram, WhatsApp e e-mail) ----------
+// O painel confere a saúde sozinho de tempos em tempos e avisa quando um item fica vermelho (ou um certificado entra na
+// faixa amarela: a renovação automática já devia ter acontecido). Para não avisar de um tropeço (ex.: o Headscale
+// reiniciando durante o atualizar.sh), o problema precisa aparecer em duas conferências seguidas. Depois: lembrete uma vez
+// por dia enquanto continuar, e um aviso curto quando resolver. O estado fica no banco (panel_state), para uma
+// reinicialização do painel não repetir nem esquecer avisos.
+export const HEALTH_CHECK_MS = 15 * 60e3;
+export const HEALTH_REMIND_MS = 24 * HOUR;
+const STATE_KEY = 'saude_servidor_avisos';
+
+export const alertWorthy = (i) => i.level === 'bad' || (i.key.startsWith('cert:') && i.level === 'warn');
+
+export function createServerHealthAlerts({ health, alerts, db, now = () => Date.now(), log = console }) {
+  const load = () => {
+    try { return JSON.parse(db.prepare('SELECT value FROM panel_state WHERE key = ?').get(STATE_KEY)?.value || '{}'); } catch { return {}; }
+  };
+  const save = (st) => db.prepare('INSERT INTO panel_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(STATE_KEY, JSON.stringify(st));
+
+  /** Uma conferência. Devolve o texto enviado (ou null). Sem nenhum canal ligado, não faz nada. */
+  async function check() {
+    if (!alerts?.enabled) return null;
+    const r = await health.collect();
+    const t = now();
+    const st = load(); // key -> { seen: vezes seguidas, notifiedAt, label }
+    const next = {};
+    const fresh = []; const remind = []; const gone = [];
+    for (const i of r.items.filter(alertWorthy)) {
+      const prev = st[i.key] || { seen: 0, notifiedAt: 0 };
+      const cur = { seen: prev.seen + 1, notifiedAt: prev.notifiedAt || 0, label: i.label };
+      if (!cur.notifiedAt && cur.seen >= 2) { fresh.push(i); cur.notifiedAt = t; }
+      else if (cur.notifiedAt && t - cur.notifiedAt >= HEALTH_REMIND_MS) { remind.push(i); cur.notifiedAt = t; }
+      next[i.key] = cur;
+    }
+    for (const [key, prev] of Object.entries(st)) if (!next[key] && prev.notifiedAt) gone.push(prev.label || key);
+    save(next); // antes de mandar: uma falha no envio não vira uma enxurrada de tentativas
+
+    const line = (i) => `<b>${escHtml(i.label)}</b>: ${escHtml(i.value)}${i.detail ? `. ${escHtml(i.detail)}` : ''}`;
+    const parts = [];
+    if (fresh.length) parts.push(`⚠️ <b>Servidor RGConnect</b> precisa de atenção:\n${fresh.map(line).join('\n')}`);
+    if (remind.length) parts.push(`⏰ <b>Servidor RGConnect</b>, continua há mais de um dia:\n${remind.map(line).join('\n')}`);
+    if (gone.length) parts.push(`✅ <b>Servidor RGConnect</b> voltou ao normal: ${gone.map(escHtml).join(', ')}`);
+    if (!parts.length) return null;
+    const html = `${parts.join('\n\n')}\n\nDetalhes em Administração > Saúde do servidor.`;
+    try { await alerts.send(html, { kind: 'saude_servidor' }); } catch (e) { log.error(`Aviso da saúde do servidor: ${e.message}`); }
+    return html;
+  }
+
+  return { check };
 }

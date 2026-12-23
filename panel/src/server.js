@@ -38,7 +38,7 @@ import { createConsents, ConsentError, CONSENT_KINDS } from './consents.js';
 import { createQuickActions, QuickError } from './quick-actions.js';
 import { createInventory } from './inventory.js';
 import { createWeeklySummary } from './weekly-summary.js';
-import { createServerHealth } from './server-health.js';
+import { createServerHealth, createServerHealthAlerts, HEALTH_CHECK_MS } from './server-health.js';
 import { createNotes } from './notes.js';
 import { createGroups, GroupError } from './groups.js';
 import { createSupportHours, supportHoursCsv, HoursError } from './support-hours.js';
@@ -146,6 +146,7 @@ export function createApp(opts = {}) {
     dataDir: opts.dataDir || env.DATA_DIR || './data', hs, env, now: opts.now, certProbe: opts.certProbe,
     appVersion: () => { try { return fs.readFileSync(path.join(ROOT, 'clients', 'windows', 'RGConnect.version'), 'utf8').trim(); } catch { return ''; } },
   });
+  const healthAlerts = createServerHealthAlerts({ health: serverHealth, alerts, db, now: opts.now });
   const weekly = createWeeklySummary({ db, svc, inventory, alerts, env, dataDir: opts.dataDir || env.DATA_DIR || './data', now: opts.now });
   // 2FA obrigatório para as contas do banco (REQUIRE_2FA=1 no .env). O dono fica de fora: o 2FA dele vem do .env.
   const require2fa = String(env.REQUIRE_2FA || '') === '1';
@@ -1634,12 +1635,12 @@ export function createApp(opts = {}) {
     res.status(500).json({ error: 'Erro interno.' });
   });
 
-  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, installers, pgBackup, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk };
+  return { app, svc, db, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, installers, pgBackup, alerts, approver, noticeLog, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, alertPause, exitNodes, inventory, machineAlerts, weekly, helpDesk, healthAlerts };
 }
 
 // Execução direta: node src/server.js
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, installers, pgBackup, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly } = createApp();
+  const { app, svc, monitor, notifier, whatsapp, email, reportEmail, reboots, screenshots, consents, quickActions, publicIps, recordings, chat, peripherals, scriptsLib, installers, pgBackup, alerts, approver, sessionTracker, sweepTemp, sweepExit, sweepSchedule, sweepPause, weekly, healthAlerts } = createApp();
   const port = Number(process.env.PORT || 3000);
 
   const sync = async (attempt = 1) => {
@@ -1690,6 +1691,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       setInterval(recSweep, 3600e3).unref();
     }
     if (alerts.enabled) monitor.start(60000);
+    // saúde do servidor (backup, monitoramento, disco, Headscale, certificados): avisa sozinho quando algo fica vermelho
+    if (alerts.enabled) {
+      console.log('Avisos da saúde do servidor ativados (confere a cada 15 minutos).');
+      const healthTick = guarded('Saúde do servidor', () => healthAlerts.check());
+      setTimeout(healthTick, first(5 * 60e3)).unref();
+      setInterval(healthTick, HEALTH_CHECK_MS).unref();
+    }
     if (alerts.enabled && weekly.schedule) {
       console.log(`Resumo semanal ativado: ${weekly.describe()} (horário de Brasília).`);
       const tick = guarded('Resumo semanal', () => weekly.tick());
