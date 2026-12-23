@@ -36,6 +36,8 @@ export function createHeadscale({ baseUrl, apiKey, fetchImpl = fetch }) {
 
   return {
     health: () => call('GET', '/api/v1/health'),
+    // { version: 'v0.29.7', commit, ... }: só para mostrar na tela de saúde do servidor
+    version: () => call('GET', '/version'),
 
     listUsers: async () => (await call('GET', '/api/v1/user')).users || [],
     createUser: async (name, displayName) =>

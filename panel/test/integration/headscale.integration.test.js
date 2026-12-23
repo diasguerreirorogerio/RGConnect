@@ -33,6 +33,8 @@ describe('Headscale real', { skip }, () => {
 
   test('saúde e autenticação', async () => {
     assert.equal((await hs.health()).databaseConnectivity, true);
+    // a tela de saúde do servidor mostra a versão (rota /version, sem a chave da API)
+    assert.match(String((await hs.version()).version), /^v?\d+\.\d+/);
     const ruim = createHeadscale({ baseUrl: URL_, apiKey: 'hskey-api-invalida' });
     await assert.rejects(() => ruim.listUsers(), (e) => e.status === 401 || e.status === 403 || /unauthorized|denied|key/i.test(e.message));
   });

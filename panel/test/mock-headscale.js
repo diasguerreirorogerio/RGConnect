@@ -9,6 +9,7 @@ export function createMockHeadscale() {
   return {
     state,
     health: async () => ({}),
+    version: async () => ({ version: 'v0.0.0-simulado' }),
     listUsers: async () => users.map((u) => ({ ...u })),
     createUser: async (name, displayName) => {
       if (users.some((u) => u.name === name)) throw new Error('Headscale: user exists');
