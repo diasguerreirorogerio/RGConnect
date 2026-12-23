@@ -45,7 +45,7 @@ cd /opt/rgconnect
 |---|---|
 | Toda semana | Abrir os PRs do Dependabot (segundas-feiras). Se os checks estão verdes, mergear; depois [atualizar](#atualizar-com-segurança). |
 | Todo mês | `sudo ./scripts/backup-verificar.sh` (modo completo). O `diagnostico.sh` avisa se faz mais de 45 dias. |
-| Ao abrir o painel | Se o menu **Administração** ficar vermelho, abra **Administração > Saúde do servidor**: diz o que está errado (backup parado, monitoramento parado ou falhando, disco cheio, Headscale fora do ar, certificado perto de vencer) e o que fazer. |
+| Se chegar "Servidor RGConnect precisa de atenção" (Telegram, WhatsApp ou e-mail), ou ao abrir o painel | O aviso diz o item e o que fazer. Se o menu **Administração** ficar vermelho, abra **Administração > Saúde do servidor**: diz o que está errado (backup parado, monitoramento parado ou falhando, disco cheio, Headscale fora do ar, certificado perto de vencer) e o que fazer. |
 | Todo mês | `sudo ./scripts/diagnostico.sh` e ler tudo que não for `OK`. |
 | A cada 3 meses | **Ensaio de restauração:** `sudo ./scripts/backup-ensaio.sh` sobe uma cópia isolada a partir do backup e confere que funciona (seguro no VPS de produção). Guia completo, com o ensaio num servidor descartável: [ENSAIO-RESTAURACAO.md](ENSAIO-RESTAURACAO.md). |
 | De vez em quando | Em **Membros > Limpar antigas**, remover máquinas que não voltam. Conferir o **Registro de atividades** (filtrar por `login_failed` e `telegram_denied`). |

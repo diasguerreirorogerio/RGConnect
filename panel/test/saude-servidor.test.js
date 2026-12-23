@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createServerHealth } from '../src/server-health.js';
+import { createServerHealth, createServerHealthAlerts, HEALTH_REMIND_MS } from '../src/server-health.js';
+import { WHATSAPP_OFFLINE_KINDS } from '../src/whatsapp.js';
+import { openDb } from '../src/db.js';
 import { createMockHeadscale } from './mock-headscale.js';
 import { startServer } from './helpers.js';
 
@@ -176,3 +178,113 @@ async function startServerLoginAs(s, username, password) {
   const r = await fetch(`${s.base}/api/admin/server-health`, { headers: { Cookie: cookie, 'X-RGConnect': '1' } });
   return { status: r.status };
 }
+
+// ---------- avisos da saúde do servidor ----------
+
+function alertSetup({ enabled = true, db } = {}) {
+  db = db || openDb(fs.mkdtempSync(path.join(os.tmpdir(), 'rgc-saude-av-')));
+  let t = NOW;
+  let items = [];
+  let collects = 0;
+  const sent = [];
+  const health = { collect: async () => { collects++; return { items: items.map((i) => ({ detail: '', ...i })) }; } };
+  const alerts = { enabled, send: async (html, opts) => { sent.push({ html, kind: opts.kind }); if (alerts.fail) throw new Error('Telegram fora'); return true; } };
+  const ha = createServerHealthAlerts({ health, alerts, db, now: () => t, log: { error() {} } });
+  return {
+    db, ha, sent, alerts,
+    set: (list) => { items = list; },
+    advance: (ms) => { t += ms; },
+    collects: () => collects,
+  };
+}
+const BACKUP_BAD = { key: 'backup', label: 'Backup', level: 'bad', value: 'há 40 h', detail: 'O backup diário parou' };
+
+test('aviso da saúde: só depois de duas conferências seguidas, com o que fazer', async () => {
+  const a = alertSetup();
+  a.set([BACKUP_BAD, { key: 'disk', label: 'Disco', level: 'ok', value: '40% usado' }]);
+  assert.equal(await a.ha.check(), null, 'a primeira vez pode ser um tropeço: não avisa');
+  const html = await a.ha.check();
+  assert.equal(a.sent.length, 1);
+  assert.equal(a.sent[0].kind, 'saude_servidor');
+  assert.match(html, /precisa de atenção/);
+  assert.match(html, /<b>Backup<\/b>: há 40 h\. O backup diário parou/);
+  assert.match(html, /Administração > Saúde do servidor/);
+  assert.doesNotMatch(html, /Disco/, 'o que está ok não entra');
+  assert.equal(await a.ha.check(), null, 'continua: não repete');
+  assert.equal(a.sent.length, 1);
+});
+
+test('aviso da saúde: lembra uma vez por dia e avisa quando volta ao normal', async () => {
+  const a = alertSetup();
+  a.set([BACKUP_BAD]);
+  await a.ha.check(); await a.ha.check();
+  a.advance(HEALTH_REMIND_MS - 60e3);
+  assert.equal(await a.ha.check(), null);
+  a.advance(2 * 60e3);
+  assert.match(await a.ha.check(), /continua há mais de um dia/);
+  assert.equal(a.sent.length, 2);
+
+  a.set([]);
+  const ok = await a.ha.check();
+  assert.match(ok, /voltou ao normal: Backup/);
+  assert.equal(a.sent.length, 3);
+  assert.equal(await a.ha.check(), null, 'normal: nada a dizer');
+
+  a.set([BACKUP_BAD]);
+  assert.equal(await a.ha.check(), null, 'voltou o problema: de novo precisa de duas conferências');
+  assert.match(await a.ha.check(), /precisa de atenção/);
+});
+
+test('aviso da saúde: tropeço de uma conferência só não gera aviso nenhum (nem o de resolvido)', async () => {
+  const a = alertSetup();
+  a.set([{ key: 'headscale', label: 'Headscale', level: 'bad', value: 'fora do ar' }]);
+  await a.ha.check();
+  a.set([]);
+  await a.ha.check();
+  await a.ha.check();
+  assert.equal(a.sent.length, 0);
+});
+
+test('aviso da saúde: amarelo não avisa, menos certificado (a renovação automática já devia ter acontecido)', async () => {
+  const a = alertSetup();
+  a.set([
+    { key: 'backup', label: 'Backup', level: 'warn', value: 'sem cópia externa' },
+    { key: 'heartbeat', label: 'Monitoramento', level: 'warn', value: 'não configurado' },
+    { key: 'cert:vpn.exemplo', label: 'Certificado vpn.exemplo', level: 'warn', value: 'vence em 15 dias' },
+    { key: 'cert:hs.exemplo', label: 'Certificado hs.exemplo', level: 'info', value: 'não deu para conferir daqui' },
+  ]);
+  await a.ha.check();
+  const html = await a.ha.check();
+  assert.equal(a.sent.length, 1);
+  assert.match(html, /Certificado vpn\.exemplo<\/b>: vence em 15 dias/);
+  assert.doesNotMatch(html, /sem cópia externa|não configurado|não deu para conferir/);
+});
+
+test('aviso da saúde: sem canal ligado não confere nada; o estado sobrevive a uma reinicialização', async () => {
+  const off = alertSetup({ enabled: false });
+  off.set([BACKUP_BAD]);
+  assert.equal(await off.ha.check(), null);
+  assert.equal(off.collects(), 0);
+
+  const a = alertSetup();
+  a.set([BACKUP_BAD]);
+  await a.ha.check(); await a.ha.check();
+  assert.equal(a.sent.length, 1);
+  const depois = alertSetup({ db: a.db }); // o painel reiniciou (mesmo banco)
+  depois.set([BACKUP_BAD]);
+  assert.equal(await depois.ha.check(), null, 'não repete o aviso depois de reiniciar');
+  depois.set([]);
+  assert.match(await depois.ha.check(), /voltou ao normal/, 'e lembra que tinha avisado');
+});
+
+test('aviso da saúde: texto escapado, falha no envio não vira enxurrada, vai também ao WhatsApp e ao e-mail', async () => {
+  const a = alertSetup();
+  a.alerts.fail = true;
+  a.set([{ key: 'headscale', label: 'Headscale', level: 'bad', value: 'fora do ar', detail: '<script>x</script> & cia' }]);
+  await a.ha.check();
+  const html = await a.ha.check();
+  assert.match(html, /&lt;script&gt;x&lt;\/script&gt; &amp; cia/);
+  assert.equal(await a.ha.check(), null, 'o envio falhou, mas já conta como avisado: não tenta a cada 15 minutos');
+  assert.equal(a.sent.length, 1);
+  assert.ok(WHATSAPP_OFFLINE_KINDS.has('saude_servidor'), 'é dos avisos que vão ao WhatsApp e ao e-mail por padrão');
+});
