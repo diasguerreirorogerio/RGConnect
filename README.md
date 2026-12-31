@@ -10,6 +10,8 @@ Pensado para **suporte e acesso remoto**: acessar PCs de clientes por RDP, VNC o
 conectar no PostgreSQL de uma loja, abrir pastas compartilhadas etc.
 
 > **Operando o servidor?** O [guia de operação](docs/OPERACAO.md) tem a rotina, o que fazer quando algo para e como restaurar tudo num VPS novo.
+>
+> **Testando o app num PC de verdade?** O [roteiro de teste no Windows](docs/TESTE-WINDOWS.md) diz, item por item, o que fazer e o que deve acontecer.
 
 ## Como funciona
 
@@ -1081,7 +1083,7 @@ panel/                    painel (Node.js 22, Express, SQLite embutido)
   clients/linux/          script de entrada para Linux (servido em /entrar.sh)
   test/                   testes automatizados (npm test)
 scripts/                  backup (local e externo), restauração, monitoramento, atualização, diagnóstico e 2FA
-docs/                     guia de operação (rotina, emergências, restauração)
+docs/                     guia de operação, ensaio da restauração e roteiro de teste no Windows
 windows-app/              código do app de bandeja para Windows (C#, .NET Framework 4.8)
 ```
 
