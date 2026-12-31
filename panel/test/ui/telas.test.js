@@ -37,11 +37,23 @@ async function seed(s) {
   await s.login();
   const nca = (await s.req('POST', '/api/admin/networks', { name: 'nca', displayName: 'NCA Supermercado Central', password: SR })).data;
   const rog = (await s.req('POST', '/api/admin/networks', { name: 'rederogerio', displayName: 'Rede do Rogério', password: SR })).data;
+  const ips = [];
   for (const h of ['caixa-01', 'servidor-pdv-matriz-com-nome-bem-comprido']) {
     const r = await s.req('POST', '/api/join', { network: 'nca', password: SR, hostname: h }, { admin: false });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    s.hs._registerWithKey(r.data.authKey, r.data.hostname);
+    const node = s.hs._registerWithKey(r.data.authKey, r.data.hostname);
+    ips.push(node.ipAddresses.find((x) => x.includes('.')));
   }
+  // medições como as do app 1.13, uma por hora nas últimas 3 horas, para o diálogo Conexão desenhar o gráfico
+  // (o painel guarda no máximo uma a cada 10 minutos; o relógio volta ao normal no fim)
+  for (const [i, ms] of [23, 31, 180, 26].entries()) {
+    s.clock.skew = (i - 3) * 3600e3;
+    for (const ip of ips) {
+      const m = await s.req('POST', '/api/app/metrics', { ip, metrics: { cpu: 12, mem: 48, uptime: 3 * 86400, net: { derpMs: ms, udp: true, hardNat: false, direct: i === 2 ? 0 : 1, relay: i === 2 ? 1 : 0 } } }, { admin: false });
+      assert.equal(m.status, 200, JSON.stringify(m.data));
+    }
+  }
+  s.clock.skew = 0;
   const inv = await s.req('POST', `/api/admin/networks/${nca.id}/invites`, { uses: 1, hours: 24, accessHours: 4 });
   const code = inv.data.code || inv.data.invite?.code;
   const j = await s.req('POST', '/api/join', { network: 'nca', invite: code, hostname: 'suporte-temporario' }, { admin: false });
@@ -149,6 +161,11 @@ async function sweep(browser, base, view, who) {
         }
         if (!(await p.isVisible('#' + id))) continue;
         await p.click('#' + id, { timeout: 2000 });
+        if (id === 'btnQuality') {
+          // com as medições do seed, o gráfico de latência precisa ser desenhado (não só "sem medição")
+          const ok = await p.waitForSelector('#qRows svg.q-spark circle', { timeout: 3000 }).then(() => true, () => false);
+          if (!ok) problems.push(`${tag}: Conexão: o gráfico de latência não foi desenhado`);
+        }
         if (!(await openedDialog(id))) await overflow(`depois de ${id}`);
       } catch (e) { problems.push(`${tag}: ${id}: ${e.message.split('\n')[0]}`); }
     }
@@ -188,7 +205,9 @@ test('telas do painel no Chromium: sem erro, sem rolagem lateral e sem botão co
   assert.ok(chromium, 'o pacote playwright não foi encontrado (no CI ele precisa estar instalado)');
   fs.rmSync(SHOTS, { recursive: true, force: true });
   fs.mkdirSync(SHOTS, { recursive: true });
-  const s = await startServer();
+  const clock = { skew: 0 };
+  const s = await startServer({}, { now: () => Date.now() + clock.skew });
+  s.clock = clock;
   const browser = await chromium.launch();
   try {
     await seed(s);
